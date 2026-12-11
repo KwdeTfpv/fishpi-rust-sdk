@@ -27,8 +27,3 @@ internal class RealtimeEventDispatcher(
         }
     }
 }
-
-internal fun JSONObject.optRealtimeMessageId(): String =
-    optString("oId").ifBlank {
-        optString("id").ifBlank { optString("messageId") }
-    }

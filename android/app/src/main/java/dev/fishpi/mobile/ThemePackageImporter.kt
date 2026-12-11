@@ -31,14 +31,6 @@ internal fun importFishPiThemePackage(context: Context, uriString: String): Cust
     }
 }
 
-internal fun deleteFishPiThemePackageFiles(context: Context, themeKey: String) {
-    val themesRoot = File(context.filesDir, "themes").canonicalFile
-    val themeDir = File(themesRoot, themeKey.removePrefix("custom:")).canonicalFile
-    if (themeDir.path.startsWith(themesRoot.path)) {
-        themeDir.deleteRecursively()
-    }
-}
-
 private fun importFishPiThemePackageFile(context: Context, packageFile: File): CustomFishPiTheme {
     ZipFile(packageFile).use { zip ->
         zip.entries().asSequence().forEach { entry ->

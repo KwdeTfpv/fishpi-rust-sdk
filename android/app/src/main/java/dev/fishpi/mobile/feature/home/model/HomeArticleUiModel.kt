@@ -6,10 +6,7 @@ internal data class HomeArticleUiModel(
     val author: String,
     val time: String,
     val tags: String,
-    val preview: String,
     val commentCount: Long,
-    val goodCount: Long,
-    val viewCount: Long,
-    val avatar: String,
-    val thumbnail: String,
+    val sticky: Boolean,
+    val perfect: Boolean,
 )

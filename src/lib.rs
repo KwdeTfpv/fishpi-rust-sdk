@@ -1,42 +1,116 @@
-//! # 摸鱼派 Rust SDK
-//!
-//! 与摸鱼派社区 API 交互的异步客户端，覆盖用户、文章、评论、通知、清风明月、
-//! 表情、红包、聊天室、私聊、举报、日志、文件上传等功能。
-//!
-//! ## 主要组件
-//!
-//! - [`FishPi`] - 客户端，`builder()` 构造，`login()` 换取带鉴权的实例。
-//! - [`domain`] - 对外数据类型。
-//! - [`wire`] - 服务端响应的原始形状（内部反序列化用）。
-//! - [`ws`] - WebSocket 基础设施。
-//! - [`utils`] - HTTP、错误处理等辅助。
-//!
-//! 各功能按域组织，经访问器调用：`client.user()`、`client.article()`、
-//! `client.chatroom()` 等。
-//!
-//! ## 示例
-//!
-//! ```rust,no_run
-//! use fishpi_sdk::{FishPi, model::misc::LoginData};
-//!
-//! #[tokio::main]
-//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     let login = LoginData::new("your_name_or_email", "your_password", None);
-//!     let fishpi = FishPi::builder().login(&login).await?;
-//!     let points = fishpi.user().points("target_user").await?;
-//!     println!("{}: {}", points.username, points.point);
-//!     Ok(())
-//! }
-//! ```
-pub mod client;
-pub mod domain;
-pub mod ids;
-pub mod model;
-pub mod utils;
-pub mod wire;
-pub mod ws;
+macro_rules! scoped {
+    ($owner:ident, $name:ident, $acc:ident, self) => {
+        impl $owner {
+            pub fn $acc(&self) -> $name<'_> {
+                $name(self)
+            }
+        }
+    };
+    ($owner:ident<'a>, $name:ident, $acc:ident, self) => {
+        impl<'a> $owner<'a> {
+            pub fn $acc(&self) -> $name<'_> {
+                $name(self)
+            }
+        }
+    };
+    ($owner:ident<'a>, $name:ident, $acc:ident, self.0) => {
+        impl<'a> $owner<'a> {
+            pub fn $acc(&self) -> $name<'a> {
+                $name(self.0)
+            }
+        }
+    };
+    ($owner:ident<'a>, $name:ident, $acc:ident, deref) => {
+        impl<'a> $owner<'a> {
+            pub fn $acc(&self) -> $name<'a> {
+                $name(*self)
+            }
+        }
+    };
+    ($owner:ident<'a>, $name:ident, $acc:ident, session) => {
+        impl<'a> $owner<'a> {
+            pub fn $acc(&self) -> $name<'a> {
+                $name(self.session)
+            }
+        }
+    };
+    ($owner:ident, $name:ident, $acc:ident, guest) => {
+        impl $owner {
+            pub fn $acc(&self) -> $name<'_> {
+                $name(Reader::Guest(self))
+            }
+        }
+    };
+}
 
-pub use client::{
-    FishPi, FishPiBuilder, V3CaptchaOptions, V3ChatEvent, V3ChatEventKind, V3ChatRealtime,
-    V3Client, V3Cookie, V3Error, V3ErrorKind, V3Me, V3RealtimeTicket, V3Session,
-};
+pub mod account_settings;
+pub mod admin;
+pub mod app_login;
+pub mod appearance;
+mod auth;
+pub mod authored_articles;
+pub mod breezemoons;
+pub mod chatroom;
+pub mod client_downloads;
+pub mod columns;
+pub mod commenting;
+pub mod community;
+pub mod content_actions;
+pub mod conversations;
+pub mod drafts;
+pub mod editor;
+pub mod emoji_library;
+pub mod enrollment;
+mod error;
+pub mod exports;
+pub mod game_directory;
+mod idempotency;
+pub mod identity_review;
+pub mod medals;
+pub mod member_pages;
+pub mod membership;
+pub mod milestones;
+pub mod notifications;
+pub mod oauth;
+pub mod points;
+pub mod preferences;
+pub mod professions;
+pub mod profile;
+mod proof;
+pub mod reactions;
+pub mod reading;
+pub mod realtime;
+pub mod relationships;
+pub mod repeater;
+pub mod reporting;
+mod resource;
+pub mod security;
+mod session;
+mod transport;
+pub mod uploads;
+mod validation;
+
+pub use auth::{LoginOutcome, PasswordLogin};
+pub use error::Error;
+pub use idempotency::IdempotencyKey;
+pub use resource::Pagination;
+pub use session::{DelegatedSessionStore, Session, WebsiteBinding, WebsiteCookie, WebsiteSessionStore};
+
+use transport::Transport;
+
+#[derive(Clone)]
+pub struct FishPi {
+    http: Transport,
+}
+
+impl FishPi {
+    pub fn new() -> Result<Self, Error> {
+        Self::with_origin("https://fishpi.cn")
+    }
+
+    pub fn with_origin(origin: &str) -> Result<Self, Error> {
+        Ok(Self {
+            http: Transport::new(origin)?,
+        })
+    }
+}

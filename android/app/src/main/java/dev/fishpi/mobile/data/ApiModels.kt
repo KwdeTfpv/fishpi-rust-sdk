@@ -1,9 +1,5 @@
 package dev.fishpi.mobile.data
 
-data class FishPiLoginResult(
-    val apiKey: String,
-)
-
 data class AtUserCandidate(
     val userName: String,
     val avatarUrl: String = "",
@@ -25,30 +21,11 @@ data class FishPiUser(
     val follower: Long = 0,
     val onlineMinutes: Long = 0,
     val canFollow: String = "",
+    val canRevokeOthers: Boolean = false,
 ) {
     val displayName: String
         get() = userNickname.ifBlank { userName }
-
-    val canRevokeOthers: Boolean
-        get() {
-            val normalized = role.trim().lowercase()
-            return role.contains("管理员") ||
-                role.contains("纪律委员") ||
-                normalized.contains("op") ||
-                normalized.contains("admin")
-        }
 }
-
-data class UserActivityView(
-    val liveness: Double,
-    val checkedIn: Boolean,
-    val livenessRewarded: Boolean,
-)
-
-data class UserDailyState(
-    val checkedIn: Boolean,
-    val livenessRewarded: Boolean,
-)
 
 enum class ChatContentKind(val wire: String) {
     Markdown("markdown"),
@@ -58,13 +35,6 @@ enum class ChatContentKind(val wire: String) {
     Barrage("barrage"),
     System("system"),
     ;
-
-    fun legacyType(): String = when (this) {
-        RedPacket -> "redPacket"
-        Barrage -> "barrage"
-        System -> "system"
-        else -> "msg"
-    }
 
     companion object {
         fun fromWire(value: String): ChatContentKind =
@@ -89,64 +59,12 @@ data class ChatMedia(
     val url: String,
 )
 
-data class PrivateChatMessage(
-    val oId: String,
-    val userName: String,
-    val userNickname: String = "",
-    val userAvatarURL: String = "",
-    val content: String,
-    val contentKind: ChatContentKind = ChatContentKind.Markdown,
-    val media: List<ChatMedia> = emptyList(),
-    val time: String,
-    val schema: Int = 2,
-)
-
-
 data class ChatAppearanceSnapshot(
     val bubbleId: String = "classic",
     val frameId: String = "none",
     val version: Int = 1,
     val bubbleRevision: Long? = null,
     val bubbleStyleJson: String? = null,
-)
-
-data class AppearanceShopItem(
-    val id: String,
-    val kind: String,
-    val styleId: String,
-    val name: String,
-    val version: Long,
-    val price7: Long,
-    val price30: Long,
-    val enabled: Boolean,
-    val revision: Long,
-    val vipIncluded: Boolean,
-    val bubbleStyleJson: String?,
-)
-
-data class AppearanceEntitlement(
-    val productId: String,
-    val expiresAt: Long,
-)
-
-data class AppearanceInventory(
-    val entitlements: List<AppearanceEntitlement>,
-    val mountId: String,
-    val serverNow: Long,
-    val balance: Long,
-)
-
-data class AppearancePurchaseResult(
-    val id: String,
-    val productId: String,
-    val paidPoints: Long,
-    val expiresAt: Long,
-)
-
-data class MembershipStatus(
-    val active: Boolean,
-    val levelCode: String,
-    val expiresAt: Long,
 )
 
 data class ChatRoomMessage(
@@ -166,6 +84,9 @@ data class ChatRoomMessage(
     val redPacket: RedPacketPreview? = null,
     val music: MusicPreview? = null,
     val appearance: ChatAppearanceSnapshot? = null,
+    val authorId: String = "",
+    val unavailable: Boolean = false,
+    val reactionsUnavailable: Boolean = false,
 ) {
     fun mediaUrls(kind: ChatMediaKind): List<String> =
         media.filter { it.kind == kind }.map { it.url }
@@ -192,58 +113,11 @@ data class ChatRoomMessage(
         put("oId", oId)
         put("userName", userName)
         put("userNickname", userNickname)
-        put("userAvatarURL", userAvatarURL)
         put("content", content)
         put("contentKind", contentKind.wire)
-        put("schema", schema)
-        put("media", org.json.JSONArray(media.map {
-            org.json.JSONObject().apply {
-                put("kind", it.kind.wire)
-                put("url", it.url)
-            }
-        }))
         put("time", time)
-        put("client", client)
-        put("barragerColor", barragerColor)
-        put("type", contentKind.legacyType())
         put("eventType", eventType)
-        put("md", content)
-        put("contentHtml", content)
-        put("imageUrls", org.json.JSONArray(mediaUrls(ChatMediaKind.Image)))
-        put("linkUrls", org.json.JSONArray(mediaUrls(ChatMediaKind.Link)))
-        put("quote", org.json.JSONObject.NULL)
-        put("revoked", revoked)
-        put("reactionSummary", org.json.JSONArray(reactionSummary.map {
-            org.json.JSONObject().apply {
-                put("value", it.value); put("emoji", it.emoji); put("count", it.count); put("selected", it.selected)
-            }
-        }))
-        put("currentUserReaction", currentUserReaction)
-        redPacket?.let { packet ->
-            put("redPacket", org.json.JSONObject().apply {
-                put("type", packet.type)
-                put("typeName", packet.typeName)
-                put("money", packet.money)
-                put("count", packet.count)
-                put("got", packet.got)
-                put("message", packet.message)
-                put("summary", packet.summary)
-                put("finished", packet.finished)
-                put("openable", packet.openable)
-                put("needGesture", packet.needGesture)
-                put("receivers", org.json.JSONArray(packet.receivers))
-                packet.gesture?.let { put("gesture", it) }
-                put("who", org.json.JSONArray(packet.who.map { it.toJson() }))
-            })
-        }
-        music?.let { item ->
-            put("music", org.json.JSONObject().apply {
-                put("coverURL", item.coverUrl)
-                put("source", item.source)
-                put("title", item.title)
-                put("from", item.from)
-            })
-        }
+        put("revoked", revoked || unavailable)
     }
 }
 
@@ -275,10 +149,14 @@ data class RedPacketOpenResult(
     val message: String,
     val count: Long,
     val got: Long,
-    val gesture: Int? = null,
+    val senderGesture: Int? = null,
     val who: List<RedPacketGot>,
     val senderName: String = "",
     val senderAvatar: String = "",
+    val claimStatus: String = "",
+    val senderNickname: String = "",
+    val packetType: String = "",
+    val senderId: String = "",
 )
 
 data class RedPacketStatusUpdate(
@@ -294,15 +172,10 @@ data class RedPacketGot(
     val avatar: String,
     val userMoney: Long,
     val time: String,
-) {
-    fun toJson(): org.json.JSONObject = org.json.JSONObject().apply {
-        put("userId", userId)
-        put("userName", userName)
-        put("avatar", avatar)
-        put("userMoney", userMoney)
-        put("time", time)
-    }
-}
+    val userNickname: String = "",
+    val gesture: Int? = null,
+    val outcome: String = "",
+)
 
 data class ReactionSummaryItem(
     val value: String,
@@ -328,194 +201,11 @@ data class UploadedChatFile(
     val type: String = "image",
 )
 
-data class PrivateChatSession(
-    val peer: String,
-    val preview: String,
-    val time: String,
-    val avatar: String,
-    val unread: Long,
-    val sort: Long = 0,
-)
-
-data class PrivateChatNotice(
-    val peer: String,
-    val preview: String,
-    val avatar: String,
-    val userId: String = "",
-)
-
-data class NoticeUnreadCount(
-    val total: Long,
-    val reply: Long,
-    val point: Long,
-    val at: Long,
-    val broadcast: Long,
-    val system: Long,
-    val following: Long,
-    val commented: Long,
-    val newFollower: Long,
-)
-
-data class NoticeItemView(
-    val id: String,
-    val category: String,
-    val author: String?,
-    val title: String,
-    val content: String,
-    val dataType: Int,
-    val time: String,
-    val read: Boolean,
-    val jumpType: String,
-    val jumpId: String,
-    val mentionUser: String,
-)
-
-data class ArticleListResult(
-    val items: List<ArticleSummary>,
-    val nextPage: Int,
-    val hasMore: Boolean,
-)
-
-data class ArticleSummary(
-    val id: String,
-    val title: String,
-    val author: String,
-    val time: String,
-    val tags: String,
-    val preview: String,
-    val commentCount: Long,
-    val goodCount: Long,
-    val viewCount: Long,
-    val sticky: Boolean,
-    val perfect: Boolean,
-    val avatar: String,
-    val thumbnail: String,
-)
-
-data class ArticleDetailView(
-    val id: String,
-    val title: String,
-    val author: String,
-    val authorUserName: String,
-    val avatar: String,
-    val time: String,
-    val tags: String,
-    val markdown: String,
-    val imageUrls: List<String> = emptyList(),
-    val linkUrls: List<String> = emptyList(),
-    val goodCount: Long,
-    val badCount: Long,
-    val thankCount: Long,
-    val collectCount: Long,
-    val watchCount: Long,
-    val commentCount: Long,
-    val viewCount: Long,
-    val following: Boolean,
-    val watching: Boolean,
-    val thanked: Boolean,
-    val rewarded: Boolean,
-    val rewardedCount: Long,
-    val rewardPoint: Long,
-    val rewardContent: String,
-    val voteState: Int,
-    val commentPage: Int,
-    val commentPageCount: Int,
-    val comments: List<ArticleCommentView>,
-)
-
-fun ArticleDetailView.toPluginJson(): org.json.JSONObject = org.json.JSONObject().apply {
-    put("id", id)
-    put("title", title)
-    put("author", author)
-    put("authorUserName", authorUserName)
-    put("avatar", avatar)
-    put("time", time)
-    put("tags", tags)
-    put("markdown", markdown)
-    put("content", markdown)
-    put("imageUrls", org.json.JSONArray(imageUrls))
-    put("linkUrls", org.json.JSONArray(linkUrls))
-    put("commentCount", commentCount)
-    put("viewCount", viewCount)
-}
-
-data class ArticleCommentView(
-    val id: String,
-    val author: String,
-    val displayName: String,
-    val userName: String,
-    val time: String,
-    val content: String,
-    val imageUrls: List<String> = emptyList(),
-    val linkUrls: List<String> = emptyList(),
-    val goodCount: Long,
-    val badCount: Long,
-    val thankCount: Long,
-    val voteState: Int,
-    val thanked: Boolean,
-    val replyId: String,
-    val avatar: String,
-)
-
 data class EmojiGroupView(
     val id: String,
     val name: String,
     val isDefault: Boolean,
     val sort: Long = Long.MAX_VALUE,
-)
-
-data class ArticleDraftView(
-    val id: String,
-    val title: String,
-    val summary: String,
-    val tags: String,
-    val type: Int,
-    val columnId: String,
-    val columnTitle: String,
-    val chapterNo: String,
-    val updatedTime: Long,
-    val createdTime: Long = 0L,
-)
-
-data class ArticleDraftDetailView(
-    val id: String,
-    val title: String,
-    val content: String,
-    val thoughtContent: String,
-    val tags: String,
-    val type: Int,
-    val columnId: String,
-    val columnTitle: String,
-    val chapterNo: String,
-    val rewardContent: String,
-    val rewardPoint: String,
-    val qnaOfferPoint: Int,
-    val commentable: Boolean,
-    val anonymous: Boolean,
-    val notifyFollowers: Boolean,
-    val showInList: Int,
-    val statement: Int,
-    val updatedTime: Long,
-)
-
-data class ArticleDraftPayload(
-    val draftId: String = "",
-    val title: String,
-    val content: String,
-    val thoughtContent: String = "",
-    val tags: String,
-    val articleType: Int = 0,
-    val columnId: String = "",
-    val columnTitle: String = "",
-    val chapterNo: String = "",
-    val rewardContent: String = "",
-    val rewardPoint: String = "",
-    val qnaOfferPoint: Int = 0,
-    val commentable: Boolean = true,
-    val anonymous: Boolean = false,
-    val notifyFollowers: Boolean = false,
-    val showInList: Int = 1,
-    val statement: Int = 0,
 )
 
 data class EmojiItemView(
@@ -538,16 +228,3 @@ data class MedalView(
     val description: String = "",
     val rawAttr: String = "",
 )
-
-data class BreezemoonView(
-    val id: String,
-    val authorName: String,
-    val updated: String,
-    val created: String,
-    val timeAgo: String,
-    val content: String,
-    val createTime: String,
-    val city: String,
-    val avatar: String,
-)
-

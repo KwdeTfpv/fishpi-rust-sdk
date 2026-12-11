@@ -1,5 +1,8 @@
 package dev.fishpi.mobile
 
+import dev.fishpi.mobile.ui.kit.KitIconButton
+import dev.fishpi.mobile.ui.kit.KitIcons
+
 import dev.fishpi.mobile.ui.theme.FishPiType
 import android.Manifest
 import android.content.pm.PackageManager
@@ -18,8 +21,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -63,10 +64,15 @@ fun QrScannerScreen(
         LaunchedEffect(Unit) { permLauncher.launch(Manifest.permission.CAMERA) }
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             Text("需要相机权限", color = Color.White, modifier = Modifier.align(Alignment.Center))
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp).size(48.dp),
-            ) { Icon(Icons.Rounded.Close, "关闭", tint = Color.White, modifier = Modifier.size(28.dp)) }
+            KitIconButton(
+                KitIcons.Close,
+                "关闭",
+                onClose,
+                modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
+                tint = Color.White,
+                size = 48.dp,
+                iconSize = 28.dp,
+            )
         }
         return
     }
@@ -179,12 +185,15 @@ fun QrScannerScreen(
         }
 
         // Close
-        IconButton(
-            onClick = onClose,
-            modifier = Modifier.align(Alignment.TopStart).padding(16.dp).size(48.dp),
-        ) {
-            Icon(Icons.Rounded.Close, "关闭", tint = Color.White, modifier = Modifier.size(28.dp))
-        }
+        KitIconButton(
+            KitIcons.Close,
+            "关闭",
+            onClose,
+            modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
+            tint = Color.White,
+            size = 48.dp,
+            iconSize = 28.dp,
+        )
 
         // Hint
         Text(

@@ -5,4 +5,5 @@ data class PluginUiState(
     val backStack: List<PluginUiDocument> = emptyList(),
     val form: PluginFormState = PluginFormState(),
     val lastError: String? = null,
+    val frameToken: Long = 0,
 )

@@ -9,6 +9,5 @@ import androidx.compose.ui.Modifier
 internal fun FishPiOverlayWindow(content: @Composable () -> Unit) {
     Box(modifier = Modifier.fillMaxSize()) {
         content()
-        FishPiNotificationHost()
     }
 }

@@ -2,12 +2,21 @@
 
 -dontwarn org.commonmark.ext.gfm.strikethrough.Strikethrough
 
--keep class dev.fishpi.mobile.data.FishPiNative { *; }
-
--keepclassmembers class * {
-    public void onEvent(java.lang.String);
-}
-
--keepclassmembers class * {
-    @android.webkit.JavascriptInterface <methods>;
-}
+-keep class dev.fishpi.mobile.data.account.AccountNative { *; }
+-keep class dev.fishpi.mobile.data.account.CredentialSlot { *; }
+-keep interface dev.fishpi.mobile.data.account.AccountEndObserver { *; }
+-keepclassmembers class * implements dev.fishpi.mobile.data.account.AccountEndObserver { public void onEnded(long); }
+-keep class dev.fishpi.mobile.data.account.EnrollmentNative { *; }
+-keep class dev.fishpi.mobile.data.account.ScanNative { *; }
+-keep class dev.fishpi.mobile.data.StreamNative { *; }
+-keep class dev.fishpi.mobile.data.AppearanceNative { *; }
+-keep class dev.fishpi.mobile.data.NoticeNative { *; }
+-keep class dev.fishpi.mobile.data.CareerNative { *; }
+-keep class dev.fishpi.mobile.data.ArticlePages { *; }
+-keep class dev.fishpi.mobile.data.MemberProfileNative { *; }
+-keep class dev.fishpi.mobile.data.HomeFeedNative { *; }
+-keep class dev.fishpi.mobile.data.PluginCapabilitiesNative { *; }
+-keep class dev.fishpi.mobile.data.RoomMessagesNative { *; }
+-keep class dev.fishpi.mobile.data.DirectMessagesNative { *; }
+-keep class dev.fishpi.mobile.data.MediaLibraryNative { *; }
+-keep class dev.fishpi.mobile.data.UploadTransfer { *; }

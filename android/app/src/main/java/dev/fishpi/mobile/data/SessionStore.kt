@@ -1,18 +1,8 @@
 package dev.fishpi.mobile.data
 
 import android.content.Context
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
-
-data class SavedAccount(
-    val apiKey: String,
-    val userName: String,
-    val displayName: String,
-    val avatarUrl: String,
-)
 
 data class ChatFilterConfig(
     val blockedUsers: List<String> = DefaultBlockedUsers,
@@ -64,108 +54,8 @@ data class HomeWorkSettings(
     }
 }
 
-data class CachedUserActivity(
-    val activity: UserActivityView,
-    val date: String,
-    val fetchedAt: Long,
-    val attemptedAt: Long = fetchedAt,
-) {
-    fun isToday(): Boolean = date == todayKey()
-
-    fun isFresh(now: Long = System.currentTimeMillis()): Boolean =
-        isToday() && now - fetchedAt < ACTIVITY_REFRESH_INTERVAL_MS
-
-    fun isAttemptFresh(now: Long = System.currentTimeMillis()): Boolean =
-        isToday() && now - attemptedAt < ACTIVITY_REFRESH_INTERVAL_MS
-}
-
 class SessionStore(context: Context) {
     private val prefs = context.getSharedPreferences("fishpi-session", Context.MODE_PRIVATE)
-
-    fun getApiKey(): String =
-        prefs.getString(KEY_API_KEY, "").orEmpty()
-
-    fun saveApiKey(apiKey: String) {
-        prefs.edit().putString(KEY_API_KEY, apiKey.trim()).apply()
-    }
-
-    fun saveAccount(
-        apiKey: String,
-        user: FishPiUser,
-    ) {
-        val token = apiKey.trim()
-        if (token.isBlank()) return
-        val normalizedUserName = user.userName.normalizedKey()
-
-        val accounts = getAccounts()
-            .filterNot { account ->
-                account.apiKey == token ||
-                    (normalizedUserName.isNotBlank() &&
-                        account.userName.normalizedKey() == normalizedUserName)
-            }
-            .toMutableList()
-            .apply {
-                add(
-                    0,
-                    SavedAccount(
-                        apiKey = token,
-                        userName = user.userName,
-                        displayName = user.displayName,
-                        avatarUrl = user.userAvatarUrl,
-                    ),
-                )
-            }
-
-        prefs.edit()
-            .putString(KEY_API_KEY, token)
-            .putString(KEY_ACCOUNTS, accounts.toJson())
-            .apply()
-    }
-
-    fun getAccounts(): List<SavedAccount> {
-        val raw = prefs.getString(KEY_ACCOUNTS, "").orEmpty()
-        val accounts = runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (index in 0 until array.length()) {
-                    val item = array.optJSONObject(index) ?: continue
-                    val token = item.optString("apiKey").trim()
-                    if (token.isBlank()) continue
-                    add(
-                        SavedAccount(
-                            apiKey = token,
-                            userName = item.optString("userName"),
-                            displayName = item.optString("displayName").ifBlank { item.optString("userName") },
-                            avatarUrl = item.optString("avatarUrl"),
-                        ),
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-            .dedupAccounts()
-
-        val currentApiKey = getApiKey()
-        return if (accounts.none { it.apiKey == currentApiKey } && currentApiKey.isNotBlank()) {
-            accounts + SavedAccount(
-                apiKey = currentApiKey,
-                userName = "",
-                displayName = "当前账号",
-                avatarUrl = "",
-            )
-        } else {
-            accounts
-        }
-    }
-
-    fun clear(currentApiKey: String? = null) {
-        val editor = prefs.edit().remove(KEY_API_KEY)
-        val token = currentApiKey?.trim().orEmpty()
-        if (token.isNotBlank()) {
-            val remain = getAccounts().filterNot { it.apiKey == token }
-            editor.putString(KEY_ACCOUNTS, remain.toJson())
-        }
-        editor.apply()
-    }
 
     fun getChatFilters(): ChatFilterConfig {
         val raw = prefs.getString(KEY_CHAT_FILTERS, "").orEmpty()
@@ -207,13 +97,6 @@ class SessionStore(context: Context) {
 
     fun saveThemePresetKey(key: String) {
         prefs.edit().putString(KEY_THEME_PRESET, key).apply()
-    }
-
-    fun getGlassEffectsEnabled(): Boolean =
-        prefs.getBoolean(KEY_GLASS_EFFECTS_ENABLED, true)
-
-    fun saveGlassEffectsEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_GLASS_EFFECTS_ENABLED, enabled).apply()
     }
 
     fun getImportedThemeJsons(): List<String> {
@@ -274,82 +157,6 @@ class SessionStore(context: Context) {
                     .put("end_time", settings.endTime)
                     .put("weekend_mode", settings.weekendMode)
                     .put("custom_rest_days", settings.customRestDays.sorted().toIntJsonArray())
-                    .toString(),
-            )
-            .apply()
-    }
-
-    fun getHomeActivity(apiKey: String): CachedUserActivity? {
-        val token = apiKey.trim()
-        if (token.isBlank()) return null
-        val raw = prefs.getString(homeActivityKey(token), "").orEmpty()
-        if (raw.isBlank()) return null
-        return runCatching {
-            val json = JSONObject(raw)
-            val hasAttemptedAt = json.has("attempted_at")
-            val rawLiveness = json.optDouble("liveness", 0.0)
-            val legacyUnknownLiveness = !hasAttemptedAt && rawLiveness == 0.0
-            CachedUserActivity(
-                activity = UserActivityView(
-                    liveness = if (legacyUnknownLiveness) UNKNOWN_LIVENESS else rawLiveness,
-                    checkedIn = json.optBoolean("checked_in", false),
-                    livenessRewarded = json.optBoolean("liveness_rewarded", false),
-                ),
-                date = json.optString("date"),
-                fetchedAt = if (legacyUnknownLiveness) 0L else json.optLong("fetched_at", 0L),
-                attemptedAt = if (legacyUnknownLiveness) 0L else json.optLong("attempted_at", json.optLong("fetched_at", 0L)),
-            )
-        }.getOrNull()
-    }
-
-    fun saveHomeActivity(
-        apiKey: String,
-        activity: UserActivityView,
-        fetchedAt: Long = System.currentTimeMillis(),
-        attemptedAt: Long = fetchedAt,
-    ) {
-        val token = apiKey.trim()
-        if (token.isBlank()) return
-        val cached = getHomeActivity(token)?.takeIf { it.isToday() }
-        val nextActivity = if (cached?.activity?.livenessRewarded == true && !activity.livenessRewarded) {
-            activity.copy(livenessRewarded = true)
-        } else {
-            activity
-        }
-        prefs.edit()
-            .putString(
-                homeActivityKey(token),
-                JSONObject()
-                    .put("liveness", nextActivity.liveness)
-                    .put("checked_in", nextActivity.checkedIn)
-                    .put("liveness_rewarded", nextActivity.livenessRewarded)
-                    .put("date", todayKey())
-                    .put("fetched_at", fetchedAt)
-                    .put("attempted_at", attemptedAt)
-                    .toString(),
-            )
-            .apply()
-    }
-
-    fun saveHomeActivityAttempt(apiKey: String, activity: UserActivityView? = null) {
-        val token = apiKey.trim()
-        if (token.isBlank()) return
-        val cached = getHomeActivity(token)
-        val nextActivity = activity ?: cached?.activity ?: UserActivityView(
-            liveness = UNKNOWN_LIVENESS,
-            checkedIn = false,
-            livenessRewarded = false,
-        )
-        prefs.edit()
-            .putString(
-                homeActivityKey(token),
-                JSONObject()
-                    .put("liveness", nextActivity.liveness)
-                    .put("checked_in", nextActivity.checkedIn)
-                    .put("liveness_rewarded", nextActivity.livenessRewarded)
-                    .put("date", todayKey())
-                    .put("fetched_at", cached?.fetchedAt ?: 0L)
-                    .put("attempted_at", System.currentTimeMillis())
                     .toString(),
             )
             .apply()
@@ -419,12 +226,19 @@ class SessionStore(context: Context) {
             .apply()
     }
 
+    fun heartbeatRiskHidden(userId: String): Boolean =
+        prefs.getBoolean(heartbeatRiskKey(userId), false)
+
+    fun hideHeartbeatRisk(userId: String) {
+        prefs.edit().putBoolean(heartbeatRiskKey(userId), true).apply()
+    }
+
+    private fun heartbeatRiskKey(userId: String): String =
+        "heartbeat_risk_hidden_${userId.ifBlank { "guest" }}"
+
     private companion object {
-        const val KEY_API_KEY = "api_key"
-        const val KEY_ACCOUNTS = "accounts"
         const val KEY_CHAT_FILTERS = "chat_filters"
         const val KEY_THEME_PRESET = "theme_preset"
-        const val KEY_GLASS_EFFECTS_ENABLED = "glass_effects_enabled"
         const val KEY_IMPORTED_THEMES = "imported_themes"
         const val KEY_CHAT_WALLPAPER_URI = "chat_wallpaper_uri"
         const val KEY_HOME_WORK_SETTINGS = "home_work_settings"
@@ -469,56 +283,12 @@ data class NotificationPrefs(
     }
 
     // 关键词条目：以 /.../ 包裹视为正则，否则按包含匹配（大小写不敏感）
-    fun matchesChatKeyword(text: String): Boolean = matchedChatKeyword(text) != null
-
     fun matchedChatKeyword(text: String): String? {
         plainKeywords.firstOrNull { text.contains(it, ignoreCase = true) }?.let { return it }
         compiledKeywordRegex.forEach { regex ->
             runCatching { regex.find(text)?.value }.getOrNull()?.let { return it }
         }
         return null
-    }
-}
-
-private const val ACTIVITY_REFRESH_INTERVAL_MS = 10 * 60 * 1000L
-const val UNKNOWN_LIVENESS = -1.0
-
-private fun homeActivityKey(apiKey: String): String =
-    "home_activity_${apiKey.hashCode()}"
-
-private fun todayKey(): String =
-    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-
-private fun List<SavedAccount>.toJson(): String {
-    val array = JSONArray()
-    forEach { account ->
-        array.put(
-            org.json.JSONObject()
-                .put("apiKey", account.apiKey)
-                .put("userName", account.userName)
-                .put("displayName", account.displayName)
-                .put("avatarUrl", account.avatarUrl),
-        )
-    }
-    return array.toString()
-}
-
-private fun String.normalizedKey(): String = trim().lowercase()
-
-private fun List<SavedAccount>.dedupAccounts(): List<SavedAccount> {
-    if (isEmpty()) return this
-    val seenApiKeys = mutableSetOf<String>()
-    val seenUsers = mutableSetOf<String>()
-    return buildList {
-        for (account in this@dedupAccounts) {
-            val token = account.apiKey.trim()
-            if (token.isBlank() || !seenApiKeys.add(token)) continue
-
-            val userKey = account.userName.normalizedKey()
-            if (userKey.isNotBlank() && !seenUsers.add(userKey)) continue
-
-            add(account)
-        }
     }
 }
 

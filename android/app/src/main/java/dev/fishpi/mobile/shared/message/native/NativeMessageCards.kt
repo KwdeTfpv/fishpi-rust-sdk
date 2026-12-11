@@ -84,7 +84,7 @@ internal class MusicCardView(
                 addView(TextView(context).apply {
                     text = card.title.ifBlank { "音乐" }
                     setTextColor(theme.bubbleText)
-                    textSize = 14f
+                    textSize = theme.cardTitleTextSizeSp
                     typeface = Typeface.DEFAULT_BOLD
                     includeFontPadding = false
                     maxLines = 1
@@ -93,7 +93,7 @@ internal class MusicCardView(
                 addView(TextView(context).apply {
                     text = card.from.ifBlank { "音乐分享" }
                     setTextColor(theme.weakText)
-                    textSize = 11f
+                    textSize = theme.microTextSizeSp
                     includeFontPadding = false
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
@@ -114,7 +114,7 @@ internal class MusicCardView(
             val placeholder = TextView(context).apply {
                 text = "♪"
                 setTextColor(theme.accent)
-                textSize = 22f
+                textSize = theme.cardGlyphTextSizeSp
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 includeFontPadding = false
@@ -179,7 +179,7 @@ internal class RedPacketCardView(
         val action = when {
             packet == null -> ""
             packet.finished -> "已抢完"
-            isMine -> "查看详情"
+            isMine && packet.needGesture -> "查看详情"
             !packet.openable -> "不可领取"
             showGestureActions -> "猜拳领取"
             packet.needGesture -> "猜拳领取"
@@ -212,7 +212,7 @@ internal class RedPacketCardView(
                 addView(TextView(context).apply {
                     text = "🧧 ${packet?.typeName ?: "红包"}"
                     setTextColor(NativeRedPacketText)
-                    textSize = 15f
+                    textSize = theme.cardHeadingTextSizeSp
                     typeface = Typeface.DEFAULT_BOLD
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
@@ -222,7 +222,7 @@ internal class RedPacketCardView(
                     addView(TextView(context).apply {
                         text = amount
                         setTextColor(NativeRedPacketBackground)
-                        textSize = 11f
+                        textSize = theme.microTextSizeSp
                         typeface = Typeface.DEFAULT_BOLD
                         includeFontPadding = false
                         background = cardBackground(NativeRedPacketText, theme.radiusSelectorDp)
@@ -241,7 +241,7 @@ internal class RedPacketCardView(
                 addView(TextView(context).apply {
                     text = packetMessage
                     setTextColor(NativeRedPacketText.withAlpha(232))
-                    textSize = 13f
+                    textSize = theme.cardBodyTextSizeSp
                     maxLines = 2
                     ellipsize = TextUtils.TruncateAt.END
                     layoutParams = LinearLayout.LayoutParams(
@@ -257,7 +257,7 @@ internal class RedPacketCardView(
                 addView(TextView(context).apply {
                     text = listOf(progress, action).filter(String::isNotBlank).joinToString(" · ")
                     setTextColor(NativeRedPacketText.withAlpha(210))
-                    textSize = 12f
+                    textSize = theme.labelTextSizeSp
                     typeface = Typeface.DEFAULT_BOLD
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END

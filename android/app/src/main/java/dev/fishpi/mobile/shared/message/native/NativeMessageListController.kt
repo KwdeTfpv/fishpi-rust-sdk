@@ -9,6 +9,7 @@ internal class NativeMessageListController {
     internal var recyclerView: RecyclerView? = null
     internal var adapter: NativeMessageAdapter? = null
     private var pendingScrollToBottom = false
+    private var stickToBottom = false
     private var scrollRetryCount = 0
     private val maxScrollToBottomRetries = 8
     private var lastNearTop: Boolean? = null
@@ -25,6 +26,19 @@ internal class NativeMessageListController {
         pendingScrollToBottom = true
         scrollRetryCount = 0
         flushScrollToBottom()
+    }
+
+    fun beginStickToBottom() {
+        stickToBottom = true
+        requestScrollToBottom()
+    }
+
+    fun endStickToBottom() {
+        stickToBottom = false
+    }
+
+    fun onContentLayoutChanged() {
+        if (stickToBottom && !isNearBottom()) requestScrollToBottom()
     }
 
     fun onItemsChanged() {
@@ -109,8 +123,10 @@ internal class NativeMessageListController {
             return false
         }
         view.post {
+            if (!pendingScrollToBottom) return@post
             val latestCount = adapter?.itemCount ?: view.adapter?.itemCount ?: 0
             if (latestCount > 0) {
+                view.stopScroll()
                 val layout = view.layoutManager as? LinearLayoutManager
                 if (layout != null) {
                     layout.scrollToPositionWithOffset(latestCount - 1, 0)
@@ -140,6 +156,20 @@ internal class NativeMessageListController {
         if (index >= 0) {
             recyclerView?.post { recyclerView?.smoothScrollToPosition(index) }
         }
+    }
+
+    fun locateToMessage(messageId: String): Boolean {
+        val view = recyclerView ?: return false
+        val rows = adapter?.currentItems ?: return false
+        val index = rows.indexOfFirst { it.message.oId == messageId }
+        if (index < 0) return false
+        endStickToBottom()
+        pendingScrollToBottom = false
+        scrollRetryCount = 0
+        view.stopScroll()
+        val layout = view.layoutManager as? LinearLayoutManager
+        if (layout != null) layout.scrollToPositionWithOffset(index, view.height / 3) else view.scrollToPosition(index)
+        return true
     }
 
     fun keepPositionAfterPrepend(insertedCount: Int) {

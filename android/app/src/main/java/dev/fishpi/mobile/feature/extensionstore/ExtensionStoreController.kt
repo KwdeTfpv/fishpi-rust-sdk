@@ -2,9 +2,12 @@ package dev.fishpi.mobile.feature.extensionstore
 
 import dev.fishpi.mobile.core.ui.UiController
 import dev.fishpi.mobile.data.ExtensionStoreClient
+import dev.fishpi.mobile.data.ExtensionStoreHttpException
 import dev.fishpi.mobile.data.ExtensionStoreItem
 import dev.fishpi.mobile.data.ExtensionStoreSession
 import dev.fishpi.mobile.data.ExtensionStoreUploadRequest
+import dev.fishpi.mobile.data.account.AccountFailure
+import dev.fishpi.mobile.data.extensionStoreAccessToken
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -19,11 +22,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import dev.fishpi.mobile.ui.state.ListLoadState
 
 internal class ExtensionStoreController(
-    private val apiKey: String,
+    private val owner: Long,
     private val client: ExtensionStoreClient = ExtensionStoreClient.shared,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : UiController<ExtensionStoreState, ExtensionStoreAction> {
@@ -34,6 +38,7 @@ internal class ExtensionStoreController(
     val effects: SharedFlow<ExtensionStoreEffect> = _effects.asSharedFlow()
 
     private var initialized = false
+    private val authMutex = Mutex()
     private var searchJob: Job? = null
     private var loadRequestId = 0
     private var draftsRequestId = 0
@@ -76,41 +81,53 @@ internal class ExtensionStoreController(
 
     private fun initialize(force: Boolean = false) {
         if (!force && initialized) return
-        if (_state.value.isAuthenticating) return
         initialized = true
-        if (apiKey.isBlank()) {
-            _state.update {
-                it.copy(
-                    authError = "请先登录后使用鱼排扩展集市",
-                    items = emptyList(),
-                    total = 0,
-                    page = 0,
-                    list = ListLoadState(hasMore = false, isEmpty = true),
-                )
-            }
-            return
-        }
         scope.launch {
-            _state.update { it.copy(isAuthenticating = true, authError = null) }
+            val session = authenticate()
+            loadStore(activeSession = session, reset = true)
+        }
+    }
+
+    private suspend fun authenticate(): ExtensionStoreSession? = authMutex.withLock {
+        _state.update { it.copy(isAuthenticating = true, authError = null) }
+        val result = withContext(Dispatchers.IO) {
             runCatching {
-                withContext(Dispatchers.IO) { client.getToken(apiKey) }
-            }.onSuccess { session ->
-                _state.update { it.copy(session = session, isAuthenticating = false) }
-                loadStore(session, reset = true)
-            }.onFailure { throwable ->
-                initialized = false
-                _state.update {
-                    it.copy(
-                        authError = throwable.message ?: "鱼排扩展集市鉴权失败",
-                        isAuthenticating = false,
-                        items = emptyList(),
-                        total = 0,
-                        page = 0,
-                        list = ListLoadState(hasMore = false, isEmpty = true),
-                    )
-                }
+                val token = extensionStoreAccessToken(owner)
+                client.exchangeToken(token)
             }
         }
+        result.fold(
+            onSuccess = { session ->
+                _state.update { it.copy(session = session, isAuthenticating = false, authError = null) }
+                session
+            },
+            onFailure = { throwable ->
+                _state.update {
+                    it.copy(session = null, isAuthenticating = false, authError = authFailureMessage(throwable))
+                }
+                null
+            },
+        )
+    }
+
+    private suspend fun authenticateIfNeeded(): ExtensionStoreSession? =
+        _state.value.session ?: authenticate()
+
+    private suspend fun <T> withAuth(block: suspend (String) -> T): T {
+        val session = authenticateIfNeeded()
+            ?: throw IllegalStateException(_state.value.authError ?: "集市登录失败")
+        return try {
+            block(session.accessToken)
+        } catch (error: ExtensionStoreHttpException) {
+            if (error.status != 401) throw error
+            val renewed = authenticate() ?: throw error
+            block(renewed.accessToken)
+        }
+    }
+
+    private fun authFailureMessage(throwable: Throwable): String = when (throwable) {
+        is AccountFailure -> "集市登录失败：${throwable.message ?: "摸鱼派登录已失效"}"
+        else -> "集市登录失败：${throwable.message ?: "未知错误"}"
     }
 
     private fun loadStore(
@@ -138,7 +155,16 @@ internal class ExtensionStoreController(
                         )
                     }
                     val purchasesTask = if (reset) {
-                        async { activeSession?.let { client.getMyPurchases(it.accessToken) }.orEmpty() }
+                        async {
+                            val session = activeSession ?: return@async emptyList<ExtensionStoreItem>()
+                            runCatching { client.getMyPurchases(session.accessToken) }
+                                .getOrElse { error ->
+                                    if (error is ExtensionStoreHttpException && error.status == 401) {
+                                        withContext(Dispatchers.IO) { authenticate() }
+                                    }
+                                    emptyList()
+                                }
+                        }
                     } else {
                         null
                     }
@@ -192,63 +218,51 @@ internal class ExtensionStoreController(
     }
 
     private fun purchaseItem(item: ExtensionStoreItem) {
-        val token = _state.value.session?.accessToken
-        if (token.isNullOrBlank()) {
-            emitEffect(ExtensionStoreEffect.ShowError("请先完成集市鉴权"))
-            return
-        }
         if (_state.value.purchasingId != null) return
         scope.launch {
             _state.update { it.copy(purchasingId = item.id) }
             val purchased = runCatching {
-                withContext(Dispatchers.IO) { client.purchaseItem(token, item.id) }
+                withContext(Dispatchers.IO) {
+                    val purchasedItem = withAuth { token -> client.purchaseItem(token, item.id) }
+                    val purchases = runCatching {
+                        withAuth { token -> client.getMyPurchases(token) }
+                    }.getOrDefault(emptyList())
+                    purchasedItem to purchases
+                }
             }
             purchased.onFailure { throwable ->
                 _state.update { it.copy(purchasingId = null) }
                 emitEffect(ExtensionStoreEffect.ShowError("购买失败：${throwable.message ?: "未知错误"}"))
                 return@launch
             }
-            val purchasedItem = purchased.getOrThrow().copy(isPurchased = true)
+            val (purchasedItem, purchases) = purchased.getOrThrow()
             _state.update {
                 it.copy(
-                    purchasedItems = (it.purchasedItems.filterNot { current -> current.id == purchasedItem.id } + purchasedItem)
+                    purchasedItems = (purchases.filterNot { current -> current.id == purchasedItem.id } + purchasedItem.copy(isPurchased = true))
                         .sortedByDescending { current -> current.id },
                     purchasingId = null,
                 )
             }
             emitEffect(ExtensionStoreEffect.ShowMessage("${item.displayName()} 已购买"))
-            runCatching {
-                withContext(Dispatchers.IO) { client.getMyPurchases(token) }
-            }.onSuccess { purchases ->
-                _state.update { it.copy(purchasedItems = purchases) }
-            }.onFailure { throwable ->
-                emitEffect(ExtensionStoreEffect.ShowError("购买成功，但购买列表刷新失败：${throwable.message ?: "未知错误"}"))
-            }
         }
     }
 
     private fun uploadItem(request: ExtensionStoreUploadRequest) {
-        val token = _state.value.session?.accessToken
-        if (token.isNullOrBlank()) {
-            emitEffect(ExtensionStoreEffect.ShowError("请先完成集市鉴权"))
-            return
-        }
         if (_state.value.isUploading) return
         val draftId = request.draftId
         scope.launch {
             _state.update { it.copy(isUploading = true) }
             runCatching {
                 withContext(Dispatchers.IO) {
-                    when {
-                        // 编辑已有草稿并提交审核：先保存最新改动到草稿，再走发布草稿接口
-                        draftId != null && !request.isDraft -> {
-                            client.updateDraft(token, draftId, request.copy(isDraft = true))
-                            client.publishDraft(token, draftId)
+                    withAuth { token ->
+                        when {
+                            draftId != null && !request.isDraft -> {
+                                client.updateDraft(token, draftId, request.copy(isDraft = true))
+                                client.publishDraft(token, draftId)
+                            }
+                            draftId != null -> client.updateDraft(token, draftId, request)
+                            else -> client.uploadItem(token, request)
                         }
-                        // 编辑已有草稿并存草稿：更新原草稿，不再新建副本
-                        draftId != null -> client.updateDraft(token, draftId, request)
-                        // 新建作品：发布或首次存草稿
-                        else -> client.uploadItem(token, request)
                     }
                 }
             }.onSuccess {
@@ -282,16 +296,13 @@ internal class ExtensionStoreController(
         if (request.isDraft) "草稿已保存" else "发布成功，作品已进入审核流程"
 
     private fun deleteDraft(item: ExtensionStoreItem) {
-        val token = _state.value.session?.accessToken
-        if (token.isNullOrBlank()) {
-            emitEffect(ExtensionStoreEffect.ShowError("请先完成集市鉴权"))
-            return
-        }
         if (_state.value.deletingDraftId != null) return
         scope.launch {
             _state.update { it.copy(deletingDraftId = item.id) }
             runCatching {
-                withContext(Dispatchers.IO) { client.deleteItem(token, item.id) }
+                withContext(Dispatchers.IO) {
+                    withAuth { token -> client.deleteItem(token, item.id) }
+                }
             }.onSuccess {
                 _state.update {
                     val remaining = it.drafts.filterNot { draft -> draft.id == item.id }
@@ -312,11 +323,6 @@ internal class ExtensionStoreController(
 
     private fun loadDrafts(reset: Boolean) {
         if (!reset && !_state.value.draftsList.canLoadMore) return
-        val token = _state.value.session?.accessToken
-        if (token.isNullOrBlank()) {
-            _state.update { it.copy(draftsList = it.draftsList.failed("请先完成集市鉴权"), drafts = emptyList()) }
-            return
-        }
         val requestId = ++draftsRequestId
         val snapshot = _state.value
         val nextPage = if (reset) 1 else snapshot.draftsPage + 1
@@ -328,7 +334,7 @@ internal class ExtensionStoreController(
             }
             runCatching {
                 withContext(Dispatchers.IO) {
-                    client.getMyDrafts(token, page = nextPage, limit = 12)
+                    withAuth { token -> client.getMyDrafts(token, page = nextPage, limit = 12) }
                 }
             }.onSuccess { drafts ->
                 if (requestId == draftsRequestId) {
@@ -382,7 +388,6 @@ internal class ExtensionStoreController(
         scope.launch {
             _state.update { it.copy(openingDraftId = item.id) }
             runCatching {
-                // 草稿列表不含正文/标识符，需拉全量详情后再填充编辑表单
                 withContext(Dispatchers.IO) { client.getItem(item.id, token) }
             }.onSuccess { full ->
                 if (requestId == draftOpenRequestId) {

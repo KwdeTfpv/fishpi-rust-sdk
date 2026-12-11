@@ -69,11 +69,12 @@ internal fun NativeMessageList(
     val palette = LocalFishPiPalette.current
     val tokens = LocalFishPiThemeTokens.current
     val context = LocalContext.current
-    val theme = remember(palette, tokens) { NativeMessageTheme.fromTheme(palette, tokens) }
+    val theme = remember(palette, tokens) { NativeMessageTheme.forChat(palette, tokens) }
     val imageLoader = rememberFishPiImageLoader()
     val markdownCache = remember(palette) { ChatMarkdownRenderCache() }
     val renderScope = remember(palette) { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     val handledScrollToBottomRequest = remember { mutableStateOf(scrollToBottomRequest) }
+    val initialized = remember { mutableStateOf(false) }
     val currentOnNearBottomChanged = rememberUpdatedState(onNearBottomChanged)
     val currentOnNearTopChanged = rememberUpdatedState(onNearTopChanged)
     val currentOnVisibleRangeChanged = rememberUpdatedState(onVisibleRangeChanged)
@@ -193,6 +194,16 @@ internal fun NativeMessageList(
             if (itemsChanged) {
                 controller.restorePrependAnchorIfNeeded()
             }
+            if (!initialized.value && items.isNotEmpty()) {
+                initialized.value = true
+                handledScrollToBottomRequest.value = scrollToBottomRequest
+                if (allowScrollToBottom && locateMessageId == null) controller.requestScrollToBottom()
+            }
+            val located = locateMessageId
+            if (located != null && controller.locateToMessage(located)) {
+                chatAdapter.flashMessage(located)
+                onLocateMessageHandled()
+            }
             if (itemsChanged || presentationChanged || paddingChanged || controller.hasPendingScrollToBottom) {
                 view.postOnAnimation {
                     controller.onItemsChanged()
@@ -222,14 +233,6 @@ internal fun NativeMessageList(
     LaunchedEffect(active, redPacketJumpTargetId) {
         if (active) {
             redPacketJumpTargetId?.let(controller::scrollToMessage)
-        }
-    }
-
-    LaunchedEffect(active, locateMessageRequest, locateMessageId) {
-        if (active && locateMessageRequest > 0) {
-            val target = locateMessageId ?: return@LaunchedEffect
-            controller.scrollToMessage(target)
-            onLocateMessageHandled()
         }
     }
 

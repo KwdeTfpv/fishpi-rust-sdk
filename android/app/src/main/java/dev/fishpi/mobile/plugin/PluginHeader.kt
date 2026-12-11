@@ -1,28 +1,26 @@
 package dev.fishpi.mobile.plugin
 
 internal data class PluginHeader(
-    val name: String,
-    val author: String = "",
-    val version: String = "0.0.1",
-    val scenes: List<String> = emptyList(),
-    val permissions: List<String> = emptyList(),
-)
+    val name: String, val author: String, val version: String,
+    val scenes: List<String>, val permissions: List<String>,
+) {
+    fun checkCapabilities() {
+        val unknown = permissions - PluginCatalog.permissions.keys
+        require(unknown.isEmpty()) { "版本不兼容：不支持权限 ${unknown.joinToString()}" }
+        require(scenes.all { it == "article" || it == "chatRoom" }) { "版本不兼容：仅支持文章或公开聊天室场景" }
+    }
+    fun supports(scene: String) = (scene == "article" || scene == "chatRoom") && (scenes.isEmpty() || scene in scenes)
+}
 
 internal object PluginHeaderParser {
-    private val META_RE = Regex("""^//\s*@(\w+)\s+(.+)$""", setOf(RegexOption.MULTILINE))
-
+    private val meta = Regex("""^//\s*@(\w+)\s+(.+)$""", RegexOption.MULTILINE)
     fun parse(script: String): PluginHeader? {
-        val end = script.indexOf("==/FishPiPlugin==")
         val start = script.indexOf("==FishPiPlugin==")
-        if (start < 0 || end < 0) return null
-        val block = script.substring(start, end)
-        val meta = META_RE.findAll(block).associate { it.groupValues[1] to it.groupValues[2].trim() }
-        return PluginHeader(
-            name = meta["name"] ?: return null,
-            author = meta["author"] ?: "",
-            version = meta["version"] ?: "0.0.1",
-            scenes = meta["scenes"]?.split(",")?.map { it.trim() } ?: emptyList(),
-            permissions = meta["permissions"]?.split(",")?.map { it.trim() } ?: emptyList(),
-        )
+        val end = script.indexOf("==/FishPiPlugin==")
+        if (start < 0 || end <= start || end - start > 4096) return null
+        val fields = meta.findAll(script.substring(start, end)).associate { it.groupValues[1] to it.groupValues[2].trim() }
+        fun list(key: String) = fields[key]?.split(',')?.map(String::trim)?.filter(String::isNotEmpty)?.distinct().orEmpty()
+        val name = fields["name"]?.takeIf { it.isNotBlank() && it.length <= 80 } ?: return null
+        return PluginHeader(name, fields["author"].orEmpty(), fields["version"].orEmpty(), list("scenes"), list("permissions"))
     }
 }

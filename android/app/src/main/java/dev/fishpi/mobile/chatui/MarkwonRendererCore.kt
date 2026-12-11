@@ -17,7 +17,8 @@ import android.widget.TextView
 import dev.fishpi.mobile.utils.FishPiMentionRegex
 import dev.fishpi.mobile.utils.PlainUrlRegex
 import dev.fishpi.mobile.utils.renderFishPiEmojiShortcodes
-import dev.fishpi.mobile.utils.toFishPiMemberNameOrNull
+import dev.fishpi.mobile.shared.content.ContentLinkTarget
+import dev.fishpi.mobile.shared.content.contentLinkTarget
 import dev.fishpi.mobile.utils.trimUrlPunctuation
 import io.noties.markwon.AbstractMarkwonPlugin
 import io.noties.markwon.Markwon
@@ -71,12 +72,7 @@ internal class MarkwonRendererCore(
 
             override fun configureConfiguration(builder: MarkwonConfiguration.Builder) {
                 builder.linkResolver { _, link ->
-                    val memberName = link.toFishPiMemberNameOrNull()
-                    if (memberName != null) {
-                        onMentionClick(memberName)
-                    } else {
-                        onLinkClick(link)
-                    }
+                    openLink(link)
                 }
             }
 
@@ -149,6 +145,11 @@ internal class MarkwonRendererCore(
         return applyMentionAndWebUrlSpans(spanned)
     }
 
+    private fun openLink(url: String) {
+        val target = contentLinkTarget(url)
+        if (target is ContentLinkTarget.Member) onMentionClick(target.name) else onLinkClick(url)
+    }
+
     private fun applyMentionAndWebUrlSpans(source: Spanned): Spanned {
         val spannable = trimTrailingWhitespace(source)
         PlainUrlRegex.findAll(spannable).forEach { match ->
@@ -157,8 +158,7 @@ internal class MarkwonRendererCore(
             if (existingLinks.isEmpty()) {
                 val url = match.value.trimUrlPunctuation()
                 val end = start + url.length
-                val span = if (spannable.isInQuoteRange(start, end)) QuoteUrlSpan(url, weakTextColor) else URLSpan(url)
-                spannable.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                spannable.setSpan(RoutedUrlSpan(url, ::openLink), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
         FishPiMentionRegex.findAll(spannable).forEach { match ->
@@ -219,11 +219,7 @@ internal class MarkwonRendererCore(
             }
             val flags = getSpanFlags(span)
             removeSpan(span)
-            val next = when (span) {
-                is URLSpan -> QuoteUrlSpan(span.url, weakTextColor)
-                else -> QuoteTintClickableSpan(span, weakTextColor)
-            }
-            setSpan(next, start, end, flags)
+            setSpan(QuoteTintClickableSpan(span, weakTextColor), start, end, flags)
         }
     }
 
@@ -252,15 +248,8 @@ internal class MarkwonRendererCore(
 
 private interface QuoteNeutralSpan
 
-private class QuoteUrlSpan(
-    url: String,
-    private val color: Int,
-) : URLSpan(url), QuoteNeutralSpan {
-    override fun updateDrawState(ds: TextPaint) {
-        super.updateDrawState(ds)
-        ds.color = color
-        ds.isUnderlineText = false
-    }
+private class RoutedUrlSpan(url: String, private val open: (String) -> Unit) : URLSpan(url) {
+    override fun onClick(widget: View) = open(url)
 }
 
 private class QuoteTintClickableSpan(

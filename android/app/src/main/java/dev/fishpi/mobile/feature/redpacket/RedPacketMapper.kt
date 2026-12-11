@@ -27,15 +27,9 @@ fun RedPacketGot.toRedPacketUiModel(): RedPacketGotUiModel =
         avatar = avatar,
         userMoney = userMoney,
         time = time,
-    )
-
-fun RedPacketGotUiModel.toLegacyRedPacketGot(): RedPacketGot =
-    RedPacketGot(
-        userId = userId,
-        userName = userName,
-        avatar = avatar,
-        userMoney = userMoney,
-        time = time,
+        userNickname = userNickname,
+        gesture = gesture,
+        outcome = outcome,
     )
 
 fun RedPacketOpenResult.toRedPacketResultUiModel(
@@ -44,16 +38,22 @@ fun RedPacketOpenResult.toRedPacketResultUiModel(
     packetMessage: String,
     selfUsername: String,
     finished: Boolean,
+    selfUserId: String = "",
+    senderNickname: String = "",
 ): RedPacketResultUiModel =
     RedPacketResultUiModel(
         message = message,
         count = count,
         got = got,
-        gesture = gesture,
+        senderGesture = senderGesture,
         who = who.map { it.toRedPacketUiModel() },
         senderName = this.senderName.ifBlank { senderName },
         senderAvatar = this.senderAvatar.ifBlank { senderAvatar },
         packetMessage = packetMessage,
         selfUsername = selfUsername,
         finished = finished,
+        selfUserId = selfUserId,
+        senderNickname = this.senderNickname.ifBlank { senderNickname },
+        packetType = packetType,
+        senderId = senderId,
     )

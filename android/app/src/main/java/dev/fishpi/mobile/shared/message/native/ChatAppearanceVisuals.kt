@@ -7,7 +7,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
-import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
@@ -144,20 +143,14 @@ internal class ChatBubbleBoxDrawable(
             cornerRadiiPx,
             Path.Direction.CW,
         )
-        val radians = Math.toRadians(angleDegrees.toDouble())
-        val dx = Math.sin(radians).toFloat()
-        val dy = -Math.cos(radians).toFloat()
-        val length = kotlin.math.abs(box.width() * dx) + kotlin.math.abs(box.height() * dy)
-        val cx = box.centerX()
-        val cy = box.centerY()
-        fillPaint.shader = LinearGradient(
-            cx - dx * length / 2f,
-            cy - dy * length / 2f,
-            cx + dx * length / 2f,
-            cy + dy * length / 2f,
-            intArrayOf(topColor, bottomColor),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP,
+        fillPaint.shader = angleLinearGradient(
+            centerX = box.centerX(),
+            centerY = box.centerY(),
+            width = box.width(),
+            height = box.height(),
+            angleDegrees = angleDegrees,
+            colors = intArrayOf(topColor, bottomColor),
+            positions = floatArrayOf(0f, 1f),
         )
         borderPaint.color = borderColor
         borderPaint.strokeWidth = borderWidthPx
@@ -267,20 +260,14 @@ internal class ChatAvatarFrameDrawable(
                 gradientPositions,
             )
         } else {
-            val radians = Math.toRadians(angleDegrees.toDouble())
-            val dx = Math.sin(radians).toFloat()
-            val dy = -Math.cos(radians).toFloat()
-            val length = kotlin.math.abs(box.width() * dx) + kotlin.math.abs(box.height() * dy)
-            val cx = box.centerX()
-            val cy = box.centerY()
-            fillPaint.shader = LinearGradient(
-                cx - dx * length / 2f,
-                cy - dy * length / 2f,
-                cx + dx * length / 2f,
-                cy + dy * length / 2f,
-                gradientColors,
-                gradientPositions,
-                Shader.TileMode.CLAMP,
+            fillPaint.shader = angleLinearGradient(
+                centerX = box.centerX(),
+                centerY = box.centerY(),
+                width = box.width(),
+                height = box.height(),
+                angleDegrees = angleDegrees,
+                colors = gradientColors,
+                positions = gradientPositions,
             )
         }
         borderPaint.color = borderColor
@@ -453,30 +440,44 @@ internal object ChatAppearanceRenderer {
             PAIPAI_ORANGE -> paipaiOrangeFrame(tokens, resources, density)
             FISHPOND_BLUE -> fishpondBlueFrame(tokens, resources, density)
             GOLD -> goldFrame(density)
-            PAIPAI_STAMP -> paipaiStampFrame(tokens, resources, density)
-            STAR_RING -> starRingFrame(tokens, density)
-            TIDE -> tideFrame(tokens, density)
+            PAIPAI_STAMP -> ringFrame(
+                tint = 0xFFD9B47D.toInt(),
+                badge = ChatBadgeVisual(
+                    style = ChatBadgeStyle.Logo,
+                    sizePx = 17f * density,
+                    anchorRightPx = 5f * density,
+                    anchorBottomPx = 5f * density,
+                    logo = logo(resources),
+                ),
+                tokens = tokens,
+                density = density,
+                outline = true,
+            )
+            STAR_RING -> ringFrame(
+                tint = 0xFFB8A9DB.toInt(),
+                badge = ChatBadgeVisual(
+                    style = ChatBadgeStyle.Glyph,
+                    sizePx = 22f * density,
+                    anchorRightPx = 5f * density,
+                    anchorBottomPx = 9f * density,
+                    glyph = "✦",
+                    glyphColor = 0xFFB8A9DB.toInt(),
+                ),
+                tokens = tokens,
+                density = density,
+                outline = false,
+            )
+            TIDE -> ringFrame(
+                tint = 0xFF75BACE.toInt(),
+                badge = null,
+                tokens = tokens,
+                density = density,
+                outline = false,
+            )
             SAKURA_LETTER -> return ChatSakura.frame(ChatSakuraStyle.Letter, dark, density, isMine)
             SAKURA_MOON -> return ChatSakura.frame(ChatSakuraStyle.Moon, dark, density, isMine)
             NIGHT_SAKURA -> return ChatSakura.frame(ChatSakuraStyle.Letter, dark, density, isMine)
             else -> null
-        }
-    }
-
-    private fun dp(value: Int, density: Float): Int = (value * density).roundToInt()
-
-    private fun cornerRadii(
-        smallDp: Float,
-        largeDp: Float,
-        smallAtTopLeft: Boolean,
-        density: Float,
-    ): FloatArray {
-        val small = smallDp * density
-        val large = largeDp * density
-        return if (smallAtTopLeft) {
-            floatArrayOf(small, small, large, large, large, large, large, large)
-        } else {
-            floatArrayOf(large, large, small, small, large, large, large, large)
         }
     }
 
@@ -804,12 +805,13 @@ internal object ChatAppearanceRenderer {
         )
     }
 
-    private fun paipaiStampFrame(
+    private fun ringFrame(
+        tint: Int,
+        badge: ChatBadgeVisual?,
         tokens: WebTokens,
-        resources: Resources,
         density: Float,
+        outline: Boolean,
     ): ChatAvatarFrameVisual {
-        val tint = 0xFFD9B47D.toInt()
         val background = ChatAvatarFrameDrawable(
             gradientColors = intArrayOf(colorMix(tint, 0.22f, tokens.card), tokens.card),
             gradientPositions = floatArrayOf(0f, 1f),
@@ -819,68 +821,15 @@ internal object ChatAppearanceRenderer {
             cornerRadiusPx = 12f * density,
             ringColor = colorMix(tint, 0.30f, Color.TRANSPARENT),
             ringPx = 2f * density,
-            outlineColor = tint,
-            outlineStrokePx = density,
-            outlineOffsetPx = 2f * density,
+            outlineColor = if (outline) tint else Color.TRANSPARENT,
+            outlineStrokePx = if (outline) density else 0f,
+            outlineOffsetPx = if (outline) 2f * density else 0f,
         )
         return ChatAvatarFrameVisual(
             background = background,
             borderPx = density,
             paddingPx = 3f * density,
-            badge = ChatBadgeVisual(
-                style = ChatBadgeStyle.Logo,
-                sizePx = 17f * density,
-                anchorRightPx = 5f * density,
-                anchorBottomPx = 5f * density,
-                logo = logo(resources),
-            ),
-        )
-    }
-
-    private fun starRingFrame(tokens: WebTokens, density: Float): ChatAvatarFrameVisual {
-        val tint = 0xFFB8A9DB.toInt()
-        val background = ChatAvatarFrameDrawable(
-            gradientColors = intArrayOf(colorMix(tint, 0.22f, tokens.card), tokens.card),
-            gradientPositions = floatArrayOf(0f, 1f),
-            angleDegrees = 135f,
-            borderColor = colorMix(tint, 0.75f, tokens.border),
-            borderWidthPx = density,
-            cornerRadiusPx = 12f * density,
-            ringColor = colorMix(tint, 0.30f, Color.TRANSPARENT),
-            ringPx = 2f * density,
-        )
-        return ChatAvatarFrameVisual(
-            background = background,
-            borderPx = density,
-            paddingPx = 3f * density,
-            badge = ChatBadgeVisual(
-                style = ChatBadgeStyle.Glyph,
-                sizePx = 22f * density,
-                anchorRightPx = 5f * density,
-                anchorBottomPx = 9f * density,
-                glyph = "✦",
-                glyphColor = tint,
-            ),
-        )
-    }
-
-    private fun tideFrame(tokens: WebTokens, density: Float): ChatAvatarFrameVisual {
-        val tint = 0xFF75BACE.toInt()
-        val background = ChatAvatarFrameDrawable(
-            gradientColors = intArrayOf(colorMix(tint, 0.22f, tokens.card), tokens.card),
-            gradientPositions = floatArrayOf(0f, 1f),
-            angleDegrees = 135f,
-            borderColor = colorMix(tint, 0.75f, tokens.border),
-            borderWidthPx = density,
-            cornerRadiusPx = 12f * density,
-            ringColor = colorMix(tint, 0.30f, Color.TRANSPARENT),
-            ringPx = 2f * density,
-        )
-        return ChatAvatarFrameVisual(
-            background = background,
-            borderPx = density,
-            paddingPx = 3f * density,
-            badge = null,
+            badge = badge,
         )
     }
 
@@ -1025,7 +974,6 @@ internal class ChatAppearancePreviewView(context: android.content.Context) : and
     private var classicText = 0xFF2C2E33.toInt()
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private var sticker: android.widget.ImageView? = null
     private var stickerUrl: String? = null
     private var avatarUrl: String? = null
@@ -1058,36 +1006,6 @@ internal class ChatAppearancePreviewView(context: android.content.Context) : and
             bubble?.background as? SakuraDuoDrawable,
             frame?.background as? SakuraDuoDrawable,
         )
-    }
-
-    private fun drawAnimatedBadge(
-        canvas: Canvas,
-        badge: ChatBadgeVisual,
-        boxLeft: Float,
-        boxTop: Float,
-        boxRight: Float,
-        boxBottom: Float,
-        onLeft: Boolean,
-        sakuraVisual: Boolean,
-        density: Float,
-    ) {
-        val bloom = 1f
-        val centerX = if (onLeft) boxLeft + badge.anchorRightPx + badge.sizePx / 2f
-                      else boxRight - badge.anchorRightPx - badge.sizePx / 2f
-        val centerY = boxBottom - badge.anchorBottomPx - badge.sizePx / 2f
-        canvas.save()
-        canvas.scale(bloom, bloom, centerX, centerY)
-        ChatAppearanceRenderer.drawBadge(
-            canvas = canvas,
-            badge = badge,
-            boxLeft = boxLeft,
-            boxTop = boxTop,
-            boxRight = boxRight,
-            boxBottom = boxBottom,
-            onLeft = onLeft,
-            density = density,
-        )
-        canvas.restore()
     }
 
     fun bind(
@@ -1348,7 +1266,7 @@ private fun previewLayout(bubble: ChatBubbleVisual?, frame: ChatAvatarFrameVisua
         canvas.restore()
         if (frame != null) {
             frame.badge?.let {
-                drawAnimatedBadge(
+                ChatAppearanceRenderer.drawBadge(
                     canvas = canvas,
                     badge = it,
                     boxLeft = layout.frameLeft,
@@ -1356,7 +1274,6 @@ private fun previewLayout(bubble: ChatBubbleVisual?, frame: ChatAvatarFrameVisua
                     boxRight = layout.frameLeft + layout.outerPx,
                     boxBottom = layout.frameTop + layout.outerPx,
                     onLeft = false,
-                    sakuraVisual = frame.sakura,
                     density = density,
                 )
             }
@@ -1389,7 +1306,7 @@ private fun previewLayout(bubble: ChatBubbleVisual?, frame: ChatAvatarFrameVisua
                 textPaint,
             )
             bubble.badge?.let {
-                drawAnimatedBadge(
+                ChatAppearanceRenderer.drawBadge(
                     canvas = canvas,
                     badge = it,
                     boxLeft = layout.boxLeft + bubble.reserveLeft,
@@ -1397,7 +1314,6 @@ private fun previewLayout(bubble: ChatBubbleVisual?, frame: ChatAvatarFrameVisua
                     boxRight = layout.boxRight - bubble.reserveRight,
                     boxBottom = layout.boxBottom - bubble.reserveBottom,
                     onLeft = bubble.badgeOnLeft,
-                    sakuraVisual = bubble.sakura,
                     density = density,
                 )
             }

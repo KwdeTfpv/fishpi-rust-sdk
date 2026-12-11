@@ -5,7 +5,6 @@ internal data class ChatAppearanceCatalogOption(
     val label: String,
     val access: String,
 ) {
-    fun chipLabel(): String = if (access == "默认") label else "$label·$access"
 }
 
 internal object ChatAppearanceCatalog {

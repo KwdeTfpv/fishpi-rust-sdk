@@ -2,12 +2,13 @@ package dev.fishpi.mobile.shared.message.native
 
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.view.View
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import dev.fishpi.mobile.FishPiPalette
 import dev.fishpi.mobile.FishPiThemeTokens
-import dev.fishpi.mobile.IslandFishPiThemeTokens
+import kotlin.math.roundToInt
 
 internal data class NativeMessageTheme(
     val background: Int = Color.rgb(246, 241, 232),
@@ -30,7 +31,16 @@ internal data class NativeMessageTheme(
     val quoteBackground: Int = Color.rgb(250, 244, 236),
     val bodyTextSizeSp: Float = 15f,
     val authorNameTextSizeSp: Float = 11f,
-    val metaTimeTextSizeSp: Float = 10f,
+    val metaTimeTextSizeSp: Float = 12f,
+    val labelTextSizeSp: Float = 12f,
+    val microTextSizeSp: Float = 11f,
+    val reactionTextSizeSp: Float = 13f,
+    val videoPlaceholderTextSizeSp: Float = 15f,
+    val mediaPlaceholderTextSizeSp: Float = 16f,
+    val cardTitleTextSizeSp: Float = 14f,
+    val cardHeadingTextSizeSp: Float = 15f,
+    val cardBodyTextSizeSp: Float = 13f,
+    val cardGlyphTextSizeSp: Float = 22f,
     val serviceTextSizeSp: Float = 11f,
     val radiusSelectorDp: Float = 999f,
     val radiusFieldDp: Float = 18f,
@@ -49,13 +59,25 @@ internal data class NativeMessageTheme(
     val bubblePaddingTopExtraDp: Float = -2f,
     val bubblePaddingBottomExtraDp: Float = -1f,
     val bubbleMinWidthDp: Float = 42f,
-    val authorLineWidthDp: Float = 284f,
+    val contentWidthFraction: Float = 0.68f,
+    val mediaWidthFraction: Float = 0.60f,
     val authorLineTopMarginDp: Float = 5f,
     val metaTopMarginDp: Float = 3f,
+    val linkCardFill: Int = quoteBackground,
+    val linkCardBorder: Int = bubbleBorder,
 ) {
     companion object {
-        fun fromPalette(palette: FishPiPalette): NativeMessageTheme =
-            fromTheme(palette, IslandFishPiThemeTokens)
+        fun forChat(palette: FishPiPalette, tokens: FishPiThemeTokens): NativeMessageTheme =
+            fromTheme(palette, tokens).copy(
+                bodyTextSizeSp = 14f,
+                authorNameTextSizeSp = 12f,
+                metaTimeTextSizeSp = 12f,
+                bubblePaddingHorizontalExtraDp = 4f,
+                bubblePaddingTopExtraDp = 0f,
+                bubblePaddingBottomExtraDp = 0f,
+                bubbleMinWidthDp = 0f,
+                metaTopMarginDp = 2f,
+            )
 
         fun fromTheme(palette: FishPiPalette, tokens: FishPiThemeTokens): NativeMessageTheme {
             val isDark = palette.chatBackground.luminance() < 0.5f
@@ -71,11 +93,7 @@ internal data class NativeMessageTheme(
             } else {
                 palette.quoteBackground.copy(alpha = 0.72f).compositeOver(palette.surface)
             }
-            val bubbleBorder = if (isDark) {
-                palette.accent.copy(alpha = 0.18f)
-            } else {
-                palette.weakText.copy(alpha = 0.10f)
-            }
+            val bubbleBorder = palette.outline
             return NativeMessageTheme(
                 background = palette.chatBackground.toArgb(),
                 wallpaperColors = palette.wallpaperColors.map { it.toArgb() }.ifEmpty { listOf(palette.chatBackground.toArgb()) },
@@ -112,4 +130,11 @@ internal fun NativeMessageTheme.wallpaperDrawable(): GradientDrawable =
         GradientDrawable.Orientation.TL_BR,
         wallpaperColors.ifEmpty { listOf(background) }.toIntArray(),
     )
+
+internal fun contentWidthPx(view: View, fraction: Float): Int {
+    val config = view.resources.configuration
+    val fontScale = config.fontScale.takeIf { it > 0f } ?: 1f
+    val widthDp = config.screenWidthDp / fontScale * fraction
+    return (widthDp * view.resources.displayMetrics.density).roundToInt()
+}
 

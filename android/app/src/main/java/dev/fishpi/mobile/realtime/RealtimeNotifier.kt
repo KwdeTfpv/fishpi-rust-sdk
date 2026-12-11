@@ -86,6 +86,17 @@ object RealtimeNotifier {
         }
     }
 
+    @Synchronized
+    fun clearAccountDeliveries(context: Context) {
+        RealtimeConnectionManager.currentSource()?.revoked = true
+        NavigationReceipts.clear(context)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        manager.activeNotifications.filter { it.id != KEEPALIVE_NOTIFICATION_ID }.forEach { manager.cancel(it.tag, it.id) }
+    }
+
+    internal fun accepts(source: RealtimeSource): Boolean =
+        RealtimeConnectionManager.currentSource() === source && !source.revoked
+
     fun cancelKeepAliveRestoreNotice(context: Context) {
         runCatching {
             NotificationManagerCompat.from(context).cancel(KEEPALIVE_RESTORE_NOTIFICATION_ID)
@@ -123,8 +134,23 @@ object RealtimeNotifier {
         body: String,
         target: RealtimeNavTarget,
         category: MessageCategory,
+    ): Boolean = notify(context, id, title, body, target, category, RealtimeConnectionManager.currentSource())
+
+    @Synchronized
+    internal fun notify(
+        context: Context,
+        id: Int,
+        title: String,
+        body: String,
+        target: RealtimeNavTarget,
+        category: MessageCategory,
+        source: RealtimeSource?,
     ): Boolean {
+        if (source != null && !accepts(source)) return false
+        if (source?.session?.username.isNullOrBlank() && target != RealtimeNavTarget.Notice) return false
         ensureChannels(context)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager?.getNotificationChannel(category.channelId)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
             return false
         }
@@ -145,7 +171,7 @@ object RealtimeNotifier {
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setContentIntent(contentIntent(context, target, id))
+            .setContentIntent(contentIntent(context, target, id, source?.session?.username.orEmpty()))
             .build()
         return runCatching {
             NotificationManagerCompat.from(context).notify(id, notification)
@@ -170,10 +196,11 @@ object RealtimeNotifier {
         context: Context,
         target: RealtimeNavTarget,
         requestCode: Int,
+        owner: String = RealtimeConnectionManager.currentSource()?.session?.username.orEmpty(),
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            target.writeTo(this)
+            NavigationReceipts.attach(context, this, requestCode, owner, target)
         }
         return PendingIntent.getActivity(
             context,

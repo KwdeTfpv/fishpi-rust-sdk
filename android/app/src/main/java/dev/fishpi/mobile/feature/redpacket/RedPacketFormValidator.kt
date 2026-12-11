@@ -7,37 +7,25 @@ data class RedPacketFormValidationResult(
     val moneyError: String? = null,
     val countError: String? = null,
     val receiversError: String? = null,
+    val messageError: String? = null,
 ) {
     val firstError: String?
-        get() = moneyError ?: countError ?: receiversError
+        get() = moneyError ?: messageError ?: countError ?: receiversError
 }
+
+internal fun RedPacketFormState.recipientIds() = receivers.trim().split(Regex("[\\s,，]+" )).filter(String::isNotEmpty)
 
 object RedPacketFormValidator {
     fun validate(form: RedPacketFormState): RedPacketFormValidationResult {
-        val money = form.money.trim().toIntOrNull()
-        val count = form.count.trim().toIntOrNull()
-        val moneyError = when {
-            money == null -> "请输入红包积分"
-            money <= 0 -> "红包积分必须大于 0"
-            form.type == RedPacketTypeRockPaperScissors && money < 256 -> "猜拳红包至少 256 积分"
-            else -> null
+        val money = form.money.toIntOrNull()
+        val min = if (form.type == RedPacketTypeRockPaperScissors) 256 else 32
+        val moneyError = if (money == null || money !in min..10240) "积分范围 $min 至 10240" else null
+        val messageError = if (form.message.length > 20) "红包留言最多 20 个 UTF-16 单位" else null
+        val count = when (form.type) {
+            RedPacketTypeSpecify -> form.recipientIds().size
+            RedPacketTypeRockPaperScissors -> 1
+            else -> form.count.toIntOrNull()
         }
-        val countError = when {
-            count == null -> "请输入红包个数"
-            count <= 0 -> "红包个数必须大于 0"
-            else -> null
-        }
-        val receiversError = when {
-            form.type == RedPacketTypeSpecify && form.receivers.trim().isBlank() -> "专属红包需要填写接收人"
-            else -> null
-        }
-        return RedPacketFormValidationResult(
-            isValid = moneyError == null && countError == null && receiversError == null,
-            money = money,
-            count = count,
-            moneyError = moneyError,
-            countError = countError,
-            receiversError = receiversError,
-        )
+        return RedPacketFormValidationResult(moneyError == null && messageError == null, money, count, moneyError, null, null, messageError)
     }
 }

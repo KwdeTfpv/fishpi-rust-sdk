@@ -37,9 +37,3 @@ internal fun homeTimeMinutes(value: String): Int {
     val parts = value.split(":")
     return parts[0].toInt() * 60 + parts[1].toInt()
 }
-
-internal fun String.toHomeTimeParts(): Pair<Int, Int> {
-    if (!isHomeTimeText()) return 9 to 0
-    val parts = split(":")
-    return parts[0].toInt() to parts[1].toInt()
-}

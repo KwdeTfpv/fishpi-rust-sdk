@@ -6,6 +6,7 @@ internal object ChatAppearanceSupport {
     const val SakuraMoon = "sakura-moon"
     const val RoomAvatarInnerDp = 36
     const val RoomAvatarSlotRingDp = 4
+    const val RoomAvatarFrameChromeDp = 6
 
     private val sakuraIds = setOf(NightSakura, SakuraLetter, SakuraMoon)
 

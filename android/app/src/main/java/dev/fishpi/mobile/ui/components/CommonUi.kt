@@ -2,8 +2,6 @@ package dev.fishpi.mobile.ui.components
 
 import dev.fishpi.mobile.ui.theme.FishPiType
 import dev.fishpi.mobile.*
-import dev.fishpi.mobile.ui.glass.LocalFishPiGlassBackdrop
-import dev.fishpi.mobile.ui.glass.fishPiGlassSurface
 import dev.fishpi.mobile.ui.motion.fishClickable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -34,6 +32,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,8 +55,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.fishpi.mobile.ui.kit.Kit
+import dev.fishpi.mobile.ui.kit.KitRadius
 import androidx.compose.ui.unit.sp
-import dev.fishpi.mobile.ui.glass.FishPiSurfaceTone
+import dev.fishpi.mobile.ui.kit.FishPiSurfaceTone
+import dev.fishpi.mobile.ui.kit.rememberReducedMotion
+import dev.fishpi.mobile.ui.kit.fishPiPanel
 
 @Composable
 internal fun FishPiPillButton(
@@ -71,6 +74,7 @@ internal fun FishPiPillButton(
     contentColor: Color? = null,
 ) {
     val buttonShape = RoundedCornerShape(if (compact) FishPiTheme.radiusField * 0.78f else FishPiTheme.radiusField)
+    val reducedMotion = rememberReducedMotion()
     val targetContainer = when {
         danger -> MaterialTheme.colorScheme.errorContainer
         else -> containerColor ?: MaterialTheme.colorScheme.primaryContainer
@@ -81,27 +85,32 @@ internal fun FishPiPillButton(
     }
     Box(
         modifier = modifier
-            .clip(buttonShape)
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
-                shape = buttonShape,
-                containerColor = if (enabled) targetContainer.copy(alpha = 0.72f) else FishPiTheme.surfaceContainer.copy(alpha = 0.42f),
-                borderColor = if (enabled) FishPiTheme.outline.copy(alpha = 0.18f) else FishPiTheme.outline.copy(alpha = 0.12f),
-                borderWidth = FishPiTheme.borderWidth,
-            )
-            .fishClickable(enabled = enabled, onClick = onClick)
-            .padding(
-                horizontal = if (compact) FishPiTheme.spacingControl else FishPiTheme.spacingControl + 4.dp,
-                vertical = if (compact) 5.dp else 7.dp,
-            ),
+            .fishClickable(enabled = enabled, pressScale = if (reducedMotion) 1f else 0.97f, onClick = onClick)
+            .minimumInteractiveComponentSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            color = if (enabled) targetContent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.46f),
-            fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.labelLarge,
-        )
+        Box(
+            Modifier
+                .clip(buttonShape)
+                .fishPiPanel(
+                    shape = buttonShape,
+                    containerColor = if (enabled) targetContainer else FishPiTheme.surfaceContainer,
+                    borderColor = FishPiTheme.outlineStrong,
+                    borderWidth = FishPiTheme.borderWidth,
+                )
+                .padding(
+                    horizontal = if (compact) FishPiTheme.spacingControl else FishPiTheme.spacingControl + 4.dp,
+                    vertical = if (compact) 5.dp else 7.dp,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                color = if (enabled) targetContent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.46f),
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
     }
 }
 
@@ -118,26 +127,32 @@ internal fun FishPiIconButton(
     iconSizeDp: Int = 21,
 ) {
     val shape = RoundedCornerShape(FishPiTheme.radiusField)
+    val reducedMotion = rememberReducedMotion()
     Box(
         modifier = modifier
-            .size(sizeDp.dp)
-            .clip(shape)
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
-                shape = shape,
-                containerColor = if (enabled) background.copy(alpha = FishPiTheme.glass.surfaceAlpha) else FishPiTheme.surfaceContainer.copy(alpha = 0.42f),
-                borderColor = FishPiTheme.outline.copy(alpha = 0.16f + FishPiTheme.depth * 0.08f),
-                borderWidth = FishPiTheme.borderWidth,
-            )
-            .fishClickable(enabled = enabled, rippleBounded = false, onClick = onClick),
+            .fishClickable(enabled = enabled, pressScale = if (reducedMotion) 1f else 0.97f, rippleBounded = false, onClick = onClick)
+            .minimumInteractiveComponentSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
-            modifier = Modifier.size(iconSizeDp.dp),
-        )
+        Box(
+            Modifier
+                .size(sizeDp.dp)
+                .clip(shape)
+                .fishPiPanel(
+                    shape = shape,
+                    containerColor = if (enabled) background else FishPiTheme.surfaceContainer,
+                    borderColor = FishPiTheme.outlineStrong,
+                    borderWidth = FishPiTheme.borderWidth,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+                modifier = Modifier.size(iconSizeDp.dp),
+            )
+        }
     }
 }
 
@@ -148,20 +163,23 @@ internal fun PlainBackButton(
     contentDescription: String = "返回",
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
+    val reducedMotion = rememberReducedMotion()
     Box(
         modifier = modifier
-            .size(36.dp)
             .semantics { this.contentDescription = contentDescription }
-            .fishClickable(rippleBounded = false, onClick = onClick),
+            .fishClickable(pressScale = if (reducedMotion) 1f else 0.97f, rippleBounded = false, onClick = onClick)
+            .minimumInteractiveComponentSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(width = 11.dp, height = 17.dp)) {
-            val stroke = 1.28.dp.toPx()
-            val left = Offset(size.width * 0.18f, size.height * 0.50f)
-            val top = Offset(size.width * 0.82f, size.height * 0.07f)
-            val bottom = Offset(size.width * 0.82f, size.height * 0.93f)
-            drawLine(color = tint, start = top, end = left, strokeWidth = stroke, cap = StrokeCap.Round)
-            drawLine(color = tint, start = left, end = bottom, strokeWidth = stroke, cap = StrokeCap.Round)
+        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+            Canvas(modifier = Modifier.size(width = 11.dp, height = 17.dp)) {
+                val stroke = 1.28.dp.toPx()
+                val left = Offset(size.width * 0.18f, size.height * 0.50f)
+                val top = Offset(size.width * 0.82f, size.height * 0.07f)
+                val bottom = Offset(size.width * 0.82f, size.height * 0.93f)
+                drawLine(color = tint, start = top, end = left, strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(color = tint, start = left, end = bottom, strokeWidth = stroke, cap = StrokeCap.Round)
+            }
         }
     }
 }
@@ -213,11 +231,10 @@ internal fun TextField(
     Column(
         modifier = modifier
             .clip(shape)
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
+            .fishPiPanel(
                 shape = shape,
-                containerColor = FishPiTheme.surface.copy(alpha = FishPiTheme.glass.surfaceAlpha),
-                borderColor = if (isError) FishPiTheme.error.copy(alpha = 0.62f) else FishPiTheme.outline.copy(alpha = 0.12f),
+                containerColor = FishPiTheme.surface,
+                borderColor = if (isError) FishPiTheme.error else FishPiTheme.outlineStrong,
                 borderWidth = FishPiTheme.borderWidth,
             )
             .padding(horizontal = FishPiTheme.spacingControl + 2.dp, vertical = FishPiTheme.spacingControl),
@@ -295,11 +312,10 @@ internal fun TextField(
     Column(
         modifier = modifier
             .clip(shape)
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
+            .fishPiPanel(
                 shape = shape,
-                containerColor = FishPiTheme.surface.copy(alpha = FishPiTheme.glass.surfaceAlpha),
-                borderColor = if (isError) FishPiTheme.error.copy(alpha = 0.62f) else FishPiTheme.outline.copy(alpha = 0.12f),
+                containerColor = FishPiTheme.surface,
+                borderColor = if (isError) FishPiTheme.error else FishPiTheme.outlineStrong,
                 borderWidth = FishPiTheme.borderWidth,
             )
             .padding(horizontal = FishPiTheme.spacingControl + 2.dp, vertical = FishPiTheme.spacingControl),
@@ -392,8 +408,7 @@ internal fun FishPiBrandLoadingLogo() {
         modifier = Modifier
             .size(76.dp)
             .clip(RoundedCornerShape(FishPiTheme.radiusBox))
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
+            .fishPiPanel(
                 shape = RoundedCornerShape(FishPiTheme.radiusBox),
                 tone = FishPiSurfaceTone.Elevated,
             ),
@@ -459,11 +474,10 @@ internal fun ErrorState(message: String, onRetry: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(FishPiTheme.radiusBox + 10.dp))
-                .fishPiGlassSurface(
-                    backdrop = LocalFishPiGlassBackdrop.current,
+                .fishPiPanel(
                     shape = RoundedCornerShape(FishPiTheme.radiusBox + 10.dp),
-                    containerColor = FishPiTheme.surface.copy(alpha = FishPiTheme.glass.elevatedAlpha),
-                    borderColor = FishPiTheme.error.copy(alpha = 0.16f + FishPiTheme.depth * 0.08f),
+                    containerColor = FishPiTheme.surfaceElevated,
+                    borderColor = FishPiTheme.error,
                     borderWidth = FishPiTheme.borderWidth,
                 )
                 .padding(FishPiTheme.spacingSection),
@@ -481,36 +495,14 @@ internal fun ErrorState(message: String, onRetry: () -> Unit) {
 private fun SoftIllustrationGlyph(
     color: Color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
 ) {
+    val shape = RoundedCornerShape(KitRadius.control)
     Box(
         modifier = Modifier
-            .size(86.dp)
-            .clip(RoundedCornerShape(FishPiTheme.radiusBox + 16.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        color,
-                        Color.White.copy(alpha = 0.24f),
-                    ),
-                ),
-            ),
+            .size(56.dp)
+            .clip(shape)
+            .border(1.dp, Kit.colors.outlineStrong, shape),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(46.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.align(Alignment.Center)) {
-            repeat(2) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)),
-                )
-            }
-        }
+        Box(Modifier.size(10.dp).clip(CircleShape).background(color))
     }
 }
-

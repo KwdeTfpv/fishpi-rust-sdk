@@ -12,5 +12,13 @@ crate-type = ["cdylib"]
 fishpi-sdk = { path = "../.." }
 base64 = "0.22.1"
 jni = "0.21.1"
+cesu8 = "1.1.0"
+reqwest = { version = "0.12.28", default-features = false, features = ["stream"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde_json = "1.0.147"
 tokio = { version = "1.48.0", features = ["full"] }
+
+[profile.release]
+lto = "thin"
+opt-level = "z"
+codegen-units = 1

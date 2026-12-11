@@ -10,16 +10,15 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.PointF
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.drawable.Drawable
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
+import android.view.View
+import dev.fishpi.mobile.shared.motion.systemMotionReduced
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 internal enum class ChatSakuraStyle { Letter, Moon }
 
@@ -234,8 +233,6 @@ internal object ChatSakura {
             innerBackground = SakuraInnerDrawable(style, colors),
         )
     }
-
-    private fun dp(value: Float, density: Float): Int = (value * density).roundToInt()
 }
 
 private fun SakuraGradient.paint(bounds: RectF, conic: Boolean = false): Shader = when {
@@ -251,23 +248,40 @@ private fun SakuraGradient.paint(bounds: RectF, conic: Boolean = false): Shader 
         shader
     }
 
-    else -> {
-        val radians = angleDeg * PI / 180.0
-        val dx = sin(radians).toFloat()
-        val dy = -cos(radians).toFloat()
-        val half = (abs(bounds.width() * dx) + abs(bounds.height() * dy)) / 2f
-        val cx = bounds.centerX()
-        val cy = bounds.centerY()
-        LinearGradient(
-            cx - dx * half,
-            cy - dy * half,
-            cx + dx * half,
-            cy + dy * half,
-            stops.map { it.color }.toIntArray(),
-            stops.map { it.position }.toFloatArray(),
-            Shader.TileMode.CLAMP,
-        )
+    else -> angleLinearGradient(
+        centerX = bounds.centerX(),
+        centerY = bounds.centerY(),
+        width = bounds.width(),
+        height = bounds.height(),
+        angleDegrees = angleDeg,
+        colors = stops.map { it.color }.toIntArray(),
+        positions = stops.map { it.position }.toFloatArray(),
+    )
+}
+
+private fun blurredShadowBitmap(
+    path: Path,
+    width: Float,
+    height: Float,
+    padDp: Float,
+    offsetYDp: Float,
+    blurDp: Float,
+    color: Int,
+    density: Float,
+): Bitmap {
+    val pad = (padDp * density).roundToInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(
+        width.roundToInt() + pad * 2,
+        height.roundToInt() + pad * 2,
+        Bitmap.Config.ARGB_8888,
+    )
+    val canvas = Canvas(bitmap)
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color
+        maskFilter = android.graphics.BlurMaskFilter(blurDp * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
     }
+    canvas.drawPath(Path(path).apply { offset(pad.toFloat(), pad.toFloat() + offsetYDp * density) }, shadowPaint)
+    return bitmap
 }
 
 internal abstract class SakuraDuoDrawable : Drawable() {
@@ -286,6 +300,11 @@ internal abstract class SakuraDuoDrawable : Drawable() {
 
     private fun start() {
         if (animator != null) return
+        if ((callback as? View)?.context?.systemMotionReduced() == true) {
+            progress = 0f
+            invalidateSelf()
+            return
+        }
         animator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = SakuraDuo.durationMs
             repeatCount = ValueAnimator.INFINITE
@@ -336,8 +355,7 @@ internal class SakuraDuoBubbleDrawable(
     private val fill = Path()
     private val trim = Path()
     private val seal = Path()
-    private var sealCenterX = 0f
-    private var sealCenterY = 0f
+    private val sealCenter = PointF()
     private var arc: RectF? = null
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         maskFilter = android.graphics.BlurMaskFilter(3.5f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
@@ -346,24 +364,18 @@ internal class SakuraDuoBubbleDrawable(
     private val paperMirrored: Boolean = own
     private val petalFlip: Boolean = own != (style == ChatSakuraStyle.Letter)
     private var shadowBitmap: Bitmap? = null
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private fun drawDropShadow(canvas: Canvas, w: Float, h: Float) {
-        var bitmap = shadowBitmap
-        if (bitmap == null) {
-            val pad = (5f * density).roundToInt().coerceAtLeast(1)
-            bitmap = Bitmap.createBitmap(
-                w.roundToInt() + pad * 2,
-                h.roundToInt() + pad * 2,
-                Bitmap.Config.ARGB_8888,
-            )
-            val bitmapCanvas = Canvas(bitmap)
-            val shadowPath = Path(rim).apply { offset(pad.toFloat(), pad.toFloat() + 3f * density) }
-            shadowPaint.color = 0x30874267
-            shadowPaint.maskFilter = android.graphics.BlurMaskFilter(2f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
-            bitmapCanvas.drawPath(shadowPath, shadowPaint)
-            shadowBitmap = bitmap
-        }
+        val bitmap = shadowBitmap ?: blurredShadowBitmap(
+            path = rim,
+            width = w,
+            height = h,
+            padDp = 5f,
+            offsetYDp = 3f,
+            blurDp = 2f,
+            color = 0x30874267,
+            density = density,
+        ).also { shadowBitmap = it }
         canvas.drawBitmap(bitmap, -5f * density, -5f * density, null)
     }
 
@@ -385,13 +397,9 @@ internal class SakuraDuoBubbleDrawable(
             trim.lineTo(trimLeft + 5.25f * density, trimTop + 10.64f * density)
             trim.close()
         }
-        seal.reset()
-        val sealSize = 19f * density
-        val sealLeft = if (paperMirrored) -6f * density else width + 6f * density - sealSize
-        val sealTop = height + 7f * density - sealSize
-        SakuraDuo.flower(seal, sealLeft, sealTop, sealSize)
-        sealCenterX = sealLeft + sealSize / 2f
-        sealCenterY = sealTop + sealSize / 2f
+        sealCenter.set(
+            SakuraDuo.seal(width, height, paperMirrored, 19f, density, seal),
+        )
         arc = if (style == ChatSakuraStyle.Moon) {
             val arcWidth = 116f * density
             val arcHeight = 29f * density
@@ -408,6 +416,7 @@ internal class SakuraDuoBubbleDrawable(
         val h = boundsRect.height()
         if (w <= 0f || h <= 0f) return
         val decoSave = canvas.save()
+        canvas.translate(boundsRect.left, boundsRect.top)
         canvas.clipRect(-7f * density, -42f * density, w + 7f * density, h + 14f * density)
         drawDropShadow(canvas, w, h)
         val save = canvas.save()
@@ -446,17 +455,7 @@ internal class SakuraDuoBubbleDrawable(
         canvas.restoreToCount(save)
 
         paint.shader = colors.flower.paint(RectF(0f, 0f, w, h))
-        val sealSave = canvas.save()
-        if (progress >= 0f) {
-            val sealDelay = if (paperMirrored) 240f / SakuraDuo.durationMs else 0f
-            var sealT = progress - sealDelay
-            if (sealT < 0f) sealT += 1f
-            val bloom = SakuraDuo.sealBloom(sealT)
-            canvas.rotate(SakuraDuo.sealRotation(sealT), sealCenterX, sealCenterY)
-            canvas.scale(bloom, bloom, sealCenterX, sealCenterY)
-        }
-        canvas.drawPath(seal, paint)
-        canvas.restoreToCount(sealSave)
+        SakuraDuo.drawSeal(canvas, seal, sealCenter, paint, progress, paperMirrored)
         paint.shader = null
 
         if (progress >= 0f) {
@@ -520,23 +519,17 @@ internal class SakuraDuoFrameDrawable(
 ) : SakuraDuoDrawable() {
     private val frame = Path()
     private val seal = Path()
-    private var sealCenterX = 0f
-    private var sealCenterY = 0f
+    private val sealCenter = PointF()
     private var shadowBitmap: Bitmap? = null
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private val mirrored: Boolean = own
 
     override fun rebuild(width: Float, height: Float) {
         frame.reset()
         SakuraDuo.frameContour(style, width, height, frame)
-        seal.reset()
-        val sealSize = 18f * density
-        val sealLeft = if (own) -6f * density else width + 6f * density - sealSize
-        val sealTop = height + 7f * density - sealSize
-        SakuraDuo.flower(seal, sealLeft, sealTop, sealSize)
-        sealCenterX = sealLeft + sealSize / 2f
-        sealCenterY = sealTop + sealSize / 2f
+        sealCenter.set(
+            SakuraDuo.seal(width, height, mirrored, 18f, density, seal),
+        )
         shadowBitmap?.recycle()
         shadowBitmap = null
     }
@@ -546,6 +539,7 @@ internal class SakuraDuoFrameDrawable(
         val h = boundsRect.height()
         if (w <= 0f || h <= 0f) return
         val decoSave = canvas.save()
+        canvas.translate(boundsRect.left, boundsRect.top)
         canvas.clipRect(-7f * density, -42f * density, w + 7f * density, h + 14f * density)
         drawShadow(canvas, w, h)
         paint.shader = colors.frameFill.paint(boundsRect, conic = colors.frameConic)
@@ -560,17 +554,7 @@ internal class SakuraDuoFrameDrawable(
             paint.shader = null
         }
         paint.shader = colors.flower.paint(RectF(0f, 0f, w, h))
-        val sealSave = canvas.save()
-        if (progress >= 0f) {
-            val sealDelay = if (mirrored) 240f / SakuraDuo.durationMs else 0f
-            var sealT = progress - sealDelay
-            if (sealT < 0f) sealT += 1f
-            val bloom = SakuraDuo.sealBloom(sealT)
-            canvas.rotate(SakuraDuo.sealRotation(sealT), sealCenterX, sealCenterY)
-            canvas.scale(bloom, bloom, sealCenterX, sealCenterY)
-        }
-        canvas.drawPath(seal, paint)
-        canvas.restoreToCount(sealSave)
+        SakuraDuo.drawSeal(canvas, seal, sealCenter, paint, progress, mirrored)
         paint.shader = null
         if (style == ChatSakuraStyle.Moon && arcStartVisible()) {
             val halfW = w / 2f
@@ -609,21 +593,16 @@ internal class SakuraDuoFrameDrawable(
     private fun arcStartVisible(): Boolean = colors.arcStart != 0
 
     private fun drawShadow(canvas: Canvas, w: Float, h: Float) {
-        var bitmap = shadowBitmap
-        if (bitmap == null) {
-            val pad = (6f * density).roundToInt().coerceAtLeast(1)
-            bitmap = Bitmap.createBitmap(
-                w.roundToInt() + pad * 2,
-                h.roundToInt() + pad * 2,
-                Bitmap.Config.ARGB_8888,
-            )
-            val bitmapCanvas = Canvas(bitmap)
-            val shadowPath = Path(frame).apply { offset(pad.toFloat(), pad.toFloat() + 2f * density) }
-            shadowPaint.color = colors.frameShadow
-            shadowPaint.maskFilter = android.graphics.BlurMaskFilter(2.5f * density, android.graphics.BlurMaskFilter.Blur.NORMAL)
-            bitmapCanvas.drawPath(shadowPath, shadowPaint)
-            shadowBitmap = bitmap
-        }
+        val bitmap = shadowBitmap ?: blurredShadowBitmap(
+            path = frame,
+            width = w,
+            height = h,
+            padDp = 6f,
+            offsetYDp = 2f,
+            blurDp = 2.5f,
+            color = colors.frameShadow,
+            density = density,
+        ).also { shadowBitmap = it }
         canvas.drawBitmap(bitmap, -6f * density, -6f * density, null)
     }
 }
@@ -932,6 +911,45 @@ internal object SakuraDuo {
             rotation = lerp(-8f, 3f, eased),
             translateYPx = 6f * density * eased,
         )
+    }
+
+    fun seal(
+        width: Float,
+        height: Float,
+        mirrored: Boolean,
+        sizeDp: Float,
+        density: Float,
+        path: Path,
+    ): PointF {
+        path.reset()
+        val size = sizeDp * density
+        val left = if (mirrored) -6f * density else width + 6f * density - size
+        val top = height + 7f * density - size
+        flower(path, left, top, size)
+        return PointF(left + size / 2f, top + size / 2f)
+    }
+
+    fun drawSeal(
+        canvas: Canvas,
+        seal: Path,
+        center: PointF,
+        paint: Paint,
+        progress: Float,
+        mirrored: Boolean,
+    ) {
+        if (progress < 0f) {
+            canvas.drawPath(seal, paint)
+            return
+        }
+        val delay = if (mirrored) 240f / durationMs else 0f
+        var t = progress - delay
+        if (t < 0f) t += 1f
+        val bloom = sealBloom(t)
+        val save = canvas.save()
+        canvas.rotate(sealRotation(t), center.x, center.y)
+        canvas.scale(bloom, bloom, center.x, center.y)
+        canvas.drawPath(seal, paint)
+        canvas.restoreToCount(save)
     }
 
     fun ease(t: Float): Float = cubicBezierEase(0.18f, 0.51f, 0.54f, 1f, t.coerceIn(0f, 1f))

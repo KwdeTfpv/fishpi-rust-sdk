@@ -24,14 +24,9 @@ data class ChatAppearanceUiState(
     val error: String? = null,
     val hint: String? = null,
     val pendingIdempotencyKey: String? = null,
-    val verifyOnly: Boolean = false,
-    val needsAuthorization: Boolean = false,
-    val needsCaptcha: Boolean = false,
-) {
-    val isLoading: Boolean get() = phase == ChatAppearancePhase.Loading
-    val isSaving: Boolean
-        get() = phase == ChatAppearancePhase.Submitting || phase == ChatAppearancePhase.Verifying
-}
+    val isLoading: Boolean = phase == ChatAppearancePhase.Loading,
+    val isSaving: Boolean = phase == ChatAppearancePhase.Submitting || phase == ChatAppearancePhase.Verifying,
+)
 
 data class ChatState(
     val connection: ChatConnectionState = ChatConnectionState(),
@@ -39,9 +34,13 @@ data class ChatState(
     val isLoadingMore: Boolean = false,
     val nextHistoryPage: Int = 2,
     val hasMoreHistory: Boolean = true,
+    val historyLoaded: Boolean = false,
     val duplicateHistoryPageStreak: Int = 0,
+    val hasLaterHistory: Boolean = false,
+    val contextWindow: Boolean = false,
     val error: String? = null,
     val scrollToBottomRequest: Int = 0,
+    val scrollToBottomMinItems: Int = 0,
     val keepPositionAfterPrependCount: Int = 0,
     val redPacketJumpTargetId: String? = null,
     val locateMessageId: String? = null,

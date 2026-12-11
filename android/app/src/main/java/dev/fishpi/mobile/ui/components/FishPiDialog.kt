@@ -1,6 +1,10 @@
 package dev.fishpi.mobile.ui.components
 
-import androidx.compose.material3.TextButton
+import android.graphics.drawable.ColorDrawable
+import android.view.WindowManager
+import dev.fishpi.mobile.ui.kit.KitSurface
+
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
@@ -14,16 +18,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import dev.fishpi.mobile.FishPiNotificationHost
 import dev.fishpi.mobile.FishPiTheme
+import dev.fishpi.mobile.ui.kit.KitTextAction
 
 @Composable
 internal fun FishPiDialog(
@@ -33,7 +45,7 @@ internal fun FishPiDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(onDismissRequest = onDismissRequest, properties = properties) {
-        Surface(
+        KitSurface(
             modifier = modifier.widthIn(max = 420.dp).fillMaxWidth(),
             shape = RoundedCornerShape(FishPiTheme.radiusBox),
             color = FishPiTheme.surface,
@@ -62,18 +74,34 @@ internal fun FishPiDialogTitle(text: String) {
 @Composable
 internal fun FishPiFullScreenDialog(
     onDismissRequest: () -> Unit,
-    edgeToEdge: Boolean = false,
+    background: Color = dev.fishpi.mobile.ui.kit.Kit.colors.bg,
     content: @Composable () -> Unit,
 ) {
     Dialog(
         onDismissRequest = onDismissRequest,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = !edgeToEdge,
-        ),
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        val view = LocalView.current
+        val lightBars = background.luminance() > 0.5f
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            )
+            window.setBackgroundDrawable(ColorDrawable(background.toArgb()))
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.statusBarColor = android.graphics.Color.TRANSPARENT
+            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = lightBars
+                isAppearanceLightNavigationBars = lightBars
+            }
+        }
+        Box(modifier = Modifier.fillMaxSize().background(background)) {
             content()
+            FishPiNotificationHost()
         }
     }
 }
@@ -91,13 +119,9 @@ internal fun FishPiDialogActions(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (dismissText != null) {
-            TextButton(onClick = { onDismiss?.invoke() }) {
-                Text(text = dismissText, color = FishPiTheme.weakText)
-            }
+            KitTextAction(dismissText, { onDismiss?.invoke() }, compact = true)
         }
         Spacer(modifier = Modifier.width(8.dp))
-        TextButton(onClick = onConfirm) {
-            Text(text = confirmText, color = FishPiTheme.accent, fontWeight = FontWeight.SemiBold)
-        }
+        KitTextAction(confirmText, onConfirm, compact = true)
     }
 }

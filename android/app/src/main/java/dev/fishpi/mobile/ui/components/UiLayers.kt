@@ -17,7 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -27,6 +27,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -35,11 +37,10 @@ import dev.fishpi.mobile.FishPiPalette
 import dev.fishpi.mobile.FishPiTheme
 import dev.fishpi.mobile.LocalFishPiPalette
 import dev.fishpi.mobile.LocalFishPiThemeTokens
-import dev.fishpi.mobile.ui.glass.FishPiGlassRole
-import dev.fishpi.mobile.ui.glass.LocalFishPiGlassBackdrop
-import dev.fishpi.mobile.ui.glass.fishPiGlassSurface
+import dev.fishpi.mobile.ui.kit.FishPiSurfaceTone
+import dev.fishpi.mobile.ui.kit.fishPiPanel
+import dev.fishpi.mobile.ui.kit.rememberReducedMotion
 import dev.fishpi.mobile.ui.motion.fishClickable
-import dev.fishpi.mobile.ui.glass.FishPiSurfaceTone
 
 internal object UiLayerTokens {
     const val ZPage = 0f
@@ -96,16 +97,13 @@ internal fun ControlSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val palette = LocalFishPiPalette.current
-    val backdrop = LocalFishPiGlassBackdrop.current
     Box(
         modifier = modifier
-            .fishPiGlassSurface(
-                backdrop = backdrop,
+            .fishPiPanel(
                 shape = shape,
-                containerColor = palette.surface.copy(alpha = FishPiTheme.glass.surfaceAlpha),
-                borderColor = palette.accent.copy(alpha = 0.18f + FishPiTheme.depth * 0.12f),
+                containerColor = palette.surface,
+                borderColor = palette.accent,
                 borderWidth = FishPiTheme.borderWidth,
-                role = FishPiGlassRole.Control,
             ),
     ) {
         Box(Modifier.padding(contentPadding), content = content)
@@ -120,14 +118,13 @@ internal fun ContentCardSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(FishPiTheme.radiusBox)
-    val clickableModifier = onClick?.let { Modifier.fishClickable(onClick = it) } ?: Modifier
+    val reducedMotion = rememberReducedMotion()
+    val clickableModifier = onClick?.let { Modifier.fishClickable(pressScale = if (reducedMotion) 1f else 0.97f, onClick = it) } ?: Modifier
     Box(
         modifier = modifier
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
+            .fishPiPanel(
                 shape = shape,
                 tone = FishPiSurfaceTone.Elevated,
-                role = FishPiGlassRole.Content,
             )
             .then(clickableModifier),
     ) {
@@ -147,41 +144,47 @@ internal fun ActionChipButton(
     val palette = LocalFishPiPalette.current
     val themeColors = LocalFishPiThemeTokens.current.colors
     val shape = RoundedCornerShape(FishPiTheme.radiusSelector)
+    val reducedMotion = rememberReducedMotion()
     val bg = when {
-        selected -> palette.accent.copy(alpha = 0.82f)
-        enabled -> palette.surface.copy(alpha = FishPiTheme.glass.surfaceAlpha)
-        else -> palette.surfaceContainer.copy(alpha = 0.42f)
+        selected -> palette.accent
+        enabled -> palette.surface
+        else -> palette.surfaceContainer
     }
     val fg = when {
         selected -> themeColors.primaryContent
         enabled -> palette.onSurface
         else -> palette.weakText.copy(alpha = 0.62f)
     }
-    Row(
+    Box(
         modifier = modifier
-            .clip(shape)
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
-                shape = shape,
-                containerColor = bg,
-                borderColor = if (selected) fg.copy(alpha = 0.28f) else palette.outline.copy(alpha = 0.18f),
-                borderWidth = FishPiTheme.borderWidth,
-                role = FishPiGlassRole.Control,
-            )
-            .fishClickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = FishPiTheme.spacingControl, vertical = FishPiTheme.spacingControl * 0.45f),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(FishPiTheme.spacingItem * 0.75f),
+            .fishClickable(enabled = enabled, pressScale = if (reducedMotion) 1f else 0.97f, onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .semantics { stateDescription = if (selected) "已选中" else "未选中" },
+        contentAlignment = Alignment.Center,
     ) {
-        if (leadingDot) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) fg.copy(alpha = 0.82f) else palette.accent.copy(alpha = 0.68f)),
-            )
+        Row(
+            Modifier
+                .clip(shape)
+                .fishPiPanel(
+                    shape = shape,
+                    containerColor = bg,
+                    borderColor = if (selected) fg else palette.outlineStrong,
+                    borderWidth = FishPiTheme.borderWidth,
+                )
+                .padding(horizontal = FishPiTheme.spacingControl, vertical = FishPiTheme.spacingControl * 0.45f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(FishPiTheme.spacingItem * 0.75f),
+        ) {
+            if (leadingDot) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) fg.copy(alpha = 0.82f) else palette.accent.copy(alpha = 0.68f)),
+                )
+            }
+            Text(text = text, color = fg, fontSize = FishPiType.Size.label, fontWeight = FontWeight.SemiBold)
         }
-        Text(text = text, color = fg, fontSize = FishPiType.Size.label, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -198,31 +201,37 @@ internal fun IconActionButton(
 ) {
     val palette = LocalFishPiPalette.current
     val shape = RoundedCornerShape(FishPiTheme.radiusField)
+    val reducedMotion = rememberReducedMotion()
     Box(
         modifier = modifier
-            .size(size)
-            .clip(shape)
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
-                shape = shape,
-                containerColor = if (selected) palette.accent.copy(alpha = 0.16f) else palette.surface.copy(alpha = FishPiTheme.glass.surfaceAlpha),
-                borderColor = if (selected) palette.accent.copy(alpha = 0.26f) else palette.outline.copy(alpha = 0.14f),
-                borderWidth = FishPiTheme.borderWidth,
-                role = FishPiGlassRole.Control,
-            )
-            .fishClickable(enabled = enabled, rippleBounded = false, onClick = onClick),
+            .fishClickable(enabled = enabled, pressScale = if (reducedMotion) 1f else 0.97f, rippleBounded = false, onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .semantics { stateDescription = if (selected) "已选中" else "未选中" },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = when {
-                !enabled -> palette.weakText.copy(alpha = 0.42f)
-                selected -> palette.accent
-                else -> palette.weakText
-            },
-            modifier = Modifier.size(iconSize),
-        )
+        Box(
+            Modifier
+                .size(size)
+                .clip(shape)
+                .fishPiPanel(
+                    shape = shape,
+                    containerColor = if (selected) palette.accent.copy(alpha = 0.18f) else palette.surface,
+                    borderColor = if (selected) palette.accent else palette.outlineStrong,
+                    borderWidth = FishPiTheme.borderWidth,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = when {
+                    !enabled -> palette.weakText.copy(alpha = 0.42f)
+                    selected -> palette.accent
+                    else -> palette.weakText
+                },
+                modifier = Modifier.size(iconSize),
+            )
+        }
     }
 }
 
@@ -235,30 +244,33 @@ internal fun FloatingNoticePill(
 ) {
     val palette = LocalFishPiPalette.current
     val shape = RoundedCornerShape(FishPiTheme.radiusField)
+    val reducedMotion = rememberReducedMotion()
     Box(
         modifier = modifier
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
-                shape = shape,
-                containerColor = palette.surface.copy(alpha = FishPiTheme.glass.elevatedAlpha),
-                borderColor = palette.outline.copy(
-                    alpha = 0.18f + FishPiTheme.depth * 0.10f,
-                ),
-                borderWidth = FishPiTheme.borderWidth,
-                role = FishPiGlassRole.Floating,
-            )
-            .fishClickable(enabled = enabled, onClick = onClick),
+            .fishClickable(enabled = enabled, pressScale = if (reducedMotion) 1f else 0.97f, onClick = onClick)
+            .minimumInteractiveComponentSize(),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(
-                horizontal = FishPiTheme.spacingControl,
-                vertical = FishPiTheme.spacingControl * 0.64f,
-            ),
-            color = if (enabled) palette.accent else palette.weakText,
-            fontSize = FishPiType.Size.secondary,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Box(
+            Modifier
+                .fishPiPanel(
+                    shape = shape,
+                    containerColor = palette.surfaceElevated,
+                    borderColor = palette.outlineStrong,
+                    borderWidth = FishPiTheme.borderWidth,
+                ),
+        ) {
+            Text(
+                text = text,
+                modifier = Modifier.padding(
+                    horizontal = FishPiTheme.spacingControl,
+                    vertical = FishPiTheme.spacingControl * 0.64f,
+                ),
+                color = if (enabled) palette.accent else palette.weakText,
+                fontSize = FishPiType.Size.secondary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -40,12 +41,6 @@ internal data class CustomFishPiTheme(
     val rawJson: String,
     val previewImageUris: Map<String, String> = emptyMap(),
 )
-
-internal enum class StoreThemeSaveState {
-    NotSaved,
-    SavedSameContent,
-    SavedDifferentContent,
-}
 
 internal data class FishPiThemeOption(
     val key: String,
@@ -73,6 +68,7 @@ internal data class FishPiPalette(
     val clientBackground: Color,
     val timeText: Color,
     val outline: Color,
+    val outlineStrong: Color = outline,
     val accent: Color,
     val quoteBackground: Color,
     val outgoingBubble: Color,
@@ -115,6 +111,11 @@ internal data class FishPiRadiusTokens(
     val selector: Float,
     val field: Float,
     val box: Float,
+    val shell: Float = box,
+    val control: Float = 14f,
+    val tile: Float = 13f,
+    val card: Float = 24f,
+    val hero: Float = 28f,
 )
 
 internal data class FishPiSpacingTokens(
@@ -131,19 +132,6 @@ internal data class FishPiBorderTokens(
 
 internal data class FishPiDepthTokens(
     val level: Float,
-)
-
-internal data class FishPiGlassTokens(
-    val surfaceAlpha: Float,
-    val elevatedAlpha: Float,
-    val floatingAlpha: Float,
-    val blurRadius: Float,
-    val refractionHeight: Float,
-    val refractionAmount: Float,
-    val chromaticAberration: Boolean,
-    val shadowAlpha: Float,
-    val innerShadowRadius: Float,
-    val scrimAlpha: Float,
 )
 
 internal data class FishPiThemeTokens(
@@ -214,36 +202,8 @@ internal val DeepBlueNeonFishPiThemeTokens = FishPiThemeTokens(
 internal val IslandFishPiPalette = IslandFishPiThemeTokens.toPalette()
 internal val DeepBlueNeonFishPiPalette = DeepBlueNeonFishPiThemeTokens.toPalette()
 
-internal val ClassicFishPiGlassTokens = FishPiGlassTokens(
-    surfaceAlpha = 0.30f,
-    elevatedAlpha = 0.38f,
-    floatingAlpha = 0.44f,
-    blurRadius = 24f,
-    refractionHeight = 14f,
-    refractionAmount = 22f,
-    chromaticAberration = false,
-    shadowAlpha = 0.18f,
-    innerShadowRadius = 10f,
-    scrimAlpha = 0.44f,
-)
-
-internal val DisabledFishPiGlassTokens = ClassicFishPiGlassTokens.copy(
-    surfaceAlpha = 1f,
-    elevatedAlpha = 1f,
-    floatingAlpha = 1f,
-    blurRadius = 0f,
-    refractionHeight = 0f,
-    refractionAmount = 0f,
-    chromaticAberration = false,
-    shadowAlpha = 0f,
-    innerShadowRadius = 0f,
-    scrimAlpha = 0.20f,
-)
-
 internal val LocalFishPiPalette = compositionLocalOf { IslandFishPiPalette }
 internal val LocalFishPiThemeTokens = compositionLocalOf { IslandFishPiThemeTokens }
-internal val LocalFishPiGlassTokens = compositionLocalOf { ClassicFishPiGlassTokens }
-internal val LocalFishPiGlassEnabled = compositionLocalOf { true }
 
 internal object FishPiTheme {
     val background: Color @Composable get() = LocalFishPiPalette.current.background
@@ -254,6 +214,7 @@ internal object FishPiTheme {
     val onSurface: Color @Composable get() = LocalFishPiPalette.current.onSurface
     val weakText: Color @Composable get() = LocalFishPiPalette.current.weakText
     val outline: Color @Composable get() = LocalFishPiPalette.current.outline
+    val outlineStrong: Color @Composable get() = LocalFishPiPalette.current.outlineStrong
     val accent: Color @Composable get() = LocalFishPiPalette.current.accent
     val success: Color @Composable get() = LocalFishPiThemeTokens.current.colors.success
     val warning: Color @Composable get() = LocalFishPiThemeTokens.current.colors.warning
@@ -265,14 +226,17 @@ internal object FishPiTheme {
     val radiusSelector: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.selector.dp
     val radiusField: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.field.dp
     val radiusBox: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.box.dp
+    val radiusShell: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.shell.dp
+    val radiusControl: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.control.dp
+    val radiusTile: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.tile.dp
+    val radiusCard: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.card.dp
+    val radiusHero: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.hero.dp
     val spacingPage: Dp @Composable get() = LocalFishPiThemeTokens.current.spacing.page.dp
     val spacingSection: Dp @Composable get() = LocalFishPiThemeTokens.current.spacing.section.dp
     val spacingItem: Dp @Composable get() = LocalFishPiThemeTokens.current.spacing.item.dp
     val spacingControl: Dp @Composable get() = LocalFishPiThemeTokens.current.spacing.control.dp
     val borderWidth: Dp @Composable get() = LocalFishPiThemeTokens.current.border.width.dp
     val depth: Float @Composable get() = LocalFishPiThemeTokens.current.depth.level
-    val glass: FishPiGlassTokens @Composable get() = LocalFishPiGlassTokens.current
-    val glassEnabled: Boolean @Composable get() = LocalFishPiGlassEnabled.current
 }
 
 internal fun FishPiThemeTokens.toPalette(wallpaperImageUri: String? = null): FishPiPalette {
@@ -292,8 +256,9 @@ internal fun FishPiThemeTokens.toPalette(wallpaperImageUri: String? = null): Fis
         userName = c.secondary,
         clientText = c.neutralContent,
         clientBackground = c.base300,
-        timeText = c.neutralContent.copy(alpha = 0.78f),
+        timeText = c.neutralContent,
         outline = c.neutral.copy(alpha = border.opacity.coerceIn(0f, 1f)),
+        outlineStrong = lerp(c.neutral, c.baseContent, 0.5f),
         accent = c.primary,
         quoteBackground = c.base300.copy(alpha = if (dark) 0.82f else 0.72f),
         outgoingBubble = c.messageOutgoing,
@@ -348,18 +313,6 @@ internal fun FishPiThemePreset.themePalette(): FishPiPalette =
         FishPiThemePreset.Island -> IslandFishPiPalette
         FishPiThemePreset.DeepBlueNeon -> DeepBlueNeonFishPiPalette
     }
-
-internal fun FishPiThemePreset.glassTokens(): FishPiGlassTokens =
-    when (this) {
-        FishPiThemePreset.Island -> ClassicFishPiGlassTokens
-        FishPiThemePreset.DeepBlueNeon -> ClassicFishPiGlassTokens
-    }
-
-internal fun FishPiThemeTokens.glassTokens(): FishPiGlassTokens =
-    ClassicFishPiGlassTokens
-
-internal fun FishPiThemePreset.previewPalette(): FishPiPalette =
-    themePalette()
 
 internal fun FishPiThemePreset.themeDescription(): String =
     when (this) {
@@ -429,6 +382,11 @@ internal fun parseCustomFishPiTheme(rawJson: String): CustomFishPiTheme {
             selector = radius.optThemeFloat("selector", "radius-selector", base.radius.selector, 0f, 40f),
             field = radius.optThemeFloat("field", "radius-field", base.radius.field, 0f, 40f),
             box = radius.optThemeFloat("box", "radius-box", base.radius.box, 0f, 40f),
+            shell = radius.optThemeFloat("shell", "radius-shell", base.radius.shell, 0f, 40f),
+            control = radius.optThemeFloat("control", "radius-control", base.radius.control, 0f, 40f),
+            tile = radius.optThemeFloat("tile", "radius-tile", base.radius.tile, 0f, 40f),
+            card = radius.optThemeFloat("card", "radius-card", base.radius.card, 0f, 40f),
+            hero = radius.optThemeFloat("hero", "radius-hero", base.radius.hero, 0f, 40f),
         ),
         spacing = FishPiSpacingTokens(
             page = spacing.optThemeFloat("page", "page", base.spacing.page, 8f, 28f),
@@ -503,7 +461,8 @@ internal fun buildEditableThemeJson(
         .put("radius", JSONObject()
             .put("radius-selector", tokens.radius.selector)
             .put("radius-field", tokens.radius.field)
-            .put("radius-box", tokens.radius.box))
+            .put("radius-box", tokens.radius.box)
+            .put("radius-shell", tokens.radius.shell))
         .put("spacing", JSONObject()
             .put("page", tokens.spacing.page)
             .put("section", tokens.spacing.section)
@@ -567,86 +526,6 @@ private fun JSONObject.optThemeFloat(
 }
 
 // ─────────────────────────────────────────────────────────────
-// Material 3 Color Schemes
-// ─────────────────────────────────────────────────────────────
-
-internal val FishPiLightColorScheme = lightColorScheme(
-    primary = M3Primary40,
-    onPrimary = M3Neutral100,
-    primaryContainer = M3Primary90,
-    onPrimaryContainer = M3Primary10,
-    secondary = M3Secondary40,
-    onSecondary = M3Neutral100,
-    secondaryContainer = M3Secondary90,
-    onSecondaryContainer = M3Secondary10,
-    tertiary = M3Tertiary40,
-    onTertiary = M3Neutral100,
-    tertiaryContainer = M3Tertiary90,
-    onTertiaryContainer = M3Tertiary10,
-    error = M3Error40,
-    onError = M3Neutral100,
-    errorContainer = M3Error90,
-    onErrorContainer = M3Error10,
-    background = M3Neutral99,
-    onBackground = M3Neutral10,
-    surface = M3Neutral99,
-    onSurface = M3Neutral10,
-    surfaceVariant = M3NeutralVariant90,
-    onSurfaceVariant = M3NeutralVariant30,
-    outline = M3NeutralVariant50,
-    outlineVariant = M3NeutralVariant80,
-    inverseSurface = M3Neutral20,
-    inverseOnSurface = M3Neutral95,
-    inversePrimary = M3Primary80,
-    surfaceTint = M3Primary40,
-    surfaceDim = M3Neutral87,
-    surfaceBright = M3Neutral98,
-    surfaceContainerLowest = M3Neutral100,
-    surfaceContainerLow = M3Neutral96,
-    surfaceContainer = M3Neutral94,
-    surfaceContainerHigh = M3Neutral92,
-    surfaceContainerHighest = M3Neutral90,
-)
-
-internal val FishPiDarkColorScheme = darkColorScheme(
-    primary = M3Primary80,
-    onPrimary = M3Primary20,
-    primaryContainer = M3Primary30,
-    onPrimaryContainer = M3Primary90,
-    secondary = M3Secondary80,
-    onSecondary = M3Secondary20,
-    secondaryContainer = M3Secondary30,
-    onSecondaryContainer = M3Secondary90,
-    tertiary = M3Tertiary80,
-    onTertiary = M3Tertiary20,
-    tertiaryContainer = M3Tertiary30,
-    onTertiaryContainer = M3Tertiary90,
-    error = M3Error80,
-    onError = M3Error20,
-    errorContainer = FishPiErrorRed,
-    onErrorContainer = M3Error90,
-    background = M3Neutral6,
-    onBackground = M3Neutral90,
-    surface = M3Neutral6,
-    onSurface = M3Neutral90,
-    surfaceVariant = M3NeutralVariant30,
-    onSurfaceVariant = M3NeutralVariant80,
-    outline = M3NeutralVariant60,
-    outlineVariant = M3NeutralVariant30,
-    inverseSurface = M3Neutral90,
-    inverseOnSurface = M3Neutral20,
-    inversePrimary = M3Primary40,
-    surfaceTint = M3Primary80,
-    surfaceDim = M3Neutral6,
-    surfaceBright = M3Neutral24,
-    surfaceContainerLowest = M3Neutral4,
-    surfaceContainerLow = M3Neutral10,
-    surfaceContainer = M3Neutral12,
-    surfaceContainerHigh = M3Neutral17,
-    surfaceContainerHighest = M3Neutral22,
-)
-
-// ─────────────────────────────────────────────────────────────
 // Material 3 Theme Composable
 // Supports: Light / Dark / Dynamic Color (Android 12+ Material You)
 // ─────────────────────────────────────────────────────────────
@@ -687,8 +566,8 @@ internal fun FishPiThemeTokens.toM3ColorScheme(palette: FishPiPalette): androidx
             onSurface = c.baseContent,
             surfaceVariant = palette.surfaceContainer,
             onSurfaceVariant = c.neutralContent,
-            outline = palette.outline,
-            outlineVariant = palette.outline.copy(alpha = 0.62f),
+            outline = palette.outlineStrong,
+            outlineVariant = palette.outline,
             inverseSurface = c.primary,
             inverseOnSurface = c.primaryContent,
             inversePrimary = c.primaryContent,
@@ -723,8 +602,8 @@ internal fun FishPiThemeTokens.toM3ColorScheme(palette: FishPiPalette): androidx
             onSurface = c.baseContent,
             surfaceVariant = palette.surfaceContainer,
             onSurfaceVariant = c.neutralContent,
-            outline = palette.outline,
-            outlineVariant = palette.outline.copy(alpha = 0.62f),
+            outline = palette.outlineStrong,
+            outlineVariant = palette.outline,
             inverseSurface = c.baseContent,
             inverseOnSurface = c.base100,
             inversePrimary = c.primaryContent,
@@ -753,7 +632,6 @@ internal fun FishPiM3BridgedTheme(
     palette: FishPiPalette,
     tokens: FishPiThemeTokens = IslandFishPiThemeTokens,
     dynamicColor: Boolean = false,
-    glassEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -770,8 +648,6 @@ internal fun FishPiM3BridgedTheme(
     androidx.compose.runtime.CompositionLocalProvider(
         LocalFishPiPalette provides palette,
         LocalFishPiThemeTokens provides tokens,
-        LocalFishPiGlassEnabled provides glassEnabled,
-        LocalFishPiGlassTokens provides if (glassEnabled) tokens.glassTokens() else DisabledFishPiGlassTokens,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

@@ -1,0 +1,11 @@
+pub mod adjustments;
+pub mod inventory;
+pub mod payroll;
+use super::Administration;
+use crate::Session;
+pub struct PointsDesk<'a>(&'a Session);
+pub struct Payroll<'a>(&'a Session);
+pub struct Inventory<'a>(&'a Session);
+scoped!(Administration<'a>, PointsDesk, point_adjustments, self.0);
+scoped!(Administration<'a>, Payroll, payroll, self.0);
+scoped!(Administration<'a>, Inventory, inventory, self.0);

@@ -1,12 +1,11 @@
 package dev.fishpi.mobile.ui.components
 
+import dev.fishpi.mobile.ui.kit.KitIcons
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BrokenImage
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -34,8 +33,8 @@ internal fun FishPiAsyncImage(
     contentScale: ContentScale = ContentScale.Crop,
     alignment: Alignment = Alignment.Center,
     placeholderBackground: Color = FishPiTheme.surfaceContainer,
-    placeholderIcon: ImageVector = Icons.Rounded.Image,
-    errorIcon: ImageVector = Icons.Rounded.BrokenImage,
+    placeholderIcon: ImageVector = KitIcons.Image,
+    errorIcon: ImageVector = KitIcons.BrokenImage,
     alpha: Float = 1f,
     onSuccess: ((IntSize) -> Unit)? = null,
 ) {

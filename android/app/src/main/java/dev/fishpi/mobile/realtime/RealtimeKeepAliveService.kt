@@ -6,9 +6,21 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import dev.fishpi.mobile.data.SessionStore
+import dev.fishpi.mobile.data.account.AccountRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class RealtimeKeepAliveService : Service() {
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var startup: Job? = null
+    private var lastStartId = 0
     private var stopReason = KeepAliveStopReason.User
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -34,17 +46,25 @@ class RealtimeKeepAliveService : Service() {
             return START_NOT_STICKY
         }
 
-        val current = RealtimeConnectionManager.currentSession()
-            ?: RealtimeLifecycleController.restoreSession(this)
-        if (current == null) {
-            stopReason = KeepAliveStopReason.NoSession
-            RealtimeLifecycleController.onServiceStopped(stopReason)
+        lastStartId = startId
+        if (!SessionStore(this).getNotificationPrefs().keepAlive) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-
-        RealtimeConnectionManager.start(current)
-        RealtimeLifecycleController.onServiceStarted()
+        if (startup?.isActive != true) startup = scope.launch {
+            val repository = AccountRepository.get(this@RealtimeKeepAliveService)
+            try {
+                repository.startup()
+                if (repository.accounts.value.current == null) {
+                    stopReason = KeepAliveStopReason.NoSession
+                    stopSelf(lastStartId)
+                } else RealtimeLifecycleController.onServiceStarted()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                stopReason = KeepAliveStopReason.Error
+                stopSelf(lastStartId)
+            }
+        }
         return START_STICKY
     }
 
@@ -61,6 +81,7 @@ class RealtimeKeepAliveService : Service() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         super.onDestroy()
         RealtimeLifecycleController.onServiceStopped(stopReason)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

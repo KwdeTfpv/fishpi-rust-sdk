@@ -4,6 +4,7 @@ import dev.fishpi.mobile.ui.theme.FishPiType
 import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
@@ -34,10 +35,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.fishpi.mobile.FishPiTheme
-import dev.fishpi.mobile.ui.glass.LocalFishPiGlassBackdrop
-import dev.fishpi.mobile.ui.glass.fishPiGlassSurface
 import kotlin.math.roundToInt
-import dev.fishpi.mobile.ui.glass.FishPiSurfaceTone
 
 private enum class LivenessDockSide {
     None,
@@ -88,12 +86,8 @@ internal fun ChatLivenessFloatingOrb(
                 .size(58.dp)
                 .offsetPx(x, y)
                 .clip(CircleShape)
-                .fishPiGlassSurface(
-                    backdrop = LocalFishPiGlassBackdrop.current,
-                    shape = CircleShape,
-                    tone = FishPiSurfaceTone.Elevated,
-                    borderWidth = 1.dp,
-                )
+                .background(FishPiTheme.surfaceElevated)
+                .border(1.dp, FishPiTheme.outlineStrong, CircleShape)
                 .clickable(enabled = hidden) {
                     dockSide = LivenessDockSide.None
                     x = when {

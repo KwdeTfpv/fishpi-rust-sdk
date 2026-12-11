@@ -34,6 +34,7 @@ internal enum class ThemeTokenMetricKey {
     RadiusSelector,
     RadiusField,
     RadiusBox,
+    RadiusShell,
     SpacingPage,
     SpacingSection,
     SpacingItem,
@@ -101,6 +102,7 @@ internal val ThemeTokenMetricSections = listOf(
             ThemeTokenMetricSpec(ThemeTokenMetricKey.RadiusSelector, "selector 选择器", 0f..40f, "dp"),
             ThemeTokenMetricSpec(ThemeTokenMetricKey.RadiusField, "field 输入/按钮", 0f..40f, "dp"),
             ThemeTokenMetricSpec(ThemeTokenMetricKey.RadiusBox, "box 卡片/气泡", 0f..40f, "dp"),
+            ThemeTokenMetricSpec(ThemeTokenMetricKey.RadiusShell, "shell 输入容器", 0f..40f, "dp"),
         ),
     ),
     ThemeTokenMetricSection(
@@ -167,6 +169,7 @@ internal data class EditableThemeTokens(
             selector = get(ThemeTokenMetricKey.RadiusSelector),
             field = get(ThemeTokenMetricKey.RadiusField),
             box = get(ThemeTokenMetricKey.RadiusBox),
+            shell = get(ThemeTokenMetricKey.RadiusShell),
         ),
         spacing = FishPiSpacingTokens(
             page = get(ThemeTokenMetricKey.SpacingPage),
@@ -207,6 +210,7 @@ internal data class EditableThemeTokens(
                 ThemeTokenMetricKey.RadiusSelector to tokens.radius.selector,
                 ThemeTokenMetricKey.RadiusField to tokens.radius.field,
                 ThemeTokenMetricKey.RadiusBox to tokens.radius.box,
+                ThemeTokenMetricKey.RadiusShell to tokens.radius.shell,
                 ThemeTokenMetricKey.SpacingPage to tokens.spacing.page,
                 ThemeTokenMetricKey.SpacingSection to tokens.spacing.section,
                 ThemeTokenMetricKey.SpacingItem to tokens.spacing.item,

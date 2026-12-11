@@ -21,20 +21,35 @@ data class RedPacketGotUiModel(
     val avatar: String,
     val userMoney: Long,
     val time: String,
-)
+    val userNickname: String = "",
+    val gesture: Int? = null,
+    val outcome: String = "",
+) {
+    val displayName: String get() = when {
+        userNickname.isBlank() -> userName
+        userName.isBlank() -> userNickname
+        else -> "$userNickname($userName)"
+    }
+}
 
 data class RedPacketResultUiModel(
     val message: String,
     val count: Long,
     val got: Long,
-    val gesture: Int? = null,
+    val senderGesture: Int? = null,
     val who: List<RedPacketGotUiModel>,
     val senderName: String,
     val senderAvatar: String,
     val packetMessage: String,
     val selfUsername: String,
     val finished: Boolean,
-)
+    val selfUserId: String = "",
+    val senderNickname: String = "",
+    val packetType: String = "",
+    val senderId: String = "",
+) {
+    val senderDisplayName: String get() = senderNickname.ifBlank { senderName }
+}
 
 data class RedPacketGestureUiModel(
     val value: Int,

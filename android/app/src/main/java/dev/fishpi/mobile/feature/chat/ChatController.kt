@@ -1,107 +1,73 @@
 package dev.fishpi.mobile.feature.chat
 
 import android.content.Context
-import dev.fishpi.mobile.shared.message.ChatQuote
-import dev.fishpi.mobile.shared.message.native.ChatAppearanceSupport
-import dev.fishpi.mobile.shared.message.renderSource
-import dev.fishpi.mobile.shared.message.repeatableDraftContent
+import dev.fishpi.mobile.apphost.AppClientTag
 import dev.fishpi.mobile.core.ui.UiController
-import dev.fishpi.mobile.data.AtUserCandidate
-import dev.fishpi.mobile.data.ChatReactionUpdate
-import dev.fishpi.mobile.data.ChatContentKind
-import dev.fishpi.mobile.data.ChatAppearanceSnapshot
-import dev.fishpi.mobile.data.ChatRoomMessage
-import dev.fishpi.mobile.realtime.ChatRoomEvent
-import dev.fishpi.mobile.realtime.ChatRoomSnapshot
-import dev.fishpi.mobile.realtime.RealtimeConnectionManager
-import dev.fishpi.mobile.realtime.RealtimeStatus
-import dev.fishpi.mobile.data.EmojiGroupView
-import dev.fishpi.mobile.data.EmojiItemView
-import dev.fishpi.mobile.data.FishPiApiClient
-import dev.fishpi.mobile.data.RedPacketOpenResult
-import dev.fishpi.mobile.data.RedPacketStatusUpdate
-import dev.fishpi.mobile.data.SessionStore
-import dev.fishpi.mobile.data.V3FailureKind
-import dev.fishpi.mobile.data.V3RemoteException
-import dev.fishpi.mobile.data.V3SessionManager
-import dev.fishpi.mobile.data.V3ChatRealtimeClient
-import dev.fishpi.mobile.data.AttachmentUpload
-import dev.fishpi.mobile.data.AttachmentUploadQueue
-import dev.fishpi.mobile.data.ComposerAttachments
-import dev.fishpi.mobile.data.ChatFilterConfig
-import dev.fishpi.mobile.feature.chat.render.ChatRenderModel
-import dev.fishpi.mobile.feature.chat.render.ChatRenderModelReducer
-import dev.fishpi.mobile.feature.chat.barrage.ChatBarrageUiModel
+import dev.fishpi.mobile.data.*
 import dev.fishpi.mobile.feature.chat.appearance.AppearancePurchaseUiState
 import dev.fishpi.mobile.feature.chat.appearance.AppearanceShopPhase
 import dev.fishpi.mobile.feature.chat.appearance.AppearanceShopUiState
+import dev.fishpi.mobile.feature.chat.barrage.ChatBarrageUiModel
 import dev.fishpi.mobile.feature.chat.model.ChatConnectionState
 import dev.fishpi.mobile.feature.chat.model.ChatConnectionStatus
+import dev.fishpi.mobile.feature.chat.render.ChatRenderModel
+import dev.fishpi.mobile.feature.chat.render.ChatRenderModelReducer
 import dev.fishpi.mobile.feature.redpacket.DefaultRedPacketMessage
 import dev.fishpi.mobile.feature.redpacket.RedPacketFormState
-import dev.fishpi.mobile.feature.redpacket.RedPacketFormValidator
+import dev.fishpi.mobile.feature.redpacket.RedPacketTypeHeartbeat
 import dev.fishpi.mobile.feature.redpacket.RedPacketTypeRockPaperScissors
 import dev.fishpi.mobile.feature.redpacket.defaultRedPacketMessage
 import dev.fishpi.mobile.plugin.PluginManager
 import dev.fishpi.mobile.plugin.PluginMenuAction
 import dev.fishpi.mobile.plugin.PluginToolbarEntry
+import dev.fishpi.mobile.realtime.ChatRoomEvent
+import dev.fishpi.mobile.realtime.ChatRoomSnapshot
+import dev.fishpi.mobile.realtime.RealtimeConnectionManager
+import dev.fishpi.mobile.realtime.RealtimeLifecycleController
+import dev.fishpi.mobile.realtime.RealtimeStatus
+import dev.fishpi.mobile.shared.message.ChatQuote
+import dev.fishpi.mobile.shared.message.repeatableDraftContent
 import dev.fishpi.mobile.utils.appendDraftBlock
-import dev.fishpi.mobile.utils.toEpochMillisOrNull
-import dev.fishpi.mobile.utils.toPlainMessageText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.util.UUID
 
 internal class ChatController(
     context: Context,
-    private val apiKey: String,
+    private val sessionHandle: Long,
+    private val userId: String,
     private val currentUsername: String,
-    private val legacyUserId: String,
-    private val v3: V3SessionManager,
-    private val v3Notice: String = "",
-    private val api: FishPiApiClient = FishPiApiClient.shared,
+    private val selfAvatarUrl: String,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : UiController<ChatState, ChatAction> {
     private val rawMessages = MutableStateFlow<List<ChatRoomMessage>>(emptyList())
-    private val requestedHistoryPages = mutableSetOf<Int>()
-    private val pluginNotifiedIds = mutableSetOf<String>()
-    private val store = SessionStore(context.applicationContext)
     private val uploadQueue = AttachmentUploadQueue.shared(context)
     private var livenessPollingJob: Job? = null
-    private val pluginManager = PluginManager.init(context).also {
-        it.apiKey = apiKey
-        it.userName = currentUsername
-    }
+    private val pluginManager = PluginManager.get()
+    private val appearanceRepository = AppearanceRepository(sessionHandle, AppearancePurchaseJournal(context.applicationContext, userId))
+    private val _state = MutableStateFlow(ChatState())
 
-    private val _state = MutableStateFlow(ChatState(liveness = cachedHomeLiveness()))
     override val state: StateFlow<ChatState> = _state
 
-    init {
-        if (v3Notice.isNotBlank()) {
-            _state.update {
-                it.copy(
-                    chatAppearance = it.chatAppearance.copy(
-                        hint = v3Notice,
-                        needsAuthorization = true,
-                    ),
-                )
-            }
-        }
-    }
     private val _effects = MutableSharedFlow<ChatEffect>(extraBufferCapacity = 16)
     val effects: SharedFlow<ChatEffect> = _effects.asSharedFlow()
     val legacyMessages: StateFlow<List<ChatRoomMessage>> = rawMessages.asStateFlow()
@@ -110,50 +76,11 @@ internal class ChatController(
     private val renderMutex = Mutex()
     private var renderJob: Job? = null
     private var currentFilters = ChatFilterConfig()
-    private val revokedMessageIds = mutableSetOf<String>()
-    private val echoKeysByOId = mutableMapOf<String, String>()
+    @Volatile
+    private var lastCreatedId = ""
+    private var followMessageId: String? = null
     private val _renderModel = MutableStateFlow(ChatRenderModel())
     val renderModel: StateFlow<ChatRenderModel> = _renderModel.asStateFlow()
-
-    fun setChatFilters(filters: ChatFilterConfig) {
-        if (filters == currentFilters) return
-        currentFilters = filters
-        refreshRenderModel()
-    }
-
-    private fun refreshRenderModel() {
-        val revokedIds = revokedMessageIds.toSet()
-        val echoKeys = echoKeysByOId.toMap()
-        scheduleRenderModel { filters ->
-            renderReducer.recompute(rawMessages.value, filters, revokedIds, echoKeys)
-        }
-    }
-
-    private fun appendRenderModel(appended: ChatRoomMessage) {
-        val revokedIds = revokedMessageIds.toSet()
-        val echoKeys = echoKeysByOId.toMap()
-        scheduleRenderModel { filters ->
-            renderReducer.onAppended(rawMessages.value, appended, filters, revokedIds, echoKeys)
-        }
-    }
-
-    private fun replaceRenderModel(oId: String) {
-        val revokedIds = revokedMessageIds.toSet()
-        val echoKeys = echoKeysByOId.toMap()
-        scheduleRenderModel { filters ->
-            renderReducer.onReplaced(rawMessages.value, oId, filters, revokedIds, echoKeys)
-        }
-    }
-
-    private fun scheduleRenderModel(compute: (ChatFilterConfig) -> ChatRenderModel) {
-        val filters = currentFilters
-        renderJob?.cancel()
-        renderJob = scope.launch(Dispatchers.Default) {
-            renderMutex.withLock {
-                _renderModel.value = compute(filters)
-            }
-        }
-    }
 
     private val _legacyComposerState = MutableStateFlow(ChatLegacyComposerState())
     val legacyComposerState: StateFlow<ChatLegacyComposerState> = _legacyComposerState.asStateFlow()
@@ -165,49 +92,80 @@ internal class ChatController(
         get() = pluginManager.toolbarEntries
     val pluginMenuActions: List<PluginMenuAction>
         get() = pluginManager.menuActions
+
     private var realtimeConnectConfig: RealtimeConnectConfig? = null
     private var chatEventJob: Job? = null
     private var snapshotJob: Job? = null
+    private var presenceJob: Job? = null
     private var pollingActive = false
-    private data class PendingAppearance(
-        val key: String,
-        val bubbleId: String,
-        val frameId: String,
-        val ownerUserId: String,
-        val verifyOnly: Boolean = false,
-    )
-    private var pendingAppearance: PendingAppearance? = null
-    private var appearanceJob: Job? = null
-    private data class PendingAppearancePurchase(
-        val key: String,
-        val productId: String,
-        val days: Int,
-        val revision: Long,
-        val ownerUserId: String,
-    )
-    private var pendingPurchase: PendingAppearancePurchase? = null
-    private var appearanceShopJob: Job? = null
-    private var appearanceInventoryJob: Job? = null
-    private var purchaseJob: Job? = null
-    private val v3Realtime = V3ChatRealtimeClient()
-    private val pendingAppearances = LinkedHashMap<String, ChatAppearanceSnapshot>()
-    private val lastAppearanceByUser = LinkedHashMap<String, ChatAppearanceSnapshot>()
-    @Volatile private var v3AppearanceActive = false
-    private var v3AppearanceJob: Job? = null
+    private var redPacketMembershipJob: Job? = null
+
+    private val timeline = RoomTimeline(sessionHandle, scope, _state, rawMessages, ::refreshRenderModel, { currentFilters.blocksChatMessage(it) }, ::setError, { emitEffect(ChatEffect.ShowError(it)) })
+    private val writes = RoomWrites(sessionHandle, scope, { notice -> notice?.let { emitEffect(ChatEffect.ShowMessage(it)) } }, ::setError)
+    private val sessionStore = SessionStore(context.applicationContext)
+    private val packets = RoomPackets(sessionHandle, userId, scope, _legacyInteractionState, writes, { sessionStore.heartbeatRiskHidden(userId) }, { sessionStore.hideHeartbeatRisk(userId) }, ::setError, { emitEffect(ChatEffect.ShowMessage(it)) }, ::reconcileReceipt)
+    private var sceneToken: PluginManager.SceneToken? = null
 
     init {
-        startLivenessPolling()
         observeAttachmentUploads()
+        RealtimeLifecycleController.ensure(sessionHandle, currentUsername)
+        presenceJob = scope.launch {
+            RealtimeConnectionManager.roomState(sessionHandle).collect { snapshot ->
+                _state.update {
+                    it.copy(
+                        connection = it.connection.copy(
+                            status = snapshot.status.toChatConnectionStatus(),
+                            label = snapshot.label,
+                            nodeName = snapshot.nodeName,
+                            topic = snapshot.topic,
+                            onlineCount = snapshot.onlineCount.toLong(),
+                            onlineUsers = snapshot.onlineUsers,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
-    fun setPollingActive(active: Boolean) {
-        if (pollingActive == active) return
-        pollingActive = active
-        if (active) {
-            startLivenessPolling()
-        } else {
-            livenessPollingJob?.cancel()
-            livenessPollingJob = null
+    fun setChatFilters(filters: ChatFilterConfig) {
+        if (filters == currentFilters) return
+        currentFilters = filters
+        refreshRenderModel()
+    }
+
+    private fun refreshRenderModel() {
+        scheduleRenderModel { filters ->
+            renderReducer.recompute(rawMessages.value, filters, emptySet(), emptyMap())
+        }
+    }
+
+    private fun scheduleRenderModel(compute: (ChatFilterConfig) -> ChatRenderModel) {
+        val filters = currentFilters
+        renderJob?.cancel()
+        renderJob = scope.launch(Dispatchers.Default) {
+            val model = renderMutex.withLock {
+                compute(filters).also { _renderModel.value = it }
+            }
+            settleFollowMessage(model)
+        }
+    }
+
+    private fun settleFollowMessage(model: ChatRenderModel) {
+        val pending = followMessageId ?: return
+        val matched = { message: ChatRoomMessage -> message.oId == pending }
+        when {
+            model.visibleMessages.any(matched) -> {
+                followMessageId = null
+                val minimum = model.visibleItems.size
+                _state.update {
+                    it.copy(
+                        scrollToBottomRequest = it.scrollToBottomRequest + 1,
+                        scrollToBottomMinItems = minimum,
+                    )
+                }
+            }
+            model.blockedMessages.any(matched) -> followMessageId = null
+            rawMessages.value.none { it.oId == pending } -> followMessageId = null
         }
     }
 
@@ -220,22 +178,21 @@ internal class ChatController(
             is ChatAction.SelectChatBubble -> selectChatBubble(action.bubbleId)
             is ChatAction.SelectChatFrame -> selectChatFrame(action.frameId)
             ChatAction.SaveChatAppearance -> saveChatAppearance()
-            ChatAction.RetryChatAppearance -> retryChatAppearance()
-            is ChatAction.AuthorizeChatAppearance ->
-                authorizeChatAppearance(action.password, action.mfaCode)
-            is ChatAction.CompleteChatAppearanceCaptcha ->
-                completeChatAppearanceCaptcha(action.captchaJson)
+            ChatAction.RetryChatAppearance -> loadChatAppearance()
             ChatAction.LoadAppearanceShop -> loadAppearanceShop()
-            is ChatAction.ConfirmAppearancePurchase ->
-                confirmAppearancePurchase(action.productId, action.days)
+            is ChatAction.ConfirmAppearancePurchase -> confirmAppearancePurchase(action.productId, action.days)
             ChatAction.RetryAppearancePurchase -> retryAppearancePurchase()
             ChatAction.DismissAppearancePurchase -> dismissAppearancePurchase()
-            ChatAction.JumpToBottom -> _state.update {
-                it.copy(
-                    unreadNewMessages = 0,
-                    scrollToBottomRequest = it.scrollToBottomRequest + 1,
-                    shouldFollowBottom = true,
-                )
+            ChatAction.JumpToBottom -> {
+                timeline.latest()
+                _state.update {
+                    it.copy(
+                        unreadNewMessages = 0,
+                        scrollToBottomRequest = it.scrollToBottomRequest + 1,
+                        scrollToBottomMinItems = 0,
+                        shouldFollowBottom = true,
+                    )
+                }
             }
             ChatAction.MarkUnreadMessagesRead -> _state.update {
                 it.copy(
@@ -267,17 +224,17 @@ internal class ChatController(
             is ChatAction.PickAttachment -> pickAttachment(action.uri, action.isVideo)
             is ChatAction.RemoveAttachment -> removeAttachment(action.index)
             is ChatAction.RetryAttachment -> retryAttachment(action.index)
-            ChatAction.ToggleEmoji -> toggleEmoji()
-            ChatAction.OpenEmojiPanel -> openEmojiPanel()
-            ChatAction.CloseEmojiPanel -> closeEmojiPanel()
-            is ChatAction.SelectEmojiGroup -> loadEmojiGroup(action.groupId)
-            is ChatAction.PickEmoji -> pickEmoji(action.name, action.url)
-            is ChatAction.SearchMention -> searchMention(action.anchor, action.query)
-            is ChatAction.PickMention -> pickMention(action.username)
             is ChatAction.RevokeMessage -> revokeMessage(action.message)
             is ChatAction.ReactToMessage -> reactToMessage(action.message, action.reaction)
             is ChatAction.RepeatMessage -> repeatMessage(action.message)
             is ChatAction.NotifyPluginMessage -> notifyPluginMessage(action.message, action.eventType)
+            ChatAction.ToggleEmoji -> toggleEmoji()
+            ChatAction.OpenEmojiPanel -> openEmojiPanel()
+            ChatAction.CloseEmojiPanel -> closeEmojiPanel()
+            is ChatAction.SelectEmojiGroup -> selectEmojiGroup(action.groupId)
+            is ChatAction.PickEmoji -> pickEmoji(action.name, action.url)
+            is ChatAction.SearchMention -> searchMention(action.anchor, action.query)
+            is ChatAction.PickMention -> pickMention(action.username)
             ChatAction.OpenBarragerComposer -> openBarragerComposer()
             ChatAction.DismissBarragerComposer -> dismissBarragerComposer()
             is ChatAction.ChangeBarragerContent -> changeBarragerContent(action.value)
@@ -287,809 +244,155 @@ internal class ChatController(
             ChatAction.DismissRedPacketComposer -> dismissRedPacketComposer()
             is ChatAction.ChangeRedPacketType -> changeRedPacketType(action.value)
             is ChatAction.ChangeRedPacketMoney -> updateInteraction { it.copy(redPacketMoney = action.value, redPacketMoneyError = null) }
-            is ChatAction.ChangeRedPacketCount -> updateInteraction { it.copy(redPacketCount = action.value, redPacketCountError = null) }
+            is ChatAction.ChangeRedPacketCount -> updateInteraction { it.copy(redPacketCounts = it.redPacketCounts + (it.redPacketType to action.value), redPacketCountError = null) }
             is ChatAction.ChangeRedPacketMessage -> updateInteraction { it.copy(redPacketMessage = action.value) }
             is ChatAction.ChangeRedPacketReceivers -> updateInteraction { it.copy(redPacketReceivers = action.value, redPacketReceiversError = null) }
             is ChatAction.ChangeRedPacketGesture -> updateInteraction { it.copy(redPacketGesture = action.value) }
-            ChatAction.SendRedPacket -> sendRedPacket()
-            is ChatAction.ClickRedPacket -> clickRedPacket(action.message)
-            is ChatAction.OpenRedPacket -> openRedPacket(action.message, action.gesture)
-            ChatAction.ClearGestureRedPacket -> updateInteraction { it.copy(gestureRedPacket = null) }
-            ChatAction.ClearRedPacketResult -> updateInteraction { it.copy(redPacketResult = null, redPacketResultSource = null) }
+            ChatAction.SendRedPacket -> packets.send(accepted = true)
+            is ChatAction.ClickRedPacket -> packets.click(action.message)
+            is ChatAction.OpenRedPacket -> packets.claimGesture(action.message, action.gesture)
+            is ChatAction.ConfirmHeartbeatRisk -> packets.confirmHeartbeatRisk(action.hideWarning)
+            ChatAction.CancelHeartbeatRisk -> packets.cancelHeartbeatRisk()
+            ChatAction.ClearRedPacketResult -> packets.closeDetail()
             ChatAction.ClearRedPacketJumpTarget -> _state.update { it.copy(redPacketJumpTargetId = null) }
         }
     }
 
-    private fun authorizeChatAppearance(password: String, mfaCode: String?) {
-        val state = _state.value.chatAppearance
-        if (state.isSaving) return
-        appearanceJob?.cancel()
-        _state.update {
-            it.copy(chatAppearance = it.chatAppearance.copy(phase = ChatAppearancePhase.Loading, error = null))
-        }
-        appearanceJob = scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    v3.authorize(
-                        nameOrEmail = currentUsername,
-                        password = password,
-                        mfaCode = mfaCode?.trim()?.ifBlank { null },
-                        legacyUserId = legacyUserId,
-                    )
-                }
-            }.onSuccess {
-                loadChatAppearance()
-                startV3AppearanceSubscription()
-            }
-                .onFailure { error -> failAppearance(error, verifying = false) }
-        }
-    }
-
-    private fun loadChatAppearance() {
-        val current = _state.value.chatAppearance
-        if (current.isSaving) return
-        appearanceJob?.cancel()
-        _state.update {
-            it.copy(chatAppearance = it.chatAppearance.copy(phase = ChatAppearancePhase.Loading, error = null))
-        }
-        appearanceJob = scope.launch {
-            runCatching {
-                v3.withToken(legacyUserId) { token ->
-                    withContext(Dispatchers.IO) { api.getChatAppearance(token) }
-                }
-            }.onSuccess { appearance -> applyReadAppearance(appearance) }
-                .onFailure { error -> failAppearance(error, verifying = pendingAppearance != null) }
-        }
-    }
-
-    private fun applyReadAppearance(appearance: ChatAppearanceSnapshot) {
-        val pending = pendingAppearance?.takeIf { it.ownerUserId == legacyUserId }
-        if (pending != null) {
-            if (appearance.bubbleId == pending.bubbleId && appearance.frameId == pending.frameId) {
-                pendingAppearance = null
-                _state.update {
-                    it.copy(
-                        chatAppearance = ChatAppearanceUiState(
-                            current = appearance,
-                            bubbleId = appearance.bubbleId,
-                            frameId = appearance.frameId,
-                            phase = ChatAppearancePhase.Synced,
-                        ),
-                    )
-                }
-                return
-            }
-            _state.update {
-                it.copy(
-                    chatAppearance = it.chatAppearance.copy(
-                        current = appearance,
-                        phase = ChatAppearancePhase.Verifying,
-                        error = "上次保存结果未知，可使用原操作重试",
-                        verifyOnly = true,
-                    ),
-                )
-            }
-            return
-        }
-        _state.update {
-            it.copy(
-                chatAppearance = ChatAppearanceUiState(
-                    current = appearance,
-                    bubbleId = appearance.bubbleId,
-                    frameId = appearance.frameId,
-                    phase = ChatAppearancePhase.Editing,
-                ),
-            )
-        }
-    }
-
-    private fun selectChatBubble(bubbleId: String) {
-        _state.update { state ->
-            val appearance = state.chatAppearance
-            if (appearance.isSaving || appearance.pendingIdempotencyKey != null) {
-                state
-            } else {
-                state.copy(chatAppearance = appearance.copy(bubbleId = bubbleId, error = null))
-            }
-        }
-    }
-
-    private fun selectChatFrame(frameId: String) {
-        _state.update { state ->
-            val appearance = state.chatAppearance
-            if (appearance.isSaving || appearance.pendingIdempotencyKey != null) {
-                state
-            } else {
-                state.copy(chatAppearance = appearance.copy(frameId = frameId, error = null))
-            }
-        }
-    }
-
-    private fun saveChatAppearance() {
-        val state = _state.value.chatAppearance
-        if (state.isSaving || state.current == null) return
-        val existing = pendingAppearance?.takeIf { it.ownerUserId == legacyUserId }
-        if (existing == null &&
-            state.current.bubbleId == state.bubbleId &&
-            state.current.frameId == state.frameId
-        ) {
-            _state.update {
-                it.copy(chatAppearance = it.chatAppearance.copy(phase = ChatAppearancePhase.Synced, error = null))
-            }
-            return
-        }
-        val pending = existing ?: PendingAppearance(
-            key = java.util.UUID.randomUUID().toString(),
-            bubbleId = state.bubbleId,
-            frameId = state.frameId,
-            ownerUserId = legacyUserId,
-        )
-        if (existing != null && !existing.verifyOnly &&
-            existing.bubbleId == state.bubbleId &&
-            existing.frameId == state.frameId
-        ) {
-            submitAppearance(pending)
-            return
-        }
-        pendingAppearance = pending
-        submitAppearance(pending)
-    }
-
-    private fun retryChatAppearance() {
-        val pending = pendingAppearance ?: return
-        if (_state.value.chatAppearance.isSaving) return
-        if (pending.ownerUserId != legacyUserId) {
-            pendingAppearance = null
-            loadChatAppearance()
-            return
-        }
-        if (pending.verifyOnly) verifyAppearance(pending) else submitAppearance(pending)
-    }
-
-    private fun submitAppearance(pending: PendingAppearance) {
-        _state.update {
-            it.copy(
-                chatAppearance = it.chatAppearance.copy(
-                    phase = ChatAppearancePhase.Submitting,
-                    error = null,
-                    pendingIdempotencyKey = pending.key,
-                    verifyOnly = false,
-                    needsCaptcha = false,
-                ),
-            )
-        }
-        appearanceJob = scope.launch {
-            runCatching {
-                v3.withToken(legacyUserId) { token ->
-                    withContext(Dispatchers.IO) {
-                        api.setChatAppearance(
-                            accessToken = token,
-                            idempotencyKey = pending.key,
-                            bubbleId = pending.bubbleId,
-                            frameId = pending.frameId,
-                        )
-                    }
-                }
-            }.onSuccess {
-                val verifying = pending.copy(verifyOnly = true)
-                pendingAppearance = verifying
-                verifyAppearance(verifying)
-            }.onFailure { error -> failAppearance(error, verifying = false) }
-        }
-    }
-
-    private fun verifyAppearance(pending: PendingAppearance) {
-        _state.update {
-            it.copy(
-                chatAppearance = it.chatAppearance.copy(
-                    phase = ChatAppearancePhase.Verifying,
-                    error = null,
-                    pendingIdempotencyKey = pending.key,
-                    verifyOnly = true,
-                    needsCaptcha = false,
-                ),
-            )
-        }
-        appearanceJob = scope.launch {
-            runCatching {
-                v3.withToken(legacyUserId) { token ->
-                    withContext(Dispatchers.IO) { api.getChatAppearance(token) }
-                }
-            }.onSuccess { appearance ->
-                if (pending.ownerUserId != legacyUserId) return@onSuccess
-                val sameBubble = ChatAppearanceSupport.canonicalBubbleId(appearance.bubbleId) ==
-                    ChatAppearanceSupport.canonicalBubbleId(pending.bubbleId)
-                val sameFrame = ChatAppearanceSupport.canonicalFrameId(appearance.frameId) ==
-                    ChatAppearanceSupport.canonicalFrameId(pending.frameId)
-                if (sameBubble && sameFrame) {
-                    pendingAppearance = null
-                    _state.update {
-                        it.copy(
-                            chatAppearance = ChatAppearanceUiState(
-                                current = appearance,
-                                bubbleId = appearance.bubbleId,
-                                frameId = appearance.frameId,
-                                phase = ChatAppearancePhase.Synced,
-                            ),
-                        )
-                    }
-                } else {
-                    _state.update {
-                        it.copy(
-                            chatAppearance = it.chatAppearance.copy(
-                                phase = ChatAppearancePhase.Verifying,
-                                error = "服务端配置与提交不一致，将继续核对",
-                                verifyOnly = true,
-                            ),
-                        )
-                    }
-                }
-            }.onFailure { error -> failAppearance(error, verifying = true) }
-        }
-    }
-
-    private fun failAppearance(error: Throwable, verifying: Boolean) {
-        val v3Error = error as? V3RemoteException
-        val needsCaptcha = v3Error?.kind == V3FailureKind.Captcha
-        val message = if (needsCaptcha) {
-            "接口需要人机验证，请完成验证后重试"
-        } else {
-            error.message ?: "聊天外观操作失败"
-        }
-        val needsAuthorization = v3Error?.requiresReauth == true
-        if (v3Error != null && v3Error.isRejection && !verifying) {
-            pendingAppearance = null
-            _state.update {
-                it.copy(
-                    chatAppearance = it.chatAppearance.copy(
-                        phase = ChatAppearancePhase.Editing,
-                        error = message,
-                        pendingIdempotencyKey = null,
-                        verifyOnly = false,
-                        needsAuthorization = needsAuthorization,
-                        needsCaptcha = needsCaptcha,
-                    ),
-                )
-            }
-            return
-        }
-        if (verifying) {
-            _state.update {
-                it.copy(
-                    chatAppearance = it.chatAppearance.copy(
-                        phase = ChatAppearancePhase.Verifying,
-                        error = "已提交，待核对：$message",
-                        verifyOnly = true,
-                        needsAuthorization = needsAuthorization,
-                        needsCaptcha = needsCaptcha,
-                    ),
-                )
-            }
-            return
-        }
-        _state.update {
-            it.copy(
-                chatAppearance = it.chatAppearance.copy(
-                    phase = ChatAppearancePhase.Editing,
-                    error = message,
-                    needsAuthorization = needsAuthorization,
-                    needsCaptcha = needsCaptcha,
-                ),
-            )
-        }
-    }
-
-    private fun completeChatAppearanceCaptcha(captchaJson: String) {
-        if (_state.value.chatAppearance.isSaving) return
-        appearanceJob?.cancel()
-        appearanceJob = scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { api.validateCaptcha(captchaJson) }
-            }.onSuccess {
-                val pending = pendingAppearance?.takeIf { it.ownerUserId == legacyUserId }
-                val pendingBuy = pendingPurchase?.takeIf { it.ownerUserId == legacyUserId }
-                when {
-                    pending != null ->
-                        if (pending.verifyOnly) verifyAppearance(pending) else submitAppearance(pending)
-                    pendingBuy != null -> submitAppearancePurchase(pendingBuy)
-                    v3.current()?.ownerUserId == legacyUserId -> {
-                        loadChatAppearance()
-                        loadAppearanceShop()
-                    }
-                    else -> {
-                        _state.update {
-                            it.copy(
-                                chatAppearance = it.chatAppearance.copy(
-                                    phase = ChatAppearancePhase.Editing,
-                                    error = null,
-                                    needsCaptcha = false,
-                                    needsAuthorization = true,
-                                ),
-                            )
-                        }
-                    }
-                }
-            }.onFailure { error ->
-                if (pendingPurchase?.ownerUserId == legacyUserId) {
-                    failAppearancePurchase(error)
-                } else {
-                    failAppearance(error, verifying = pendingAppearance?.verifyOnly == true)
-                }
-            }
-        }
-    }
-
-    private fun loadAppearanceShop() {
-        appearanceShopJob?.cancel()
-        _state.update {
-            it.copy(
-                appearanceShop = it.appearanceShop.copy(
-                    phase = AppearanceShopPhase.Loading,
-                    inventoryError = null,
-                    membershipError = null,
-                    error = null,
-                ),
-            )
-        }
-        appearanceShopJob = scope.launch {
-            val bound = v3.isBoundTo(legacyUserId)
-            val token = if (bound) v3.current()?.accessToken else null
-            val shopResult = runCatching {
-                withContext(Dispatchers.IO) { api.getAppearanceShop(token.orEmpty()) }
-            }
-            val inventoryResult = if (token.isNullOrBlank()) {
-                null
-            } else {
-                runCatching { withContext(Dispatchers.IO) { api.getAppearanceItems(token) } }
-            }
-            val membershipResult = if (token.isNullOrBlank()) {
-                null
-            } else {
-                runCatching { withContext(Dispatchers.IO) { api.getMembership(token) } }
-            }
-            _state.update { state ->
-                val shop = state.appearanceShop
-                val base = shopResult.fold(
-                    onSuccess = { items ->
-                        shop.copy(
-                            phase = AppearanceShopPhase.Ready,
-                            items = items,
-                            error = null,
-                        )
-                    },
-                    onFailure = { error ->
-                        shop.copy(
-                            phase = AppearanceShopPhase.Failed,
-                            items = emptyList(),
-                            error = error.message ?: "外观商城读取失败",
-                        )
-                    },
-                )
-                state.copy(
-                    appearanceShop = base.copy(
-                        inventory = inventoryResult?.getOrNull(),
-                        inventoryError = when {
-                            inventoryResult == null -> "缺少 V3 授权，无法读取权益"
-                            inventoryResult.isFailure ->
-                                inventoryResult.exceptionOrNull()?.message ?: "权益暂不可用"
-                            else -> null
-                        },
-                        membership = membershipResult?.getOrNull(),
-                        membershipError = when {
-                            membershipResult == null -> null
-                            membershipResult.isFailure ->
-                                membershipResult.exceptionOrNull()?.message ?: "会员状态暂不可用"
-                            else -> null
-                        },
-                    ),
-                )
-            }
-        }
-    }
-
-    private fun refreshAppearanceInventory() {
-        appearanceInventoryJob?.cancel()
-        appearanceInventoryJob = scope.launch {
-            if (!v3.isBoundTo(legacyUserId)) return@launch
-            val token = v3.current()?.accessToken ?: return@launch
-            val inventoryResult = runCatching {
-                withContext(Dispatchers.IO) { api.getAppearanceItems(token) }
-            }
-            _state.update { state ->
-                val shop = state.appearanceShop
-                state.copy(
-                    appearanceShop = inventoryResult.fold(
-                        onSuccess = { inventory ->
-                            shop.copy(inventory = inventory, inventoryError = null)
-                        },
-                        onFailure = { error ->
-                            shop.copy(
-                                inventoryError = error.message ?: "权益暂不可用",
-                            )
-                        },
-                    ),
-                )
-            }
-        }
-    }
-
-    private fun confirmAppearancePurchase(productId: String, days: Int) {
-        val shop = _state.value.appearanceShop
-        if (shop.purchase?.submitting == true) return
-        val item = shop.items.firstOrNull { it.id == productId && it.kind != "mount" } ?: return
-        if (!item.enabled) return
-        if (days != 7 && days != 30) return
-        if (days == 30 && item.price30 <= 0L) return
-        val pending = PendingAppearancePurchase(
-            key = java.util.UUID.randomUUID().toString(),
-            productId = productId,
-            days = days,
-            revision = item.revision,
-            ownerUserId = legacyUserId,
-        )
-        pendingPurchase = pending
-        submitAppearancePurchase(pending)
-    }
-
-    private fun retryAppearancePurchase() {
-        val pending = pendingPurchase?.takeIf { it.ownerUserId == legacyUserId }
-        if (pending == null) {
-            dismissAppearancePurchase()
-            return
-        }
-        if (_state.value.appearanceShop.purchase?.submitting == true) return
-        submitAppearancePurchase(pending)
-    }
-
-    private fun submitAppearancePurchase(pending: PendingAppearancePurchase) {
-        _state.update {
-            it.copy(
-                appearanceShop = it.appearanceShop.copy(
-                    purchase = AppearancePurchaseUiState(
-                        productId = pending.productId,
-                        days = pending.days,
-                        revision = pending.revision,
-                        idempotencyKey = pending.key,
-                        submitting = true,
-                    ),
-                ),
-            )
-        }
-        purchaseJob?.cancel()
-        purchaseJob = scope.launch {
-            runCatching {
-                v3.withToken(legacyUserId) { token ->
-                    withContext(Dispatchers.IO) {
-                        api.purchaseAppearanceItem(
-                            token,
-                            pending.key,
-                            pending.productId,
-                            pending.days,
-                            pending.revision,
-                        )
-                    }
-                }
-            }.onSuccess { result ->
-                pendingPurchase = null
-                _state.update {
-                    it.copy(
-                        appearanceShop = it.appearanceShop.copy(
-                            purchase = it.appearanceShop.purchase?.copy(
-                                submitting = false,
-                                unknownResult = false,
-                                error = null,
-                                success = result,
-                                needsCaptcha = false,
-                            ),
-                        ),
-                    )
-                }
-                refreshAppearanceInventory()
-            }.onFailure { error -> failAppearancePurchase(error) }
-        }
-    }
-
-    private fun failAppearancePurchase(error: Throwable) {
-        val v3Error = error as? V3RemoteException
-        when {
-            v3Error?.kind == V3FailureKind.Captcha -> {
-                _state.update {
-                    it.copy(
-                        appearanceShop = it.appearanceShop.copy(
-                            purchase = it.appearanceShop.purchase?.copy(
-                                submitting = false,
-                                needsCaptcha = true,
-                                error = "接口需要人机验证，请完成验证后重试",
-                            ),
-                        ),
-                    )
-                }
-            }
-            v3Error != null && v3Error.requiresReauth -> {
-                _state.update {
-                    it.copy(
-                        chatAppearance = it.chatAppearance.copy(
-                            phase = ChatAppearancePhase.Editing,
-                            needsAuthorization = true,
-                        ),
-                        appearanceShop = it.appearanceShop.copy(
-                            purchase = it.appearanceShop.purchase?.copy(
-                                submitting = false,
-                                error = v3Error.message,
-                            ),
-                        ),
-                    )
-                }
-            }
-            v3Error != null && v3Error.isRejection -> {
-                pendingPurchase = null
-                _state.update {
-                    it.copy(
-                        appearanceShop = it.appearanceShop.copy(
-                            purchase = it.appearanceShop.purchase?.copy(
-                                submitting = false,
-                                unknownResult = false,
-                                error = v3Error.message,
-                            ),
-                        ),
-                    )
-                }
-            }
-            else -> {
-                val message = error.message ?: "购买请求失败"
-                _state.update {
-                    it.copy(
-                        appearanceShop = it.appearanceShop.copy(
-                            purchase = it.appearanceShop.purchase?.copy(
-                                submitting = false,
-                                unknownResult = true,
-                                error = "购买结果未知：$message",
-                            ),
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    private fun dismissAppearancePurchase() {
-        pendingPurchase = null
-        _state.update {
-            it.copy(appearanceShop = it.appearanceShop.copy(purchase = null))
-        }
-    }
-    private val sceneToken = pluginManager.acquireSceneToken()
-
     fun setPluginScene(scene: String) {
-        pluginManager.setSceneFor(sceneToken, scene)
+        val token = sceneToken ?: pluginManager.acquireSceneToken(sessionHandle).also { sceneToken = it }
+        pluginManager.setSceneFor(token, scene)
     }
 
     fun releasePluginScene() {
-        pluginManager.releaseSceneToken(sceneToken)
+        sceneToken?.let(pluginManager::releaseSceneToken)
+        sceneToken = null
     }
 
     fun setPluginSystemMessageHandler(shouldFollowBottom: () -> Boolean) {
-        pluginManager.onSystemMessage = { text ->
-            val systemMessage = ChatRoomMessage(
-                oId = "plugin:${System.currentTimeMillis()}",
-                userName = "__plugin__",
-                userNickname = "",
-                content = text,
-                time = java.time.Instant.now().toString(),
-                contentKind = ChatContentKind.System,
-            )
-            onMessage(
-                incoming = systemMessage,
-                blocked = false,
-                keepFollowing = shouldFollowBottom(),
-                maxRetained = 520,
-                trimTo = 440,
-            )
+        sceneToken?.let { token ->
+            pluginManager.setSystemMessageHandler(token) { text ->
+                val msg = ChatRoomMessage(oId = "plugin:${UUID.randomUUID()}", userName = "__plugin__", content = text, time = System.currentTimeMillis().toString(), contentKind = ChatContentKind.System)
+                timeline.system(msg)
+                if (shouldFollowBottom()) followMessageId = msg.oId
+            }
         }
     }
 
-    private fun notifyPluginMessage(message: ChatRoomMessage, eventType: String) {
-        if (message.oId.isNotBlank() && !pluginNotifiedIds.add(message.oId)) return
-        pluginManager.notify(
-            "message",
-            message.toPluginJson(eventType, revoked = message.oId in revokedMessageIds).toString(),
-        )
-    }
-
     fun emitPluginToolbarAction(entry: PluginToolbarEntry, actionId: String) {
-        pluginManager.emitToolbarAction(entry.pluginId, entry.id, actionId)
+        sceneToken?.let { pluginManager.emitToolbarAction(it, entry.pluginId, entry.id, actionId) }
     }
 
     fun emitPluginMenuAction(action: PluginMenuAction, message: ChatRoomMessage) {
-        pluginManager.emitMenuAction(
-            action.pluginId,
-            action.id,
-            action.scene,
-            message.toPluginJson("menuAction", revoked = message.oId in revokedMessageIds),
-        )
+        val token = sceneToken ?: return
+        val row = rawMessages.value.firstOrNull { it.oId == message.oId && !it.unavailable && !currentFilters.blocksChatMessage(it) } ?: return
+        pluginManager.emitMenuAction(token, action.pluginId, action.id, action.scene, row.toPluginJson("menuAction"))
     }
 
-    // 订阅进程级连接管理器的事件流；连接本身由 RealtimeLifecycleController 托管
+    private fun notifyPluginMessage(message: ChatRoomMessage, eventType: String) {
+        val token = sceneToken ?: return
+        val row = rawMessages.value.firstOrNull { it.oId == message.oId && !it.unavailable && !currentFilters.blocksChatMessage(it) } ?: return
+        pluginManager.notifyRoomMessage(token, row.toPluginJson(eventType))
+    }
+
     fun connectRealtime(
         shouldBlockMessage: (ChatRoomMessage) -> Boolean,
         isRoomVisible: () -> Boolean,
         shouldFollowBottom: () -> Boolean,
-        maxRetainedMessages: Int = 520,
-        trimMessagesTo: Int = 440,
     ) {
         realtimeConnectConfig = RealtimeConnectConfig(
             shouldBlockMessage = shouldBlockMessage,
             isRoomVisible = isRoomVisible,
             shouldFollowBottom = shouldFollowBottom,
-            maxRetainedMessages = maxRetainedMessages,
-            trimMessagesTo = trimMessagesTo,
         )
         if (chatEventJob?.isActive == true) return
         chatEventJob = scope.launch {
-            RealtimeConnectionManager.chatEvents.collect { event ->
+            RealtimeConnectionManager.chatEvents(sessionHandle).collect { event ->
                 handleChatEvent(event)
             }
         }
         snapshotJob?.cancel()
         snapshotJob = scope.launch {
-            RealtimeConnectionManager.chatRoomSnapshot.collect { snapshot ->
+            RealtimeConnectionManager.roomState(sessionHandle).collect { snapshot ->
                 applySnapshot(snapshot)
             }
         }
-        startV3AppearanceSubscription()
     }
 
-    private suspend fun handleChatEvent(event: ChatRoomEvent) {
-        val config = realtimeConnectConfig
+    private fun handleChatEvent(event: ChatRoomEvent) {
+        val config = realtimeConnectConfig ?: return
         when (event) {
             is ChatRoomEvent.Message -> {
-                var incoming = event.message
-                if (incoming.appearance == null && incoming.oId.isNotBlank()) {
-                    pendingAppearances.remove(incoming.oId)?.let { snapshot ->
-                        incoming = incoming.copy(appearance = snapshot)
-                    }
+                val m = event.message
+                val id = m.oId.trimStart('0')
+                val newer = event.created && (id.length > lastCreatedId.length || id.length == lastCreatedId.length && id > lastCreatedId)
+                if (newer) lastCreatedId = id
+                val visible = newer && !m.unavailable && config.isRoomVisible() && !config.shouldBlockMessage(m)
+                if (visible && !config.shouldFollowBottom().not() && (m.authorId == userId || config.shouldFollowBottom())) followMessageId = m.oId
+                timeline.event(m, event.created)
+                if (visible) {
+                    if (!config.shouldFollowBottom() && m.authorId != userId) _state.update { it.copy(unreadNewMessages = it.unreadNewMessages + 1) }
+                    sceneToken?.let { pluginManager.notifyRoomMessage(it, m.toPluginJson(if (m.redPacket != null) "redPacket" else "msg")) }
                 }
-                if (incoming.appearance == null && v3AppearanceActive) {
-                    lastAppearanceByUser[incoming.userName]?.let { snapshot ->
-                        incoming = incoming.copy(appearance = snapshot)
-                    }
-                }
-                rememberUserAppearance(incoming.userName, incoming.appearance)
-                val isOwnMessage = incoming.userName.equals(currentUsername, ignoreCase = true)
-                val followBottom = _state.value.shouldFollowBottom
-                val blocked = withContext(Dispatchers.Default) {
-                    config?.shouldBlockMessage?.invoke(incoming) ?: false
-                }
-                onMessage(
-                    incoming = incoming,
-                    blocked = blocked,
-                    keepFollowing = (config?.isRoomVisible?.invoke() ?: true) &&
-                        (isOwnMessage || followBottom || (config?.shouldFollowBottom?.invoke() ?: false)),
-                    maxRetained = config?.maxRetainedMessages ?: 520,
-                    trimTo = config?.trimMessagesTo ?: 440,
-                )
             }
-            is ChatRoomEvent.Revoke -> onRevoke(event.messageId)
-            is ChatRoomEvent.Reaction -> onReaction(event.update)
-            is ChatRoomEvent.RedPacketStatus -> onRedPacketStatus(event.update)
-            is ChatRoomEvent.Online -> onOnline(event.count, event.topic, event.users)
-            is ChatRoomEvent.DiscussChanged -> onDiscussChanged(event.topic)
-            is ChatRoomEvent.NodeChanged -> onNodeChanged(event.nodeName)
-            is ChatRoomEvent.Status -> onStatus(event)
+            is ChatRoomEvent.Revoke -> timeline.remove(event.messageId)
+            is ChatRoomEvent.Reaction -> timeline.update(event.update.messageId) { it.copy(reactionSummary = event.update.summary, currentUserReaction = event.update.actorReaction, reactionsUnavailable = event.unavailable) }
+            is ChatRoomEvent.RedPacketStatus -> {
+                val u = event.update
+                timeline.update(u.messageId) { m ->
+                    val p = m.redPacket
+                    if (p == null || p.got > u.got) m else m.copy(redPacket = p.copy(got = u.got, count = u.count, finished = u.got >= u.count, openable = p.openable && u.got < u.count))
+                }
+                if (u.got < u.count) _state.update { it.copy(redPacketJumpTargetId = u.messageId) }
+            }
+            is ChatRoomEvent.DiscussChanged -> timeline.system(ChatRoomMessage("discuss:${event.revision}", "__system__", content = "话题已更改：${event.topic}", time = System.currentTimeMillis().toString(), contentKind = ChatContentKind.System))
+            is ChatRoomEvent.Barrage -> if (!config.shouldBlockMessage(event.message)) _state.update { it.copy(barrages = (it.barrages + event.message.toBarrageUiModel(System.currentTimeMillis())).takeLast(20)) }
+            is ChatRoomEvent.Presence -> timeline.system(ChatRoomMessage("custom:${event.id}", event.username, userAvatarURL = event.avatarUrl.orEmpty(), content = event.text, time = event.createdAt.toString(), contentKind = ChatContentKind.System))
         }
     }
 
-    // 离开聊天室 UI 只停止订阅与本地渲染，不断开进程级连接
+    fun setPresence(visible: Boolean) {
+        RealtimeConnectionManager.setRoomPresence(sessionHandle, visible)
+    }
+
+    fun setPollingActive(active: Boolean) {
+        if (pollingActive == active) return
+        pollingActive = active
+        if (active) {
+            startLivenessPolling()
+        } else {
+            livenessPollingJob?.cancel()
+            livenessPollingJob = null
+        }
+    }
+
     fun disconnectRealtime(markPaused: Boolean = true) {
         chatEventJob?.cancel()
         chatEventJob = null
         snapshotJob?.cancel()
         snapshotJob = null
-        v3AppearanceJob?.cancel()
-        v3AppearanceJob = null
-        v3AppearanceActive = false
-        v3Realtime.disconnect()
-        pendingAppearances.clear()
         if (markPaused && !_state.value.isLoading) {
             updateConnectionStatus(RealtimeStatus.Disconnected, "聊天室实时连接已暂停")
         }
     }
 
     fun reconnectRealtime() {
-        RealtimeConnectionManager.reconnectChatRoom(::onStatus)
-    }
-
-    private fun startV3AppearanceSubscription() {
-        if (v3AppearanceJob?.isActive == true) return
-        v3AppearanceJob = scope.launch {
-            connectV3RealtimeWithFreshToken()
+        if (!RealtimeConnectionManager.leaveRoom(sessionHandle)) {
+            val reason = "当前会话未连接聊天室"
+            setError(reason)
+            emitEffect(ChatEffect.ShowError(reason))
+            return
         }
-    }
-
-    private suspend fun connectV3RealtimeWithFreshToken(): Boolean {
-        val session = v3.current()
-        if (session == null || !v3.isBoundTo(legacyUserId)) return false
-        return try {
-            val token = v3.withToken(legacyUserId) { it }
-            v3Realtime.connect(
-                accessToken = token,
-                onAppearance = ::onV3Appearance,
-                onDeleted = ::onV3AppearanceDeleted,
-                onSyncRequired = ::onV3SyncRequired,
-                onAuthExpired = ::onV3AuthExpired,
-                onStatus = ::onV3RealtimeStatus,
-            )
-            v3AppearanceActive = true
-            true
-        } catch (error: V3RemoteException) {
-            if (error.requiresReauth) {
-                _state.update {
-                    it.copy(chatAppearance = it.chatAppearance.copy(needsAuthorization = true))
-                }
+        updateConnectionStatus(RealtimeStatus.Connecting, "正在重新连接聊天室")
+        emitEffect(ChatEffect.ShowMessage("正在重新连接聊天室…"))
+        scope.launch {
+            delay(RealtimeLeaveGraceMs)
+            if (!RealtimeConnectionManager.reconnectRoom(sessionHandle)) {
+                val reason = "当前会话未连接聊天室"
+                setError(reason)
+                emitEffect(ChatEffect.ShowError(reason))
+                return@launch
             }
-            false
-        }
-    }
-
-    private fun onV3Appearance(
-        messageId: String,
-        revision: String?,
-        appearance: ChatAppearanceSnapshot?,
-    ) {
-        if (messageId.isBlank() || appearance == null) return
-        pendingAppearances[messageId] = appearance
-        trimPendingAppearances()
-        val updated = updateMessageByOId(messageId) { message ->
-            message.copy(appearance = appearance)
-        }
-        if (updated != null) {
-            rememberUserAppearance(updated.userName, appearance)
-            pendingAppearances.remove(messageId)
-        }
-    }
-
-    private fun onV3AppearanceDeleted(messageId: String) {
-        if (messageId.isBlank()) return
-        pendingAppearances.remove(messageId)
-    }
-
-    private fun onV3SyncRequired() {
-        pendingAppearances.clear()
-    }
-
-    private fun onV3AuthExpired() {
-        v3AppearanceActive = false
-        v3Realtime.disconnect()
-        v3AppearanceJob?.cancel()
-        v3AppearanceJob = scope.launch {
-            delay(V3RealtimeReconnectDelayMs)
-            connectV3RealtimeWithFreshToken()
-        }
-    }
-
-    private fun onV3RealtimeStatus(status: String) {
-        if (!status.contains("失败")) return
-        v3AppearanceActive = false
-        v3AppearanceJob?.cancel()
-        v3AppearanceJob = scope.launch {
-            delay(V3RealtimeReconnectDelayMs)
-            connectV3RealtimeWithFreshToken()
-        }
-    }
-
-    private fun trimPendingAppearances() {
-        while (pendingAppearances.size > V3PendingAppearanceLimit) {
-            val eldest = pendingAppearances.keys.firstOrNull() ?: break
-            pendingAppearances.remove(eldest)
-        }
-    }
-
-    private fun rememberUserAppearance(userName: String, appearance: ChatAppearanceSnapshot?) {
-        if (userName.isBlank() || appearance == null) return
-        lastAppearanceByUser[userName] = appearance
-        while (lastAppearanceByUser.size > V3UserAppearanceCacheLimit) {
-            val eldest = lastAppearanceByUser.keys.firstOrNull() ?: break
-            lastAppearanceByUser.remove(eldest)
+            refreshHistory(onFailure = { emitEffect(ChatEffect.ShowError(it)) })
         }
     }
 
@@ -1099,26 +402,15 @@ internal class ChatController(
         chatEventJob = null
         snapshotJob?.cancel()
         snapshotJob = null
+        presenceJob?.cancel()
+        presenceJob = null
         livenessPollingJob?.cancel()
         livenessPollingJob = null
         renderJob?.cancel()
         renderJob = null
-        appearanceJob?.cancel()
-        appearanceJob = null
-        pendingAppearance = null
-        appearanceShopJob?.cancel()
-        appearanceShopJob = null
-        appearanceInventoryJob?.cancel()
-        appearanceInventoryJob = null
-        purchaseJob?.cancel()
-        purchaseJob = null
-        pendingPurchase = null
-        v3AppearanceJob?.cancel()
-        v3AppearanceJob = null
-        v3AppearanceActive = false
-        v3Realtime.disconnect()
-        pendingAppearances.clear()
-        lastAppearanceByUser.clear()
+        redPacketMembershipJob?.cancel()
+        releasePluginScene()
+        scope.cancel()
     }
 
     private fun startLivenessPolling() {
@@ -1126,22 +418,18 @@ internal class ChatController(
         livenessPollingJob?.cancel()
         livenessPollingJob = scope.launch {
             while (true) {
-                syncCachedLiveness()
+                try {
+                    val value = RoomMessagesNative::liveness.read(sessionHandle).getDouble("value")
+                    _state.update { it.copy(liveness = value) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    _state.update { it.copy(liveness = null) }
+                }
                 delay(ChatLivenessSyncIntervalMs)
             }
         }
     }
-
-    private fun syncCachedLiveness() {
-        _state.update { it.copy(liveness = cachedHomeLiveness()) }
-    }
-
-    private fun cachedHomeLiveness(): Double? =
-        store.getHomeActivity(apiKey)
-            ?.takeIf { it.isToday() }
-            ?.activity
-            ?.liveness
-            ?.takeIf { it >= 0.0 }
 
     fun clearError() {
         _legacyComposerState.update { it.copy(error = null) }
@@ -1161,48 +449,114 @@ internal class ChatController(
         }
     }
 
+    private var favoriteLookup: Job? = null
+
     fun favoriteEmoji(url: String) {
-        val link = url.trim()
-        if (link.isBlank()) return
-        _legacyComposerState.update { it.copy(favoriteEmojiUrl = link) }
+        val link = url.trim().takeIf(String::isNotEmpty) ?: return
+        favoriteLookup?.cancel()
+        _legacyComposerState.update { it.copy(favoriteEmojiUrl = link, isFavoritingEmoji = true, emojiPackError = null) }
         syncErrorFromLegacy()
-        if (_legacyComposerState.value.emojiGroups.isEmpty()) {
-            loadEmojiGroups()
+        favoriteLookup = scope.launch {
+            try {
+                val groups = MediaEmojiRepository(sessionHandle).groups()
+                _legacyComposerState.update { it.copy(emojiGroups = groups, isFavoritingEmoji = false) }
+                syncErrorFromLegacy()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _legacyComposerState.update { it.copy(emojiPackError = e.roomReason(), isFavoritingEmoji = false) }
+                syncErrorFromLegacy()
+            }
         }
     }
 
     fun dismissFavoriteEmoji() {
-        if (_legacyComposerState.value.favoriteEmojiUrl == null) return
+        favoriteLookup?.cancel()
         _legacyComposerState.update { it.copy(favoriteEmojiUrl = null, isFavoritingEmoji = false) }
         syncErrorFromLegacy()
     }
 
-    fun refreshEmojiGroups() {
-        loadEmojiGroups()
-    }
-
     fun confirmFavoriteEmoji(groupId: String, name: String) {
-        val link = _legacyComposerState.value.favoriteEmojiUrl?.trim().orEmpty()
-        val target = groupId.trim()
-        if (link.isBlank() || target.isBlank() || _legacyComposerState.value.isFavoritingEmoji) return
+        val current = _legacyComposerState.value
+        val link = current.favoriteEmojiUrl ?: return
+        val target = groupId.trim().takeIf(String::isNotBlank) ?: return
+        if (current.isFavoritingEmoji) return
         _legacyComposerState.update { it.copy(isFavoritingEmoji = true) }
         syncErrorFromLegacy()
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.addEmojiUrlToGroup(apiKey, target, link, name = name.trim())
-                }
-            }.onSuccess {
+        writes.start(
+            "收藏表情",
+            { h, payload ->
+                val body = JSONObject(payload)
+                MediaLibraryNative.addImage(h, body.opt("group") as? String, body.getString("url"), body.getString("key"))
+            },
+            roomBody("url" to link, "group" to target, "name" to name.trim().takeIf(String::isNotBlank)),
+        ) { receipt ->
+            if (receipt != null) {
                 _legacyComposerState.update { it.copy(favoriteEmojiUrl = null, isFavoritingEmoji = false) }
                 syncErrorFromLegacy()
                 emitEffect(ChatEffect.ShowMessage("已收藏到表情包"))
-                refreshEmojiGroups()
-            }.onFailure { throwable ->
+                loadEmojiGroups()
+            } else {
                 _legacyComposerState.update { it.copy(isFavoritingEmoji = false) }
                 syncErrorFromLegacy()
-                emitEffect(ChatEffect.ShowError(throwable.message ?: "收藏表情失败"))
             }
         }
+    }
+
+    private var emojiJob: Job? = null
+
+    fun refreshEmojiGroups() = loadEmojiGroups()
+
+    private fun loadEmojiGroups() {
+        emojiJob?.cancel()
+        _legacyComposerState.update { it.copy(isLoadingEmojiPack = true, emojiPackError = null) }
+        syncErrorFromLegacy()
+        emojiJob = scope.launch {
+            try {
+                val groups = MediaEmojiRepository(sessionHandle).groups()
+                val first = groups.firstOrNull()?.id?.takeIf(String::isNotBlank)
+                _legacyComposerState.update { it.copy(emojiGroups = groups, isLoadingEmojiPack = first != null) }
+                syncErrorFromLegacy()
+                if (first != null) loadEmojiGroup(first)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _legacyComposerState.update { it.copy(emojiPackError = e.roomReason(), isLoadingEmojiPack = false) }
+                syncErrorFromLegacy()
+            }
+        }
+    }
+
+    private fun selectEmojiGroup(groupId: String) {
+        val current = _legacyComposerState.value
+        if (groupId.isBlank()) return
+        if (groupId == current.selectedEmojiGroupId && !current.isLoadingEmojiPack) return
+        loadEmojiGroup(groupId)
+    }
+
+    private fun loadEmojiGroup(groupId: String) {
+        if (groupId.isBlank()) return
+        emojiJob?.cancel()
+        _legacyComposerState.update { it.copy(selectedEmojiGroupId = groupId, isLoadingEmojiPack = true, emojiPackError = null) }
+        syncErrorFromLegacy()
+        emojiJob = scope.launch {
+            try {
+                val items = MediaEmojiRepository(sessionHandle).items(groupId)
+                    .sortedWith(compareByDescending<EmojiItemView> { it.sort }.thenByDescending { it.id.toLongOrNull() ?: 0L })
+                _legacyComposerState.update { it.copy(emojiItems = items, isLoadingEmojiPack = false) }
+                syncErrorFromLegacy()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _legacyComposerState.update { it.copy(emojiPackError = e.roomReason(), isLoadingEmojiPack = false) }
+                syncErrorFromLegacy()
+            }
+        }
+    }
+
+    private fun pickEmoji(name: String, url: String) {
+        val label = name.ifBlank { "表情" }
+        replaceDraft(appendDraftBlock(_legacyComposerState.value.input, "![$label]($url)"))
     }
 
     fun changeCursor(position: Int) {
@@ -1240,28 +594,13 @@ internal class ChatController(
         syncErrorFromLegacy()
     }
 
-    fun clearSynthesizedMessages() {
-        val current = rawMessages.value
-        val next = current.filterNot { it.isLocallySynthesized }
-        if (next.size == current.size) return
-        rawMessages.value = next
-        refreshRenderModel()
-    }
 
-    fun locateMessage(oId: String) {
-        val target = oId.trim()
-        if (target.isBlank()) return
-        if (rawMessages.value.any { it.oId == target }) {
-            _state.update {
-                it.copy(locateMessageId = target, locateMessageRequest = it.locateMessageRequest + 1)
-            }
-        }
-    }
+    fun locateMessage(oId: String) = timeline.locate(oId)
 
-    fun clearLocateMessage() {
-        if (_state.value.locateMessageId != null) {
-            _state.update { it.copy(locateMessageId = null) }
-        }
+    fun clearLocateMessage() = timeline.releaseLocate()
+
+    fun resumeLatest() {
+        if (timeline.inContext) timeline.latest()
     }
 
     fun refreshHistory(
@@ -1270,70 +609,29 @@ internal class ChatController(
         onFailure: (String) -> Unit = {},
         onFinally: () -> Unit = {},
     ) {
-        if (skipIfLoaded && rawMessages.value.isNotEmpty()) {
-            _state.update { it.copy(isLoading = false) }
+        if (skipIfLoaded && _state.value.historyLoaded && rawMessages.value.isNotEmpty()) {
+            onSuccess(rawMessages.value)
             onFinally()
             return
         }
-
-        lastRealtimeRefreshAtMs = System.currentTimeMillis()
-        requestedHistoryPages.clear()
-        _state.update {
-            it.copy(
-                isLoading = true,
-                duplicateHistoryPageStreak = 0,
-                error = null,
-            )
+        if (!RealtimeConnectionManager.refreshRoom(sessionHandle)) {
+            val reason = "当前会话未连接聊天室"
+            setError(reason)
+            onFailure(reason)
+            onFinally()
+            return
         }
+        if (!_state.value.historyLoaded) _state.update { it.copy(isLoading = true) }
+        val before = snapshotVersion.value
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.getChatRoomHistory(apiKey, selfUsername = currentUsername)
-                }
-            }.onSuccess { history ->
-
-                val previous = rawMessages.value
-                val localTail = previous
-                    .filter { it.isLocallySynthesized || it.isOptimistic }
-                    .takeLast(MaxRetainedSynthesizedMessages)
-                val unmatchedHistory = history.toMutableList()
-                val retainedLocal = localTail.filter { local ->
-                    if (!local.isOptimistic) return@filter true
-                    val matchIndex = unmatchedHistory.indexOfFirst { historyMessage ->
-                        local.matchesOptimisticHistory(historyMessage)
-                    }
-                    if (matchIndex >= 0) {
-                        unmatchedHistory.removeAt(matchIndex)
-                        false
-                    } else {
-                        true
-                    }
-                }
-                val merged = history + retainedLocal
-                rawMessages.value = merged
-                history.forEach { rememberUserAppearance(it.userName, it.appearance) }
-                refreshRenderModel()
-                _state.update {
-                    it.copy(
-                        isLoading = false,
-                        nextHistoryPage = 2,
-                        hasMoreHistory = history.isNotEmpty(),
-                        duplicateHistoryPageStreak = 0,
-                        error = null,
-                        unreadNewMessages = 0,
-                        scrollToBottomRequest = it.scrollToBottomRequest + 1,
-                    )
-                }
-                onSuccess(history)
-            }.onFailure { throwable ->
-                val reason = throwable.message ?: "聊天室历史加载失败"
-                _state.update {
-                    it.copy(
-                        isLoading = false,
-                        error = reason,
-                    )
-                }
+            val refreshed = withTimeoutOrNull(12_000) { snapshotVersion.first { it > before } }
+            if (refreshed == null) {
+                val reason = "刷新超时，请检查网络后重试"
+                setError(reason)
                 onFailure(reason)
+            } else {
+                val failure = _state.value.error
+                if (failure != null && rawMessages.value.isEmpty()) onFailure(failure) else onSuccess(rawMessages.value)
             }
             onFinally()
         }
@@ -1345,286 +643,46 @@ internal class ChatController(
         onFinally: () -> Unit = {},
     ) {
         val snapshot = _state.value
-        if (
-            snapshot.isLoading ||
-            snapshot.isLoadingMore ||
-            rawMessages.value.isEmpty() ||
-            snapshot.duplicateHistoryPageStreak >= MaxDuplicateHistoryPageStreak
-        ) {
+        if (snapshot.isLoadingMore) {
+            onFailure("正在加载更早的消息")
+            onFinally()
             return
         }
-        val page = snapshot.nextHistoryPage
-        if (page in requestedHistoryPages) {
+        if (!snapshot.hasMoreHistory) {
+            onFailure("没有更多更早的消息")
+            onFinally()
             return
         }
-        requestedHistoryPages.add(page)
-        _state.update {
-            it.copy(
-                isLoadingMore = true,
-                error = null,
-            )
-        }
+        val known = rawMessages.value.mapTo(HashSet()) { it.oId }
+        _state.update { it.copy(isLoadingMore = true) }
+        timeline.more()
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.getChatRoomHistory(apiKey, page = page, selfUsername = currentUsername)
-                }
-            }.onSuccess { older ->
-                val previous = rawMessages.value
-                val existingKeys = previous.mapTo(HashSet()) { it.historyStableKey() }
-                val uniqueOlder = older.filterNot { it.historyStableKey() in existingKeys }
-                val nextMessages = if (uniqueOlder.isNotEmpty()) uniqueOlder + previous else previous
-                rawMessages.value = nextMessages
-                older.forEach { message ->
-                    if (message.userName !in lastAppearanceByUser) {
-                        rememberUserAppearance(message.userName, message.appearance)
-                    }
-                }
-                refreshRenderModel()
-                val duplicateStreak = if (older.isEmpty() || uniqueOlder.isEmpty()) {
-                    snapshot.duplicateHistoryPageStreak + 1
-                } else {
-                    0
-                }
-                _state.update {
-                    it.copy(
-                        isLoadingMore = false,
-                        nextHistoryPage = page + 1,
-                        hasMoreHistory = if (duplicateStreak > 0) {
-                            duplicateStreak < MaxDuplicateHistoryPageStreak
-                        } else {
-                            true
-                        },
-                        duplicateHistoryPageStreak = duplicateStreak,
-                        keepPositionAfterPrependCount = uniqueOlder.size,
-                        error = null,
-                    )
-                }
-                onSuccess(page, older, nextMessages.size - previous.size)
-            }.onFailure { throwable ->
-                val reason = throwable.message ?: "加载更早消息失败"
-                _state.update {
-                    it.copy(
-                        isLoadingMore = false,
-                        error = reason,
-                    )
-                }
-                onFailure(reason)
+            withTimeoutOrNull(20_000) {
+                rawMessages.drop(1).first { rows -> rows.any { it.oId !in known } || !_state.value.isLoadingMore }
             }
-            requestedHistoryPages.remove(page)
+            val added = rawMessages.value.filter { it.oId !in known }
+            _state.update {
+                it.copy(
+                    isLoadingMore = false,
+                    nextHistoryPage = it.nextHistoryPage + 1,
+                    duplicateHistoryPageStreak = if (added.isEmpty()) it.duplicateHistoryPageStreak + 1 else 0,
+                )
+            }
+            onSuccess(_state.value.nextHistoryPage, added, added.size)
             onFinally()
         }
     }
 
-    private fun onMessage(
-        incoming: ChatRoomMessage,
-        blocked: Boolean,
-        keepFollowing: Boolean,
-        maxRetained: Int,
-        trimTo: Int,
-    ) {
-        if (incoming.isBarrager) {
-            if (!blocked) {
-                val now = System.currentTimeMillis()
-                _state.update {
-                    it.copy(
-                        barrages = (it.barrages + incoming.toBarrageUiModel(now)).takeLast(24),
-                    )
-                }
-            }
-            return
-        }
-        val current = rawMessages.value
-
-        val optimisticIndex = if (incoming.userName.equals(currentUsername, ignoreCase = true)) {
-            current.indexOfFirst {
-                it.oId.startsWith("local:") &&
-                    (it.matchesOptimistic(incoming) || it.matchesUnresolvedOptimistic(incoming))
-            }
-        } else {
-            -1
-        }
-        if (optimisticIndex >= 0) {
-            val localId = current[optimisticIndex].oId
-            if (incoming.oId.isNotBlank()) {
-                echoKeysByOId[incoming.oId] = localId
-            }
-            val replaced = current.toMutableList().apply {
-                this[optimisticIndex] = incoming
-            }
-            rawMessages.value = replaced
-            refreshRenderModel()
-            return
-        }
-
-        if (incoming.oId.isNotBlank() && current.any { it.oId == incoming.oId }) {
-            return
-        }
-
-        val nextMessages = current + incoming
-        val retainedMessages = if (keepFollowing && nextMessages.size > maxRetained) {
-            nextMessages.takeLast(trimTo)
-        } else {
-            nextMessages
-        }
-        rawMessages.value = retainedMessages
-        appendRenderModel(incoming)
-        _state.update {
-            it.copy(
-                unreadNewMessages = when {
-                    blocked -> it.unreadNewMessages
-                    keepFollowing -> it.unreadNewMessages
-                    else -> it.unreadNewMessages + 1
-                },
-                scrollToBottomRequest = if (!blocked && keepFollowing) {
-                    it.scrollToBottomRequest + 1
-                } else {
-                    it.scrollToBottomRequest
-                },
-            )
-        }
-    }
-
-    private fun ChatRoomMessage.messageFingerprint(): String =
-        listOf(
-            contentKind.wire,
-            content.trim(),
-            media.joinToString("|") { "${it.kind.wire}:${it.url}" },
-        ).joinToString("|")
-
-    private fun ChatRoomMessage.matchesOptimistic(incoming: ChatRoomMessage): Boolean {
-        if (messageFingerprint() == incoming.messageFingerprint()) return true
-        val mineText = content.trim().toPlainMessageText().trim()
-        val theirText = incoming.content.trim().toPlainMessageText().trim()
-        return mineText.isNotEmpty() && mineText == theirText
-    }
-
-    /**
-     * 时间窗内按插入顺序认领自己的服务端回显。
-     */
-    private fun ChatRoomMessage.matchesUnresolvedOptimistic(incoming: ChatRoomMessage): Boolean {
-        if (incoming.oId.isBlank()) return false
-        val insertedAtMs = oId.removePrefix("local:").toLongOrNull() ?: return false
-        return System.currentTimeMillis() - insertedAtMs <= OptimisticEchoFallbackWindowMs
-    }
-
-    private fun ChatRoomMessage.matchesOptimisticHistory(history: ChatRoomMessage): Boolean {
-        if (!userName.equals(currentUsername, ignoreCase = true)) return false
-        if (history.userName.isNotBlank() && !history.userName.equals(currentUsername, ignoreCase = true)) {
-            return false
-        }
-        val contentMatches = if (messageFingerprint() == history.messageFingerprint()) {
-            true
-        } else {
-            val mineText = content.trim().toPlainMessageText().trim()
-            mineText.isNotEmpty() && mineText == history.content.trim().toPlainMessageText().trim()
-        }
-        val localTime = time.toEpochMillisOrNull()
-        val historyTime = history.time.toEpochMillisOrNull()
-        if (localTime == null || historyTime == null) return contentMatches
-        if (kotlin.math.abs(localTime - historyTime) > OptimisticHistoryMatchWindowMs) return false
-        return true
-    }
-
-    private inline fun updateMessageByOId(
-        oId: String,
-        transform: (ChatRoomMessage) -> ChatRoomMessage,
-    ): ChatRoomMessage? {
-        if (oId.isBlank()) return null
-        val current = rawMessages.value
-        val index = current.indexOfFirst { it.oId == oId }
-        if (index < 0) return null
-        val updated = transform(current[index])
-        rawMessages.value = current.toMutableList().also { it[index] = updated }
-        replaceRenderModel(oId)
-        return updated
-    }
-
-    private fun onRevoke(messageId: String) {
-        if (messageId.isBlank()) return
-        revokedMessageIds += messageId
-        pendingAppearances.remove(messageId)
-        replaceRenderModel(messageId)
-    }
-
-    private fun onReaction(update: ChatReactionUpdate) {
-        updateMessageByOId(update.messageId) { message ->
-            message.copy(
-                reactionSummary = update.summary,
-                currentUserReaction = update.summary.firstOrNull { it.selected }?.value.orEmpty(),
-            )
-        }
-    }
-
-    private fun onRedPacketStatus(update: RedPacketStatusUpdate) {
-        val updated = updateMessageByOId(update.messageId) { message ->
-            val redPacket = message.redPacket ?: return@updateMessageByOId message
-            val finished = update.count > 0 && update.got >= update.count
-            message.copy(
-                redPacket = redPacket.copy(
-                    got = update.got,
-                    count = update.count,
-                    finished = finished,
-                    openable = redPacket.openable && !finished,
-                ),
-            )
-        } ?: return
-        val jumpTargetId = if (
-            updated.redPacket?.openable == true && updated.redPacket.finished.not()
-        ) {
-            update.messageId
-        } else {
-            null
-        }
-        _state.update {
-            it.copy(
-                redPacketJumpTargetId = jumpTargetId,
-            )
-        }
-    }
-
-    private fun onOnline(count: Int, topic: String, users: List<dev.fishpi.mobile.data.ChatOnlineUser>) {
-        _state.update {
-            it.copy(
-                connection = it.connection.copy(
-                    onlineCount = count.toLong(),
-                    onlineUsers = users,
-                    topic = topic.ifBlank { it.connection.topic },
-                ),
-            )
-        }
-    }
-
-    private fun onDiscussChanged(topic: String) {
-        val normalizedTopic = topic.trim()
-        _state.update { it.copy(connection = it.connection.copy(topic = normalizedTopic)) }
-        if (normalizedTopic.isBlank()) return
-
-        val config = realtimeConnectConfig
-        val keepFollowing = config?.let {
-            it.isRoomVisible() && (_state.value.shouldFollowBottom || it.shouldFollowBottom())
-        } ?: _state.value.shouldFollowBottom
-        val systemMessage = ChatRoomMessage(
-            oId = "discuss:${System.currentTimeMillis()}",
-            userName = "__system__",
-            userNickname = "",
-            content = "话题已更改：$normalizedTopic",
-            time = java.time.Instant.now().toString(),
-            client = "system",
-            contentKind = ChatContentKind.System,
-        )
-        onMessage(
-            incoming = systemMessage,
-            blocked = false,
-            keepFollowing = keepFollowing,
-            maxRetained = config?.maxRetainedMessages ?: 520,
-            trimTo = config?.trimMessagesTo ?: 440,
-        )
-    }
+    private val snapshotVersion = MutableStateFlow(0L)
 
     private fun applySnapshot(snapshot: ChatRoomSnapshot) {
+        if (snapshot.version > snapshotVersion.value) snapshotVersion.value = snapshot.version
+        timeline.snapshot(snapshot)
         _state.update {
             it.copy(
+                isLoading = !snapshot.initialized && snapshot.error == null,
+                historyLoaded = snapshot.initialized,
+                error = snapshot.error ?: if (snapshot.initialized) _legacyComposerState.value.error else it.error,
                 connection = it.connection.copy(
                     status = snapshot.status.toChatConnectionStatus(),
                     label = snapshot.label,
@@ -1634,21 +692,6 @@ internal class ChatController(
                     onlineUsers = snapshot.onlineUsers,
                 ),
             )
-        }
-    }
-
-    private fun onNodeChanged(nodeName: String) {
-        _state.update { it.copy(connection = it.connection.copy(nodeName = nodeName.trim())) }
-    }
-
-    private fun onStatus(event: ChatRoomEvent.Status) {
-        updateConnectionStatus(event.status, event.label)
-        if (event.status == RealtimeStatus.Connected) {
-            val now = System.currentTimeMillis()
-            if (now - lastRealtimeRefreshAtMs > 2500L && !_state.value.isLoading) {
-                lastRealtimeRefreshAtMs = now
-                refreshHistory()
-            }
         }
     }
 
@@ -1671,128 +714,50 @@ internal class ChatController(
         RealtimeStatus.Disconnected -> ChatConnectionStatus.Disconnected
     }
 
+    private fun reconcileReceipt(id: String) {
+        timeline.reconcile(id) { refreshHistory() }
+    }
+
     private fun sendText(content: String) {
-        val composer = _legacyComposerState.value
-        val attachments = composer.attachments.syncReferences(content)
-        if (content.isBlank() && !attachments.hasSendableAttachment) return
-        if (composer.isSending) return
-
-        val restoreInput = composer.input
-        val restoreQuote = composer.quote
-        val restoreAttachments = attachments
-        val pendingIds = attachments.pendingUploadIds
-        _legacyComposerState.update {
-            it.copy(
-                input = "",
-                cursorPosition = 0,
-                quote = null,
-                attachments = ComposerAttachments(),
-                emojiPanelOpen = false,
-                inputResetKey = it.inputResetKey + 1,
-                isSending = true,
-            )
+        val draft = _legacyComposerState.value
+        if (draft.isSending || writes.busy) {
+            setError("请先处理未决操作")
+            return
         }
+        val refs = draft.attachments.syncReferences(content)
+        if (content.isBlank() && draft.quote == null && !refs.hasSendableAttachment) return
+        _legacyComposerState.update { it.copy(isSending = true) }
         scope.launch {
-            uploadQueue.awaitSettled(pendingIds)
-            val settled = restoreAttachments.syncFrom(uploadQueue.uploads.value)
-            val failed = settled.items.filter {
-                it.referenced && it.status == AttachmentUpload.Status.Failed
-            }
-            val resolved = settled.resolve(content).trim()
-            if (resolved.isBlank()) {
-                val reason = failed.firstOrNull()?.error ?: "没有可发送的内容"
-                _legacyComposerState.update {
-                    it.copy(
-                        input = restoreInput,
-                        quote = restoreQuote,
-                        attachments = settled,
-                        inputResetKey = it.inputResetKey + 1,
-                        isSending = false,
-                    )
+            try {
+                uploadQueue.awaitSettled(sessionHandle, refs.pendingUploadIds)
+                val settled = refs.syncFrom(uploadQueue.uploads(sessionHandle).value)
+                require(settled.items.none { it.referenced && it.status != AttachmentUpload.Status.Done }) { "请先处理上传失败的附件" }
+                writes.start(
+                    "发送消息",
+                    RoomMessagesNative::prepareMessage,
+                    roomBody("content" to settled.resolve(content), "replyTo" to draft.quote?.messageId, "client" to AppClientTag),
+                    true,
+                ) { receipt ->
+                    _legacyComposerState.update { now ->
+                        if (receipt != null && now.input == draft.input && now.quote == draft.quote && now.attachments.allUploadIds == refs.allUploadIds) {
+                            uploadQueue.remove(sessionHandle, refs.allUploadIds)
+                            now.copy(input = "", quote = null, attachments = ComposerAttachments(), cursorPosition = 0, inputResetKey = now.inputResetKey + 1, isSending = false)
+                        } else {
+                            now.copy(isSending = false)
+                        }
+                    }
+                    receipt?.getString("id")?.let {
+                        followMessageId = it
+                        reconcileReceipt(it)
+                    }
                 }
-                syncErrorFromLegacy()
-                emitEffect(ChatEffect.ShowError(reason))
-                return@launch
-            }
-            if (failed.isNotEmpty()) {
-                emitEffect(
-                    ChatEffect.ShowError(
-                        "图${failed.joinToString("、") { it.index.toString() }} 上传失败，已跳过",
-                    ),
-                )
-            }
-            val rawContent = restoreQuote?.appendTo(resolved) ?: resolved
-            val sendContent = withContext(Dispatchers.Default) {
-                pluginManager.applySendHook(rawContent)
-            }
-            val optimisticId = insertOptimisticMessage(sendContent)
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.sendChatRoomMessage(apiKey, sendContent)
-                }
-            }.onSuccess {
-                uploadQueue.remove(settled.allUploadIds)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 _legacyComposerState.update { it.copy(isSending = false) }
-            }.onFailure { throwable ->
-                removeOptimisticMessage(optimisticId)
-                val reason = throwable.message ?: "发送失败"
-                _legacyComposerState.update {
-                    it.copy(
-                        input = restoreInput,
-                        quote = restoreQuote,
-                        attachments = settled,
-                        inputResetKey = it.inputResetKey + 1,
-                        error = reason,
-                        isSending = false,
-                    )
-                }
-                _state.update { it.copy(error = reason) }
+                setError(e.roomReason())
             }
         }
-    }
-
-    /**
-     * 在消息列表尾部插入一条本地乐观占位消息，返回其临时 oId（local: 前缀）。
-     * 头像/昵称复用自己最近一条消息，避免占位显示成匿名。
-     */
-    private fun insertOptimisticMessage(sendContent: String): String {
-        val optimisticId = "local:${System.currentTimeMillis()}"
-        val mine = rawMessages.value.lastOrNull {
-            it.userName.equals(currentUsername, ignoreCase = true) && !it.oId.startsWith("local:")
-        }
-        val appearanceState = _state.value.chatAppearance
-        val ownAppearance = if (appearanceState.phase == ChatAppearancePhase.Synced) {
-            appearanceState.current
-        } else {
-            mine?.appearance
-        }
-        val optimistic = ChatRoomMessage(
-            oId = optimisticId,
-            userName = currentUsername,
-            userNickname = mine?.userNickname.orEmpty(),
-            userAvatarURL = mine?.userAvatarURL.orEmpty(),
-            appearance = ownAppearance,
-            content = sendContent,
-            time = java.time.Instant.now().toString(),
-            client = "Android",
-        )
-        val next = rawMessages.value + optimistic
-        rawMessages.value = next
-        appendRenderModel(optimistic)
-        _state.update {
-            it.copy(
-                scrollToBottomRequest = it.scrollToBottomRequest + 1,
-            )
-        }
-        return optimisticId
-    }
-
-    private fun removeOptimisticMessage(optimisticId: String) {
-        val current = rawMessages.value
-        val index = current.indexOfFirst { it.oId == optimisticId }
-        if (index < 0) return
-        rawMessages.value = current.toMutableList().also { it.removeAt(index) }
-        refreshRenderModel()
     }
 
     private fun openBarragerComposer() {
@@ -1812,11 +777,7 @@ internal class ChatController(
 
     private fun dismissBarragerComposer() {
         _state.update {
-            if (it.barrageComposer.isSending) {
-                it
-            } else {
-                it.copy(barrageComposer = it.barrageComposer.copy(open = false, error = null))
-            }
+            if (it.barrageComposer.isSending) it else it.copy(barrageComposer = it.barrageComposer.copy(open = false, error = null))
         }
     }
 
@@ -1832,71 +793,27 @@ internal class ChatController(
     }
 
     private fun loadBarragerCost() {
+        _state.update { it.copy(barrageComposer = it.barrageComposer.copy(isLoadingCost = true)) }
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.getChatRoomBarragerCost(apiKey)
-                }
-            }.onSuccess { label ->
-                _state.update {
-                    it.copy(
-                        barrageComposer = it.barrageComposer.copy(
-                            costLabel = "消耗 $label",
-                            isLoadingCost = false,
-                        ),
-                    )
-                }
-            }.onFailure { throwable ->
-                _state.update {
-                    it.copy(
-                        barrageComposer = it.barrageComposer.copy(
-                            costLabel = "发送弹幕会消耗积分",
-                            isLoadingCost = false,
-                            error = throwable.message ?: "弹幕花费获取失败",
-                        ),
-                    )
-                }
+            try {
+                val price = RoomMessagesNative::barragePrice.read(sessionHandle)
+                val label = "消耗 ${price.getLong("amount")} ${price.getString("unit")}"
+                _state.update { it.copy(barrageComposer = it.barrageComposer.copy(costLabel = label, isLoadingCost = false)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(barrageComposer = it.barrageComposer.copy(isLoadingCost = false, costLabel = "费用未核实", error = e.roomReason())) }
             }
         }
     }
 
     private fun sendBarrager() {
-        val snapshot = _state.value.barrageComposer
-        val text = snapshot.input.trim()
-        if (text.isBlank()) {
-            _state.update {
-                it.copy(barrageComposer = it.barrageComposer.copy(error = "先写一点弹幕内容"))
-            }
-            return
-        }
-        if (snapshot.isSending) return
-        _state.update { it.copy(barrageComposer = it.barrageComposer.copy(isSending = true, error = null)) }
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.sendChatRoomBarrager(apiKey, text, DefaultBarragerColor)
-                }
-            }.onSuccess {
-                _state.update {
-                    it.copy(
-                        barrageComposer = it.barrageComposer.copy(
-                            open = false,
-                            input = "",
-                            isSending = false,
-                            error = null,
-                        ),
-                    )
-                }
-            }.onFailure { throwable ->
-                _state.update {
-                    it.copy(
-                        barrageComposer = it.barrageComposer.copy(
-                            isSending = false,
-                            error = throwable.message ?: "弹幕发送失败",
-                        ),
-                    )
-                }
-            }
+        val draft = _state.value.barrageComposer
+        if (draft.isSending || !draft.costLabel.startsWith("消耗 ") || draft.input.isBlank()) return
+        _state.update { it.copy(barrageComposer = it.barrageComposer.copy(isSending = true, open = false)) }
+        writes.start("发送付费弹幕", RoomMessagesNative::prepareBarrage, roomBody("content" to draft.input.trim(), "color" to DefaultBarragerColor), true) { receipt ->
+            _state.update { it.copy(barrageComposer = it.barrageComposer.copy(isSending = false, open = receipt == null, input = if (receipt == null) draft.input else "")) }
+            if (receipt != null) emitEffect(ChatEffect.ShowMessage("弹幕已受理，费用 ${receipt.optLong("cost")} ${receipt.optString("unit", "积分")}"))
         }
     }
 
@@ -1908,7 +825,7 @@ internal class ChatController(
 
     private fun pickAttachment(uri: android.net.Uri, isVideo: Boolean) {
         val current = _legacyComposerState.value
-        val uploadId = uploadQueue.enqueue(apiKey, uri, isVideo)
+        val uploadId = uploadQueue.enqueue(sessionHandle, uri, isVideo)
         val (nextAttachments, nextInput, nextCursor) = current.attachments.append(
             text = current.input,
             cursor = current.cursorPosition,
@@ -1933,7 +850,7 @@ internal class ChatController(
         val current = _legacyComposerState.value
         val removed = current.attachments.items.firstOrNull { it.index == index } ?: return
         val (nextAttachments, nextInput) = current.attachments.removeAt(current.input, index)
-        uploadQueue.remove(removed.uploadId)
+        uploadQueue.remove(sessionHandle, removed.uploadId)
         _legacyComposerState.update {
             it.copy(
                 input = nextInput,
@@ -1946,12 +863,12 @@ internal class ChatController(
 
     private fun retryAttachment(index: Int) {
         val target = _legacyComposerState.value.attachments.items.firstOrNull { it.index == index } ?: return
-        uploadQueue.retry(apiKey, target.uploadId)
+        uploadQueue.retry(sessionHandle, target.uploadId)
     }
 
     private fun observeAttachmentUploads() {
         scope.launch {
-            uploadQueue.uploads.collect { uploads ->
+            uploadQueue.stream(sessionHandle).collect { uploads ->
                 val current = _legacyComposerState.value
                 if (current.attachments.isEmpty) return@collect
                 val synced = current.attachments.syncFrom(uploads)
@@ -1961,9 +878,7 @@ internal class ChatController(
                 synced.items
                     .filter { it.status == AttachmentUpload.Status.Failed && it.error != null }
                     .forEach { failed ->
-                        if (current.attachments.items.firstOrNull { it.index == failed.index }?.status
-                            != AttachmentUpload.Status.Failed
-                        ) {
+                        if (current.attachments.items.firstOrNull { it.index == failed.index }?.status != AttachmentUpload.Status.Failed) {
                             emitEffect(ChatEffect.ShowError("图${failed.index} 上传失败：${failed.error}"))
                         }
                     }
@@ -1980,15 +895,11 @@ internal class ChatController(
             )
         }
         syncErrorFromLegacy()
-        if (targetOpen && _legacyComposerState.value.emojiGroups.isEmpty()) {
-            loadEmojiGroups()
-        }
+        if (targetOpen && _legacyComposerState.value.emojiGroups.isEmpty()) loadEmojiGroups()
     }
 
     private fun openEmojiPanel() {
-        if (!_legacyComposerState.value.emojiPanelOpen) {
-            toggleEmoji()
-        }
+        if (!_legacyComposerState.value.emojiPanelOpen) toggleEmoji()
     }
 
     private fun closeEmojiPanel() {
@@ -1996,109 +907,21 @@ internal class ChatController(
         syncErrorFromLegacy()
     }
 
-    private fun loadEmojiGroups() {
-        _legacyComposerState.update { it.copy(isLoadingEmojiPack = true, emojiPackError = null) }
-        syncErrorFromLegacy()
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.getEmojiGroups(apiKey)
-                }
-            }.onSuccess { groups ->
-                val firstGroupId = groups.firstOrNull()?.id?.takeIf(String::isNotBlank)
-                _legacyComposerState.update {
-                    it.copy(
-                        emojiGroups = groups,
-                        isLoadingEmojiPack = firstGroupId != null,
-                    )
-                }
-                syncErrorFromLegacy()
-                if (firstGroupId != null) {
-                    loadEmojiGroup(firstGroupId)
-                }
-            }.onFailure { throwable ->
-                val reason = throwable.message ?: "加载表情包分组失败"
-                _legacyComposerState.update {
-                    it.copy(
-                        emojiPackError = reason,
-                        isLoadingEmojiPack = false,
-                    )
-                }
-                syncErrorFromLegacy()
-            }
-        }
-    }
-
-    private fun loadEmojiGroup(groupId: String) {
-        if (groupId.isBlank()) return
-        _legacyComposerState.update {
-            it.copy(
-                selectedEmojiGroupId = groupId,
-                isLoadingEmojiPack = true,
-                emojiPackError = null,
-            )
-        }
-        syncErrorFromLegacy()
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.getEmojiGroupItems(apiKey, groupId)
-                }
-            }.onSuccess { items ->
-                _legacyComposerState.update {
-                    it.copy(
-                        emojiItems = items,
-                        isLoadingEmojiPack = false,
-                    )
-                }
-                syncErrorFromLegacy()
-            }.onFailure { throwable ->
-                val reason = throwable.message ?: "加载表情包失败"
-                _legacyComposerState.update {
-                    it.copy(
-                        emojiPackError = reason,
-                        isLoadingEmojiPack = false,
-                    )
-                }
-                syncErrorFromLegacy()
-            }
-        }
-    }
-
-    private fun pickEmoji(name: String, url: String) {
-        val label = name.ifBlank { "表情" }
-        replaceDraft(appendDraftBlock(_legacyComposerState.value.input, "![$label]($url)"))
-    }
+    private var mentionJob: Job? = null
 
     private fun searchMention(anchor: Int?, query: String?) {
-        _legacyComposerState.update {
-            it.copy(
-                atAnchor = anchor,
-                atQuery = query,
-                atCandidates = if (anchor == null || query.isNullOrBlank()) emptyList() else it.atCandidates,
-            )
-        }
-        syncErrorFromLegacy()
-        val keyword = query?.takeIf(String::isNotBlank) ?: return
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.searchAtUsers(keyword)
-                }
-            }.onSuccess { users ->
-                _legacyComposerState.update {
-                    if (it.atQuery == keyword) {
-                        it.copy(atCandidates = users.take(8))
-                    } else {
-                        it
-                    }
-                }
-                syncErrorFromLegacy()
-            }.onFailure {
-                _legacyComposerState.update {
-                    it.copy(atAnchor = null, atQuery = null, atCandidates = emptyList())
-                }
-                syncErrorFromLegacy()
+        mentionJob?.cancel()
+        _legacyComposerState.update { it.copy(atAnchor = anchor, atQuery = query, atCandidates = emptyList()) }
+        if (anchor == null || query.isNullOrBlank()) return
+        mentionJob = scope.launch {
+            delay(220)
+            try {
+                val users = RoomMessagesNative::mentions.read(sessionHandle, roomBody("prefix" to query)).getJSONArray("list").mapObjects { AtUserCandidate(it.getString("name"), it.optString("avatar")) }
+                _legacyComposerState.update { if (it.atQuery == query && it.atAnchor == anchor) it.copy(atCandidates = users) else it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _legacyComposerState.update { it.copy(atCandidates = emptyList()) }
             }
         }
     }
@@ -2108,185 +931,236 @@ internal class ChatController(
         selectMentionCandidate(applyAtCandidate(_legacyComposerState.value.input, anchor, username))
     }
 
-    private fun clickRedPacket(message: ChatRoomMessage) {
-        val packet = message.redPacket ?: return
-        val isMine = message.userName.equals(currentUsername, ignoreCase = true)
-        when {
-            isMine && (packet.openable || packet.finished) -> openRedPacket(message)
-            packet.openable && packet.needGesture -> {
-                updateInteraction { it.copy(gestureRedPacket = message) }
-            }
-            packet.openable || packet.finished -> openRedPacket(message)
-            else -> showUnavailableRedPacket(message)
-        }
-    }
-
-    private fun openRedPacket(message: ChatRoomMessage, gesture: Int? = null) {
-        val packet = message.redPacket ?: return
-        val packetId = packet.oId.ifBlank { message.oId }
-        if (packetId.isBlank() || (!packet.openable && !packet.finished)) return
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.openRedPacket(
-                        apiKey = apiKey,
-                        messageId = packetId,
-                        gesture = gesture,
-                        viewOnly = gesture == null && (packet.needGesture || !packet.openable),
-                    )
-                }
-            }.onSuccess { result ->
-                updateInteraction {
-                    it.copy(
-                        gestureRedPacket = null,
-                        redPacketResult = result,
-                        redPacketResultSource = message,
-                    )
-                }
-            }.onFailure { throwable ->
-                failRedPacketOpening(throwable.message ?: "拆红包失败", message)
-            }
-        }
-    }
-
-    private fun showUnavailableRedPacket(message: ChatRoomMessage) {
-        val packet = message.redPacket ?: return
-        updateInteraction {
-            it.copy(
-                redPacketResultSource = message,
-                redPacketResult = RedPacketOpenResult(
-                    message = "这个红包不可领取",
-                    count = packet.count,
-                    got = packet.got,
-                    gesture = packet.gesture,
-                    who = emptyList(),
-                ),
-            )
-        }
-    }
-
-    private fun failRedPacketOpening(reason: String, source: ChatRoomMessage) {
-        val packet = source.redPacket
-        if (
-            reason.contains("已抢完") ||
-            reason.contains("抢完") ||
-            reason.contains("已领完") ||
-            reason.contains("不可领取")
-        ) {
-            updateInteraction {
-                it.copy(
-                    redPacketResultSource = source,
-                    redPacketResult = RedPacketOpenResult(
-                        message = if (packet?.finished == true) "红包已抢完" else "这个红包不可领取",
-                        count = packet?.count ?: 0,
-                        got = packet?.got ?: 0,
-                        gesture = packet?.gesture,
-                        who = emptyList(),
-                    ),
-                )
-            }
-            return
-        }
-        setError(reason)
-    }
-
-    private fun sendRedPacket() {
-        val snapshot = _legacyInteractionState.value
-        if (snapshot.isSendingRedPacket) return
-        val validation = RedPacketFormValidator.validate(snapshot.toRedPacketFormState())
-        if (!validation.isValid) {
-            updateInteraction {
-                it.copy(
-                    redPacketMoneyError = validation.moneyError,
-                    redPacketCountError = validation.countError,
-                    redPacketReceiversError = validation.receiversError,
-                )
-            }
-            setError(validation.firstError ?: "红包表单填写有误")
-            return
-        }
-        val money = validation.money ?: return
-        val count = validation.count ?: return
-        updateInteraction { it.copy(isSendingRedPacket = true) }
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.sendRedPacket(
-                        apiKey = apiKey,
-                        type = snapshot.redPacketType,
-                        money = money,
-                        count = count,
-                        message = snapshot.redPacketMessage,
-                        receivers = snapshot.redPacketReceivers,
-                        gesture = if (snapshot.redPacketType == RedPacketTypeRockPaperScissors) snapshot.redPacketGesture else null,
-                    )
-                }
-            }.onSuccess {
-                updateInteraction { it.copy(isSendingRedPacket = false, redPacketComposerOpen = false) }
-            }.onFailure { throwable ->
-                updateInteraction { it.copy(isSendingRedPacket = false) }
-                setError(throwable.message ?: "发送红包失败")
-            }
-        }
-    }
-
     private fun reactToMessage(message: ChatRoomMessage, value: String) {
-        if (message.oId.isBlank() || message.oId in revokedMessageIds || value.isBlank()) return
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.reactChatRoomMessage(apiKey, message.oId, value)
-                }
-            }.onSuccess(::onReaction)
-                .onFailure { setError(it.message ?: "贴表情失败") }
+        if (!message.oId.all(Char::isDigit) || message.unavailable || value.isBlank()) return
+        val row = rawMessages.value.firstOrNull { it.oId == message.oId && !it.unavailable && !it.reactionsUnavailable } ?: return
+        writes.start("修改表态", RoomMessagesNative::reaction, roomBody("id" to row.oId, "value" to value.takeUnless { it == row.currentUserReaction })) { receipt ->
+            if (receipt != null) reconcileReceipt(row.oId)
         }
     }
 
     private fun revokeMessage(message: ChatRoomMessage) {
-        if (message.oId in revokedMessageIds || message.oId.isBlank() || message.contentKind == ChatContentKind.RedPacket) return
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.revokeChatRoomMessage(apiKey, message.oId)
-                }
-            }.onSuccess {
-                onRevoke(message.oId)
-            }.onFailure {
-                setError(it.message ?: "撤回失败")
+        if (message.authorId != userId || !message.oId.all(Char::isDigit) || message.unavailable || message.contentKind == ChatContentKind.RedPacket) return
+        writes.start("撤回消息", RoomMessagesNative::withdraw, roomBody("id" to message.oId)) { receipt ->
+            if (receipt != null) {
+                if (receipt.getBoolean("removed")) timeline.remove(receipt.getString("id")) else refreshHistory()
+                emitEffect(ChatEffect.ShowMessage("撤回回执：扣除 ${receipt.getLong("cost")} 积分"))
             }
         }
     }
 
     private fun repeatMessage(message: ChatRoomMessage) {
-        val content = message.repeatableDraftContent()
-        if (message.oId in revokedMessageIds || content.isBlank()) return
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.sendChatRoomMessage(apiKey, content)
-                }
-            }.onFailure {
-                setError(it.message ?: "复读失败")
-            }
+        val text = message.repeatableDraftContent()
+        if (text.isBlank() || message.unavailable) return
+        writes.start("复读消息", RoomMessagesNative::prepareMessage, roomBody("content" to text, "client" to AppClientTag), true) { receipt ->
+            receipt?.getString("id")?.let(::reconcileReceipt)
         }
     }
 
     private fun setTopic(topic: String) {
-        val normalizedTopic = topic.trim()
-        if (normalizedTopic.isBlank()) {
-            setError("话题不能为空")
+        writes.start("更改付费话题", RoomMessagesNative::prepareTopic, roomBody("text" to topic.trim()), true) { receipt ->
+            if (receipt != null) {
+                emitEffect(ChatEffect.ShowMessage("话题改动已受理，费用 ${receipt.getLong("cost")} 积分"))
+                refreshHistory()
+            }
+        }
+    }
+
+    private fun loadChatAppearance() {
+        if (_state.value.chatAppearance.isSaving) return
+        _state.update { it.copy(chatAppearance = it.chatAppearance.withPhase(ChatAppearancePhase.Loading, null)) }
+        scope.launch {
+            try {
+                val snapshot = appearanceRepository.equipped()
+                _state.update {
+                    it.copy(
+                        chatAppearance = it.chatAppearance.copy(
+                            current = snapshot,
+                            bubbleId = snapshot.bubbleId,
+                            frameId = snapshot.frameId,
+                        ).withPhase(ChatAppearancePhase.Editing, null),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(chatAppearance = it.chatAppearance.withPhase(ChatAppearancePhase.Editing, e.appearanceMessage())) }
+            }
+        }
+    }
+
+    private fun selectChatBubble(bubbleId: String) {
+        _state.update { state ->
+            val appearance = state.chatAppearance
+            if (appearance.isSaving) state else state.copy(chatAppearance = appearance.copy(bubbleId = bubbleId, error = null))
+        }
+    }
+
+    private fun selectChatFrame(frameId: String) {
+        _state.update { state ->
+            val appearance = state.chatAppearance
+            if (appearance.isSaving) state else state.copy(chatAppearance = appearance.copy(frameId = frameId, error = null))
+        }
+    }
+
+    private fun saveChatAppearance() {
+        val appearance = _state.value.chatAppearance
+        if (appearance.isSaving || appearance.current == null) return
+        val bubble = appearance.bubbleId
+        val frame = appearance.frameId
+        if (appearance.current.bubbleId == bubble && appearance.current.frameId == frame) {
+            _state.update { it.copy(chatAppearance = it.chatAppearance.withPhase(ChatAppearancePhase.Synced, null)) }
             return
         }
+        _state.update { it.copy(chatAppearance = it.chatAppearance.withPhase(ChatAppearancePhase.Submitting, null)) }
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.setChatRoomDiscuss(apiKey, normalizedTopic)
+            try {
+                appearanceRepository.equip(bubble, frame)
+                _state.update { it.copy(chatAppearance = it.chatAppearance.withPhase(ChatAppearancePhase.Verifying, null)) }
+                val actual = appearanceRepository.equipped()
+                if (actual.bubbleId == bubble && actual.frameId == frame) {
+                    _state.update {
+                        it.copy(
+                            chatAppearance = it.chatAppearance.copy(current = actual).withPhase(ChatAppearancePhase.Synced, null),
+                        )
+                    }
+                } else {
+                    _state.update {
+                        it.copy(
+                            chatAppearance = it.chatAppearance.copy(current = actual).withPhase(ChatAppearancePhase.Editing, "当前有效装备与选择不同，请核对权益。"),
+                        )
+                    }
                 }
-            }.onSuccess {
-                _state.update { it.copy(connection = it.connection.copy(topic = normalizedTopic)) }
-            }.onFailure {
-                setError(it.message ?: "更改话题失败")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(chatAppearance = it.chatAppearance.withPhase(ChatAppearancePhase.Editing, e.appearanceMessage())) }
             }
+        }
+    }
+
+    private fun loadAppearanceShop() {
+        if (_state.value.appearanceShop.phase == AppearanceShopPhase.Loading && _state.value.appearanceShop.items.isNotEmpty()) return
+        _state.update { it.copy(appearanceShop = it.appearanceShop.copy(phase = AppearanceShopPhase.Loading)) }
+        scope.launch {
+            val items = attempt { appearanceRepository.catalog() }
+            val bubbles = attempt { appearanceRepository.bubbles() }
+            val inventory = attempt { appearanceRepository.inventory() }
+            val membership = attempt { appearanceRepository.membership() }
+            val journal = attempt { appearanceRepository.pending() }
+            val pending = journal.getOrNull()
+            _state.update { state ->
+                val review = if (pending == null) {
+                    state.appearanceShop.purchase?.takeUnless { it is AppearancePurchaseUiState.Review }
+                } else {
+                    (state.appearanceShop.purchase as? AppearancePurchaseUiState.Review)?.takeIf { it.key == pending.key }
+                        ?: AppearancePurchaseUiState.Review(pending.quote, pending.key, pending.previousExpiry, "上一笔购买没有可确认的回执，请核对库存。")
+                }
+                state.copy(
+                    appearanceShop = AppearanceShopUiState(
+                        phase = if (items.isFailure) AppearanceShopPhase.Failed else AppearanceShopPhase.Ready,
+                        items = items.getOrDefault(emptyList()),
+                        bubbles = bubbles.getOrDefault(emptyList()),
+                        bubblesError = bubbles.appearanceError(),
+                        inventory = inventory.getOrNull(),
+                        inventoryError = inventory.appearanceError(),
+                        membership = membership.getOrNull(),
+                        membershipError = membership.appearanceError(),
+                        error = items.appearanceError(),
+                        journalError = journal.appearanceError(),
+                        purchase = review,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun confirmAppearancePurchase(productId: String, days: Int) {
+        val shop = _state.value.appearanceShop
+        if (shop.phase != AppearanceShopPhase.Ready || shop.purchase != null) return
+        val sku = shop.items.firstOrNull { it.id == productId && it.enabled }
+        if (sku == null) {
+            setError("商品已下架或报价已变化，请刷新后再试")
+            return
+        }
+        val quote = sku.quotes.firstOrNull { it.days == days }
+        if (quote == null) {
+            setError("此租期已不可用，请重新选择")
+            return
+        }
+        val stock = shop.inventory
+        if (stock == null) {
+            setError("尚未读取库存，请刷新权益后再试")
+            return
+        }
+        if (stock.balance < quote.points) {
+            _state.update { it.copy(appearanceShop = it.appearanceShop.copy(purchase = AppearancePurchaseUiState.Declined(quote, "积分不足，无法购买。"))) }
+            return
+        }
+        _state.update { it.copy(appearanceShop = it.appearanceShop.copy(purchase = AppearancePurchaseUiState.Submitting(quote))) }
+        val previous = stock.expiry(productId)
+        scope.launch {
+            val result = attempt { appearanceRepository.purchase(quote, previous) }
+            val next = when (val outcome = result.getOrNull()) {
+                is PurchaseOutcome.Confirmed -> {
+                    if (sku.kind == "bubble") selectChatBubble(sku.styleId) else selectChatFrame(sku.styleId)
+                    loadAppearanceShop()
+                    AppearancePurchaseUiState.Confirmed(quote, outcome.receipt)
+                }
+                is PurchaseOutcome.Declined -> AppearancePurchaseUiState.Declined(quote, outcome.message)
+                is PurchaseOutcome.Review -> AppearancePurchaseUiState.Review(quote, outcome.pending.key, outcome.pending.previousExpiry, outcome.message)
+                null -> AppearancePurchaseUiState.Declined(quote, "无法建立本地核对记录；未提交购买。${result.appearanceError().orEmpty()}")
+            }
+            _state.update { it.copy(appearanceShop = it.appearanceShop.copy(purchase = next)) }
+        }
+    }
+
+    private fun retryAppearancePurchase() {
+        when (_state.value.appearanceShop.purchase) {
+            is AppearancePurchaseUiState.Review -> checkAppearancePurchase()
+            else -> loadAppearanceShop()
+        }
+    }
+
+    private fun checkAppearancePurchase() {
+        val review = _state.value.appearanceShop.purchase as? AppearancePurchaseUiState.Review ?: return
+        _state.update { it.copy(appearanceShop = it.appearanceShop.copy(purchase = review.copy(checking = true))) }
+        scope.launch {
+            val latest = attempt { appearanceRepository.inventory() }
+            _state.update {
+                it.copy(
+                    appearanceShop = it.appearanceShop.copy(
+                        inventory = latest.getOrNull(),
+                        inventoryError = latest.appearanceError(),
+                        purchase = review.copy(
+                            checking = false,
+                            inventory = latest.getOrNull(),
+                            reason = latest.appearanceError() ?: "以下是服务端当前权益；库存不等同于本单回执。",
+                        ),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun dismissAppearancePurchase() {
+        when (val purchase = _state.value.appearanceShop.purchase) {
+            null -> Unit
+            is AppearancePurchaseUiState.Review -> {
+                if (purchase.inventory == null || purchase.checking) return
+                scope.launch {
+                    val acknowledged = attempt { appearanceRepository.acknowledge(purchase.key) }
+                    _state.update {
+                        it.copy(
+                            appearanceShop = it.appearanceShop.copy(
+                                purchase = if (acknowledged.isSuccess) null else purchase.copy(reason = acknowledged.appearanceError().orEmpty()),
+                            ),
+                        )
+                    }
+                }
+            }
+            is AppearancePurchaseUiState.Submitting -> Unit
+            else -> _state.update { it.copy(appearanceShop = it.appearanceShop.copy(purchase = null)) }
         }
     }
 
@@ -2294,7 +1168,9 @@ internal class ChatController(
         updateInteraction { it.copy(attachmentPanelOpen = false, redPacketComposerOpen = true) }
         _legacyComposerState.update { it.copy(attachmentPanelOpen = false) }
         syncErrorFromLegacy()
+        packets.loadTypes()
         loadRedPacketBalance()
+        loadRedPacketMembership()
     }
 
     private fun dismissRedPacketComposer() {
@@ -2307,11 +1183,7 @@ internal class ChatController(
         updateInteraction {
             it.copy(
                 redPacketType = value,
-                redPacketMoney = if (value == RedPacketTypeRockPaperScissors && (it.redPacketMoney.toIntOrNull() ?: 0) < 256) {
-                    "256"
-                } else {
-                    it.redPacketMoney
-                },
+                redPacketMoney = if (value == RedPacketTypeRockPaperScissors && (it.redPacketMoney.toIntOrNull() ?: 0) < 256) "256" else it.redPacketMoney,
                 redPacketMessage = if (it.redPacketMessage == previousDefault) nextDefault else it.redPacketMessage,
                 redPacketMoneyError = null,
                 redPacketCountError = null,
@@ -2322,12 +1194,27 @@ internal class ChatController(
 
     private fun loadRedPacketBalance() {
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    api.getUserPoints(apiKey, currentUsername)
-                }
-            }.onSuccess { balance ->
-                updateInteraction { it.copy(redPacketBalance = balance) }
+            try {
+                val result = RoomMessagesNative::balance.read(sessionHandle)
+                updateInteraction { it.copy(redPacketBalance = result.takeUnless { it.isNull("balance") }?.getLong("balance")) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setError(e.roomReason())
+            }
+        }
+    }
+
+    private fun loadRedPacketMembership() {
+        if (redPacketMembershipJob?.isActive == true) return
+        redPacketMembershipJob = scope.launch {
+            try {
+                val status = appearanceRepository.membership()
+                updateInteraction { it.copy(redPacketMembershipActive = status.active, redPacketMembershipKnown = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                updateInteraction { it.copy(redPacketMembershipKnown = false, redPacketMembershipActive = null) }
             }
         }
     }
@@ -2371,9 +1258,6 @@ internal class ChatController(
         return before + "@$username " + after.trimStart()
     }
 
-    private fun ChatRoomMessage.historyStableKey(): String =
-        oId.ifBlank { "$userName|$time|${messageFingerprint()}" }
-
     private fun ChatRoomMessage.toBarrageUiModel(now: Long): ChatBarrageUiModel =
         ChatBarrageUiModel(
             id = oId.ifBlank { "barrager:$now:${content.hashCode()}" },
@@ -2384,19 +1268,28 @@ internal class ChatController(
             createdAtMs = now,
         )
 
-    private companion object {
-        const val MaxDuplicateHistoryPageStreak = 6
-        const val MaxBarragerLength = 80
-        const val DefaultBarragerColor = "#ffffff"
-        const val MaxRetainedSynthesizedMessages = 10
-        const val OptimisticHistoryMatchWindowMs = 2 * 60 * 1000L
-        const val OptimisticEchoFallbackWindowMs = 60 * 1000L
-        const val V3RealtimeReconnectDelayMs = 5_000L
-        const val V3PendingAppearanceLimit = 200
-        const val V3UserAppearanceCacheLimit = 300
+    private suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
-    private var lastRealtimeRefreshAtMs: Long = 0L
+    private fun Result<*>.appearanceError(): String? = exceptionOrNull()?.appearanceMessage()
+
+    private fun ChatAppearanceUiState.withPhase(phase: ChatAppearancePhase, error: String?): ChatAppearanceUiState = copy(
+        phase = phase,
+        error = error,
+        isLoading = phase == ChatAppearancePhase.Loading,
+        isSaving = phase == ChatAppearancePhase.Submitting || phase == ChatAppearancePhase.Verifying,
+    )
+
+    private companion object {
+        const val MaxBarragerLength = 4096
+        const val DefaultBarragerColor = "#ffffff"
+        const val RealtimeLeaveGraceMs = 350L
+    }
 }
 
 internal data class ChatLegacyComposerState(
@@ -2424,23 +1317,30 @@ internal data class ChatLegacyComposerState(
 )
 
 internal data class ChatLegacyInteractionState(
+    val packetTypes: Map<String, String> = emptyMap(),
+    val packetCatalogStatus: String = "",
+    val packetRiskPrompt: ChatRoomMessage? = null,
     val redPacketComposerOpen: Boolean = false,
     val redPacketType: String = "random",
     val redPacketMoney: String = "32",
-    val redPacketCount: String = "1",
+    val redPacketCounts: Map<String, String> = emptyMap(),
     val redPacketMessage: String = DefaultRedPacketMessage,
     val redPacketReceivers: String = "",
     val redPacketGesture: Int = 0,
     val redPacketBalance: Long? = null,
+    val redPacketMembershipActive: Boolean? = null,
+    val redPacketMembershipKnown: Boolean = false,
     val isSendingRedPacket: Boolean = false,
     val redPacketMoneyError: String? = null,
     val redPacketCountError: String? = null,
     val redPacketReceiversError: String? = null,
-    val gestureRedPacket: ChatRoomMessage? = null,
     val redPacketResult: RedPacketOpenResult? = null,
     val redPacketResultSource: ChatRoomMessage? = null,
     val attachmentPanelOpen: Boolean = false,
 ) {
+    val redPacketCount: String
+        get() = redPacketCounts[redPacketType] ?: if (redPacketType == RedPacketTypeRockPaperScissors) "1" else "5"
+
     fun toRedPacketFormState(): RedPacketFormState =
         RedPacketFormState(
             type = redPacketType,
@@ -2450,28 +1350,17 @@ internal data class ChatLegacyInteractionState(
             receivers = redPacketReceivers,
             gesture = redPacketGesture,
             balance = redPacketBalance,
+            membershipActive = redPacketMembershipActive,
+            membershipKnown = redPacketMembershipKnown,
             isSending = isSendingRedPacket,
             moneyError = redPacketMoneyError,
             countError = redPacketCountError,
             receiversError = redPacketReceiversError,
         )
-
 }
 
 private data class RealtimeConnectConfig(
     val shouldBlockMessage: (ChatRoomMessage) -> Boolean,
     val isRoomVisible: () -> Boolean,
     val shouldFollowBottom: () -> Boolean,
-    val maxRetainedMessages: Int,
-    val trimMessagesTo: Int,
 )
-
-/**
- * 本地合成的消息：进出场提示（custom:）、话题变更（discuss:）、插件提示（plugin:）。
- * 这些消息由实时事件在客户端就地生成，历史接口不返回它们，故刷新历史时需单独保留。
- */
-private val ChatRoomMessage.isLocallySynthesized: Boolean
-    get() = oId.startsWith("custom:") || oId.startsWith("discuss:") || oId.startsWith("plugin:")
-
-private val ChatRoomMessage.isOptimistic: Boolean
-    get() = oId.startsWith("local:")

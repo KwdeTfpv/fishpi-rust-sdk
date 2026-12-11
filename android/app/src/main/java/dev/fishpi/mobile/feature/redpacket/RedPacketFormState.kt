@@ -8,6 +8,8 @@ data class RedPacketFormState(
     val receivers: String = "",
     val gesture: Int = RedPacketGestureRock,
     val balance: Long? = null,
+    val membershipActive: Boolean? = null,
+    val membershipKnown: Boolean = false,
     val isSending: Boolean = false,
     val moneyError: String? = null,
     val countError: String? = null,

@@ -51,6 +51,7 @@ internal class NativeChatAvatarView(
     )
     private var frame: ChatAvatarFrameVisual? = null
     private var frameSizePx = 0
+    private var frameInsetPx = 0
     private var innerSizePx = 0
     private var defaultBackground: Drawable? = null
     private var defaultInnerRadiusPx = 0f
@@ -100,7 +101,9 @@ internal class NativeChatAvatarView(
         val ringPx = geometry?.ringPx ?: 0
         frameSizePx = geometry?.frameSizePx ?: inner
         val slotRingPx = (ChatAppearanceSupport.RoomAvatarSlotRingDp * density).roundToInt()
-        val padPx = if (visual != null) ringPx else slotRingPx
+        val slotInsetPx = slotRingPx + (ChatAppearanceSupport.RoomAvatarFrameChromeDp * density).roundToInt()
+        frameInsetPx = if (visual != null) (slotInsetPx - ringPx).coerceAtLeast(0) else 0
+        val padPx = slotInsetPx
         if (padPx != paddingLeft || padPx != paddingTop ||
             padPx != paddingRight || padPx != paddingBottom
         ) {
@@ -126,7 +129,7 @@ internal class NativeChatAvatarView(
         if (label.textSize != state.fallbackTextSizePx) {
             label.setTextSize(TypedValue.COMPLEX_UNIT_PX, state.fallbackTextSizePx)
         }
-        val slotSizePx = inner + 2 * slotRingPx
+        val slotSizePx = inner + 2 * slotInsetPx
         val params = layoutParams
         if (params !is LinearLayout.LayoutParams || params.width != slotSizePx ||
             params.height != slotSizePx || params.topMargin != state.topMarginPx
@@ -221,10 +224,11 @@ internal class NativeChatAvatarView(
             canvas.restoreToCount(clipSave)
             return
         }
-        visual.background.setBounds(0, 0, frameSizePx, frameSizePx)
+        val chrome = frameInsetPx
+        visual.background.setBounds(chrome, chrome, chrome + frameSizePx, chrome + frameSizePx)
         visual.background.draw(canvas)
         val inner = visual.innerBackground
-        val innerSize = frameSizePx - paddingLeft - paddingRight
+        val innerSize = innerSizePx
         if (inner is SakuraInnerDrawable && innerSize > 0) {
             if (avatarClipSize != innerSize) {
                 inner.writeContour(innerSize.toFloat(), innerSize.toFloat(), avatarClip)
@@ -240,10 +244,12 @@ internal class NativeChatAvatarView(
             super.dispatchDraw(canvas)
         }
         val badge = visual.badge ?: return
-        val boxLeft = 0f
-        val boxTop = 0f
-        val boxRight = boxLeft + frameSizePx
-        val boxBottom = boxTop + frameSizePx
+        val boxLeft = chrome.toFloat()
+        val boxTop = chrome.toFloat()
+        val badgeLimitRight = width - badge.anchorRightPx - density
+        val badgeLimitBottom = height - badge.anchorBottomPx - density
+        val boxRight = minOf(boxLeft + frameSizePx, badgeLimitRight)
+        val boxBottom = minOf(boxTop + frameSizePx, badgeLimitBottom)
         ChatAppearanceRenderer.drawBadge(
             canvas = canvas,
             badge = badge,

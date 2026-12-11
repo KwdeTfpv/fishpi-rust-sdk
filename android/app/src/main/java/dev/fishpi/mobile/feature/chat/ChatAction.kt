@@ -11,8 +11,6 @@ sealed interface ChatAction {
     data class SelectChatFrame(val frameId: String) : ChatAction
     data object SaveChatAppearance : ChatAction
     data object RetryChatAppearance : ChatAction
-    data class AuthorizeChatAppearance(val password: String, val mfaCode: String?) : ChatAction
-    data class CompleteChatAppearanceCaptcha(val captchaJson: String) : ChatAction
     data object LoadAppearanceShop : ChatAction
     data class ConfirmAppearancePurchase(val productId: String, val days: Int) : ChatAction
     data object RetryAppearancePurchase : ChatAction
@@ -60,8 +58,9 @@ sealed interface ChatAction {
     data class ChangeRedPacketGesture(val value: Int) : ChatAction
     data object SendRedPacket : ChatAction
     data class ClickRedPacket(val message: ChatRoomMessage) : ChatAction
-    data class OpenRedPacket(val message: ChatRoomMessage, val gesture: Int? = null) : ChatAction
-    data object ClearGestureRedPacket : ChatAction
+    data class OpenRedPacket(val message: ChatRoomMessage, val gesture: Int) : ChatAction
+    data class ConfirmHeartbeatRisk(val hideWarning: Boolean) : ChatAction
+    data object CancelHeartbeatRisk : ChatAction
     data object ClearRedPacketResult : ChatAction
     data object ClearRedPacketJumpTarget : ChatAction
 }

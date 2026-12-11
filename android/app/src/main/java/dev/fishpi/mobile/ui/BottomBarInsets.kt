@@ -8,7 +8,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-val FloatingBottomBarClearance: Dp = 76.dp
+val FloatingBottomBarClearance: Dp = 86.dp
 
 val LocalBottomBarClearance = staticCompositionLocalOf { 0.dp }
 

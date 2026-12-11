@@ -2,19 +2,22 @@ package dev.fishpi.mobile.feature.home
 
 import android.content.Context
 import dev.fishpi.mobile.core.ui.UiController
-import dev.fishpi.mobile.data.FishPiApiClient
+import dev.fishpi.mobile.data.HomeFeedAccount
+import dev.fishpi.mobile.data.HomeFeedReviews
 import dev.fishpi.mobile.data.HomeWorkSettings
+import dev.fishpi.mobile.data.RewardInfo
 import dev.fishpi.mobile.data.SessionStore
-import dev.fishpi.mobile.data.UNKNOWN_LIVENESS
-import dev.fishpi.mobile.data.UserActivityView
+import dev.fishpi.mobile.data.homeFeedError
 import dev.fishpi.mobile.feature.home.mapper.toHomeArticleUiModel
 import dev.fishpi.mobile.feature.home.model.toDraft
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,19 +31,21 @@ import org.json.JSONObject
 
 internal class HomeController(
     context: Context,
-    private val apiKey: String,
-    displayName: String,
+    sessionHandle: Long,
+    ownerName: String,
     noticeUnread: Long,
-    private val api: FishPiApiClient = FishPiApiClient.shared,
-    private val store: SessionStore = SessionStore(context.applicationContext),
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    scope: CoroutineScope = CoroutineScope(Dispatchers.Main.immediate),
 ) : UiController<HomeState, HomeAction> {
+    private val scope = CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]))
+    private val api = HomeFeedAccount(sessionHandle)
+    private val reviews = HomeFeedReviews(context, sessionHandle)
+    private val store = SessionStore(context.applicationContext)
+    private val rewards = HomeRewards(api, reviews)
+    private var yesterdayReward: RewardInfo? = null
     private val _state = MutableStateFlow(
         HomeState(
-            displayName = displayName,
+            displayName = ownerName,
             noticeUnread = noticeUnread,
-            activity = store.getHomeActivity(apiKey)?.takeIf { it.isToday() }?.activity,
-            livenessRewarded = store.getHomeActivity(apiKey)?.takeIf { it.isToday() }?.activity?.livenessRewarded,
             workSettings = store.getHomeWorkSettings(),
             workSettingsDraft = store.getHomeWorkSettings().toDraft(),
         ),
@@ -116,6 +121,7 @@ internal class HomeController(
     }
 
     fun close() {
+        scope.cancel()
         pollingActive = false
         activitySyncJob?.cancel()
         activitySyncJob = null
@@ -144,120 +150,70 @@ internal class HomeController(
     }
 
     private fun syncHomeActivity() {
-        if (!pollingActive) return
-        if (activitySyncRequest?.isActive == true) return
+        if (!pollingActive || activitySyncRequest?.isActive == true || _state.value.isRewarding) return
         activitySyncRequest = scope.launch {
-            val cachedActivity = store.getHomeActivity(apiKey)?.takeIf { it.isToday() }
-            _state.update {
-                it.copy(
-                    activity = cachedActivity?.activity ?: it.activity,
-                    livenessRewarded = cachedActivity?.activity?.livenessRewarded ?: it.livenessRewarded,
-                )
-            }
-
-            val dailyState = runCatching {
-                withContext(Dispatchers.IO) { api.getUserDailyState(apiKey) }
-            }.getOrNull()
-
-            if (dailyState != null) {
-                val snapshot = _state.value
-                val rewarded = dailyState.livenessRewarded ||
-                    snapshot.activity?.livenessRewarded == true ||
-                    cachedActivity?.activity?.livenessRewarded == true
-                val correctedActivity = (snapshot.activity ?: UserActivityView(
-                    UNKNOWN_LIVENESS,
-                    checkedIn = false,
-                    livenessRewarded = false,
-                )).copy(
-                    checkedIn = dailyState.checkedIn,
-                    livenessRewarded = rewarded,
-                )
-                _state.update {
-                    it.copy(
-                        activity = correctedActivity,
-                        livenessRewarded = rewarded,
-                    )
-                }
-                if (cachedActivity != null) {
-                    store.saveHomeActivity(
-                        apiKey = apiKey,
-                        activity = correctedActivity,
-                        fetchedAt = cachedActivity.fetchedAt,
-                        attemptedAt = cachedActivity.attemptedAt,
-                    )
-                }
-            }
-
-            if (cachedActivity?.isFresh() == true || cachedActivity?.isAttemptFresh() == true) {
-                return@launch
-            }
-
-            val nextActivityResult = runCatching {
-                withContext(Dispatchers.IO) { api.getUserActivity(apiKey) }
-            }
-            val nextActivity = nextActivityResult.getOrNull()
-            if (nextActivity != null) {
-                val snapshot = _state.value
-                val mergedActivity = dailyState?.let {
-                    val rewarded = it.livenessRewarded ||
-                        snapshot.activity?.livenessRewarded == true ||
-                        cachedActivity?.activity?.livenessRewarded == true
-                    nextActivity.copy(
-                        checkedIn = it.checkedIn,
-                        livenessRewarded = rewarded,
-                    )
-                } ?: if (snapshot.activity?.livenessRewarded == true || cachedActivity?.activity?.livenessRewarded == true) {
-                    nextActivity.copy(livenessRewarded = true)
-                } else {
-                    nextActivity
-                }
-                _state.update {
-                    it.copy(
-                        activity = mergedActivity,
-                        livenessRewarded = mergedActivity.livenessRewarded,
-                    )
-                }
-                store.saveHomeActivity(apiKey, mergedActivity)
-            } else {
-                store.saveHomeActivityAttempt(apiKey, _state.value.activity)
+            val checkin = try { api.checkin() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (checkin != null) _state.update { it.copy(activity = checkin) }
+            val reward = try { api.reward() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            if (reward != null) {
+                yesterdayReward = reward
+                _state.update { it.copy(livenessRewarded = reward.claimed) }
             }
         }
     }
 
     private fun claimLivenessReward() {
         val snapshot = _state.value
-        if (snapshot.isRewarding || snapshot.activity?.livenessRewarded == true || snapshot.livenessRewarded == true) return
+        if (snapshot.isRewarding || snapshot.livenessRewarded == true) return
         _state.update { it.copy(isRewarding = true) }
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { api.rewardLiveness(apiKey) }
-            }.onSuccess { reward ->
-                val nextActivity = _state.value.activity?.copy(livenessRewarded = true)
-                    ?: UserActivityView(UNKNOWN_LIVENESS, checkedIn = false, livenessRewarded = true)
-                _state.update {
-                    it.copy(
-                        activity = nextActivity,
-                        livenessRewarded = true,
-                        isRewarding = false,
-                    )
-                }
-                store.saveHomeActivity(apiKey, nextActivity)
-                emitEffect(
-                    HomeEffect.ShowMessage(
-                        if (reward > 0) "已领取 $reward 积分" else "昨日活跃奖励已领取",
-                    ),
-                )
-            }.onFailure {
-                _state.update { state -> state.copy(isRewarding = false, homeError = it.message ?: "领取失败") }
-                emitEffect(HomeEffect.ShowError(it.message ?: "领取失败"))
+            val pending = try {
+                reviews.reward()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = homeFeedError(e, "无法读取本机核对记录，未发送请求。")
+                _state.update { it.copy(isRewarding = false, homeError = message) }
+                emitEffect(HomeEffect.ShowError(message))
+                return@launch
             }
+            val reward = yesterdayReward
+            val date = pending?.date ?: reward?.date
+            if (date == null) {
+                _state.update { it.copy(isRewarding = false) }
+                emitEffect(HomeEffect.ShowError("暂未取得昨日奖励状态，请稍后重试"))
+                syncHomeActivity()
+                return@launch
+            }
+            if (pending == null) {
+                val known = reward
+                if (known == null || known.claimed || !known.claimable) {
+                    _state.update { it.copy(isRewarding = false, livenessRewarded = known?.claimed ?: it.livenessRewarded) }
+                    emitEffect(HomeEffect.ShowMessage("昨日活跃奖励已领取"))
+                    syncHomeActivity()
+                    return@launch
+                }
+            }
+            val result = rewards.submit(date, pending != null)
+            _state.update { state ->
+                state.copy(
+                    isRewarding = false,
+                    livenessRewarded = if (result.confirmed) true else state.livenessRewarded,
+                    homeError = if (result.confirmed) null else result.message,
+                )
+            }
+            if (result.confirmed) {
+                emitEffect(HomeEffect.ShowMessage(if ((reward?.amount ?: 0) > 0) "已领取 ${reward?.amount} 积分" else "昨日活跃奖励已领取"))
+            } else {
+                emitEffect(HomeEffect.ShowError(result.message))
+            }
+            syncHomeActivity()
         }
     }
 
     private fun loadRecommendedArticles(page: Int, append: Boolean) {
         val snapshot = _state.value
-        if (snapshot.isLoadingRecommended || snapshot.isLoadingRecommendedMore) return
-        if (append && !snapshot.recommendedHasMore) return
+        if (snapshot.isLoadingRecommended || snapshot.isLoadingRecommendedMore || (append && !snapshot.recommendedHasMore)) return
         _state.update {
             it.copy(
                 isLoadingRecommended = !append,
@@ -266,10 +222,9 @@ internal class HomeController(
             )
         }
         scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) { api.getArticles(apiKey, "hot", "", page) }
-            }.onSuccess { result ->
-                val mapped = result.items.map { it.toHomeArticleUiModel() }
+            try {
+                val result = api.articles(page)
+                val mapped = result.rows.filterNot { it.pinned == true }.map { it.toHomeArticleUiModel() }
                 _state.update {
                     it.copy(
                         recommendedArticles = if (append) {
@@ -277,16 +232,18 @@ internal class HomeController(
                         } else {
                             mapped
                         },
-                        recommendedNextPage = result.nextPage,
+                        recommendedNextPage = result.page + 1,
                         recommendedHasMore = result.hasMore,
                         isLoadingRecommended = false,
                         isLoadingRecommendedMore = false,
                     )
                 }
-            }.onFailure {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 _state.update { state ->
                     state.copy(
-                        recommendedError = it.message ?: "加载推荐帖子失败",
+                        recommendedError = homeFeedError(e, "加载推荐帖子失败"),
                         isLoadingRecommended = false,
                         isLoadingRecommendedMore = false,
                     )
@@ -297,7 +254,7 @@ internal class HomeController(
 
     private fun loadQuote() {
         scope.launch {
-            val quote = fetchHomeQuote().getOrDefault(HomeQuoteFallback)
+            val quote = fetchHomeQuote()
             _state.update { it.copy(quoteText = quote) }
         }
     }
@@ -324,7 +281,7 @@ internal class HomeController(
         _effects.tryEmit(effect)
     }
 
-    private suspend fun fetchHomeQuote(): Result<String> = withContext(Dispatchers.IO) {
+    private suspend fun fetchHomeQuote(): String = withContext(Dispatchers.IO) {
         runCatching {
             val connection = (URL("https://api.mu-jie.cc/stray-birds/range?type=json").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -337,6 +294,6 @@ internal class HomeController(
             } finally {
                 connection.disconnect()
             }
-        }
+        }.getOrDefault(HomeQuoteFallback)
     }
 }

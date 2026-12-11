@@ -1,38 +1,42 @@
 [package]
 name = "fishpi-sdk"
-version = "1.1.1"
+version = "2.0.0-alpha.1"
 edition = "2024"
 authors = ["KwdeTfpv"]
-description = "A Rust SDK for interacting with the FishPi community API"
+description = "Async Rust client for the FishPi V3 API"
 license = "MIT"
 repository = "https://github.com/KwdeTfpv/fishpi-rust-sdk"
 homepage = "https://github.com/KwdeTfpv/fishpi-rust-sdk"
-keywords = ["fishpiapi", "fishpisdk", "fishpi", "fishpi-community"]
+keywords = ["fishpi", "fishpi-community"]
 categories = ["api-bindings", "web-programming"]
-readme = "README.md"
+autobins = false
+autoexamples = false
+readme = false
 include = [
-    "/src/lib.rs",
-    "/src/ids.rs",
-    "/src/ws.rs",
-    "/src/client/**/*.rs",
-    "/src/domain/**/*.rs",
-    "/src/wire/**/*.rs",
-    "/src/model/**/*.rs",
-    "/src/utils/**/*.rs",
-    "/README.md",
-    "/LICENSE",
+    "/src/lib.rs", "/src/error.rs", "/src/transport.rs", "/src/auth.rs",
+    "/src/session.rs", "/src/session/**/*.rs", "/src/auth/**/*.rs", "/src/profile.rs",
+    "/src/admin/**/*.rs", "/src/idempotency.rs", "/src/resource.rs", "/src/client_downloads/**/*.rs",
+    "/src/chatroom/**/*.rs", "/src/community/**/*.rs", "/src/reactions.rs", "/src/editor.rs", "/src/enrollment/**/*.rs",
+    "/src/conversations/**/*.rs", "/src/notifications/**/*.rs", "/src/realtime/**/*.rs",
+    "/src/breezemoons/**/*.rs", "/src/reading/**/*.rs", "/src/content_actions/**/*.rs", "/LICENSE",
+    "/src/proof.rs", "/src/oauth/**/*.rs", "/src/app_login/**/*.rs",
+    "/src/uploads.rs", "/src/security/**/*.rs", "/src/account_settings/**/*.rs",
+    "/src/preferences/**/*.rs", "/src/emoji_library/**/*.rs", "/src/reporting.rs", "/src/repeater/**/*.rs", "/src/appearance/**/*.rs", "/src/membership/**/*.rs", "/src/game_directory/**/*.rs", "/src/professions/**/*.rs",
+    "/src/exports.rs", "/src/points/**/*.rs", "/src/identity_review/**/*.rs",
+    "/src/medals/**/*.rs", "/src/milestones/**/*.rs", "/src/relationships/**/*.rs", "/src/member_pages/**/*.rs",
+    "/src/authored_articles/**/*.rs", "/src/columns/**/*.rs", "/src/commenting/**/*.rs", "/src/drafts/**/*.rs",
 ]
 
 [dependencies]
-chrono = { version = "0.4.42", features = ["serde"] }
-futures-util = "0.3.31"
-lazy_static = "1.5.0"
+unicode-segmentation = "1.13.3"
+base64 = "0.22.1"
+ring = "0.17.14"
+cookie_store = { version = "0.22.1", default-features = false, features = ["serde"] }
 md5 = "0.8.0"
-reqwest = { version = "0.12.28", default-features = false, features = ["json","rustls-tls","multipart","cookies"]}
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls", "multipart", "stream"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.147"
 thiserror = "2.0.17"
-tokio = { version = "1.48.0", features = ["full"]}
-tokio-tungstenite = { version = "0.28.0", default-features = false, features = ["connect","rustls-tls-webpki-roots"]}
-tokio-util = "0.7.17"
-url = "2.5.7"
+tokio = { version = "1.48.0", features = ["sync", "net", "rt", "time", "macros", "io-util"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }

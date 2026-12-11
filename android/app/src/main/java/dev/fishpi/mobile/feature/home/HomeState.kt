@@ -1,7 +1,7 @@
 package dev.fishpi.mobile.feature.home
 
+import dev.fishpi.mobile.data.CheckinInfo
 import dev.fishpi.mobile.data.HomeWorkSettings
-import dev.fishpi.mobile.data.UserActivityView
 import dev.fishpi.mobile.feature.home.model.HomeArticleUiModel
 import dev.fishpi.mobile.feature.home.model.HomeWorkSettingsDraft
 import dev.fishpi.mobile.feature.home.model.toDraft
@@ -10,7 +10,7 @@ internal data class HomeState(
     val displayName: String = "",
     val noticeUnread: Long = 0,
     val quoteText: String = HomeQuoteFallback,
-    val activity: UserActivityView? = null,
+    val activity: CheckinInfo? = null,
     val livenessRewarded: Boolean? = null,
     val isRewarding: Boolean = false,
     val workSettings: HomeWorkSettings = HomeWorkSettings(),

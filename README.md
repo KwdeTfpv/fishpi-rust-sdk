@@ -1,107 +1,63 @@
 # FishPi Rust SDK
 
-[![Crates.io](https://img.shields.io/crates/v/fishpi-sdk.svg)](https://crates.io/crates/fishpi-sdk)
-[![Documentation](https://docs.rs/fishpi-sdk/badge.svg)](https://docs.rs/fishpi-sdk)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+本分支面向摸鱼派 V3 API。它是 `fishpi-sdk` 1.x 的不兼容重写：`FishPi` 持有站点与连接池，登录得到的 `Session` 才代表账号。两个账号用两个会话；不要在全局变量里切换 token。这里的调用方式适用于本地重写分支，不表示 crates.io 已发布这个版本。
 
-一个用于与摸鱼派社区 API 交互的 Rust SDK，提供用户管理、文章、聊天室、私聊、通知、清风明月、红包、评论、举报、日志、文件上传等功能的异步客户端。
-
-## 安装
-
-在 `Cargo.toml` 中添加：
+## 在本地使用
 
 ```toml
 [dependencies]
-fishpi-sdk = "1.1.1"
-tokio = { version = "1", features = ["full"] }
+fishpi-sdk = { path = "../rust-sdk" }
 ```
 
-或使用 Cargo：
-
-```bash
-cargo add fishpi-sdk
-```
-
-## 快速开始
-
-登录后按域调用，功能通过访问器组织（`client.user()`、`client.article()`、`client.chatroom()` 等）。
+将路径改为本机仓库根目录。在 Tokio 异步运行时内调用。下面的函数接收登录表单输入，读取当前账号名称，不保存密码或输出凭据：
 
 ```rust
-use fishpi_sdk::{FishPi, model::misc::LoginData};
+use fishpi_sdk::{Error, FishPi, LoginOutcome, PasswordLogin};
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 构造并登录，得到带鉴权的客户端（可 Clone，跨任务共享）
-    let login = LoginData::new("your_name_or_email", "your_password", None);
-    let fishpi = FishPi::builder().login(&login).await?;
+async fn load_account_name(
+    site: &FishPi,
+    name_or_email: &str,
+    password: &str,
+    mfa_code: Option<&str>,
+) -> Result<LoginOutcome, Error> {
+    let outcome = site.login(PasswordLogin {
+        name_or_email,
+        password,
+        mfa_code,
+        device_id: None,
+    }).await?;
+    if let LoginOutcome::Authenticated(session) = &outcome {
+        let me = session.profile().current().await?;
+        println!("已登录：{}", me.user_name);
+    }
+    Ok(outcome)
+}
+```
 
-    // 用户域
-    let me = fishpi.user().info().await?;
-    println!("你好, {}", me.display_name());
+用 `FishPi::new()?` 创建站点。第一次提交时令 `mfa_code` 为 `None`；若得到 `LoginOutcome::MfaRequired`，向本人请求验证码，再随表单提交。OAuth/PKCE 与官方扫码是另外两种授权流程，不是密码登录的前置步骤。
 
-    // 发一条清风明月
-    fishpi.breezemoon().send("摸鱼中").await?;
+## 按用户动作调用
 
+```rust
+use fishpi_sdk::{Error, Session, notifications::{NotificationQuery, ReadStatus}};
+
+async fn inbox(session: &Session) -> Result<(), Error> {
+    let mut query = NotificationQuery::default().with_page(1, 20)?;
+    query.status = ReadStatus::Unread;
+    let page = session.notifications().list(query).await?;
+    let counts = session.notifications().unread_count().await?;
+    println!("本页 {} 条，未读共 {} 条", page.list.len(), counts.total);
     Ok(())
 }
 ```
 
-### 聊天室（WebSocket 长连接）
+读取通知不会标为已读。其他领域同理：读取聊天室历史、获取文章内容、保存草稿和发布文章是不同的操作。SDK 不提供可以任意指定 URL、凭据及 JSON 的业务代理。
 
-```rust
-use fishpi_sdk::{FishPi, model::misc::LoginData};
+- **续期与退出**：`Session` 的克隆共享同一份轮换状态。只在当前进程使用时无需存储；要支持重启，宿主须提供支持原子比较交换、安全加密的 `WebsiteSessionStore` 或 `DelegatedSessionStore`。两类记录不能混存。不要把记录写入日志、普通偏好或配置文件。
+- **写操作**：需要幂等键的动作显式接收 `IdempotencyKey`。一笔逻辑操作保留原键和相同参数；遇到超时、确认提示或状态冲突，不要自动换键重发。与积分有关的业务尤其应区分原交易回执与当前状态。
+- **实时**：`session.subscribe(Channel::…)` 订阅一个频道。`Ready`、`Reconnecting`、`Reconcile` 和领域事件含义不同。连接恢复或事件溢出时，用同账号的 `Subscription::reconcile` 读取当前视图；WebSocket 不是历史数据库。离开场景时取消或释放订阅。
+- **权限与错误**：以服务器的实际授权为准。`Error::Api` 携带状态、业务码和可用的重试时间；`SessionExpired`、网络失败、协议错误和凭据存储失败应分别处理。管理权限快照不代替鉴权。
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let login = LoginData::new("your_name_or_email", "your_password", None);
-    let fishpi = FishPi::builder().login(&login).await?;
-
-    // 建立聊天室连接，返回独立句柄
-    let conn = fishpi.chatroom().connect().await?;
-
-    // 监听消息（直接拿到具体类型，无需 match）
-    conn.on_msg(|msg| {
-        println!("消息: {}", msg.content);
-    }).await;
-
-    // 发送消息走 REST
-    fishpi.chatroom().send("Hello!").await?;
-
-    Ok(())
-}
-```
-
-## 域访问器
-
-登录后所有功能按域组织，`fishpi.<域>()` 返回该域的访问器，方法挂在其上。
-
-| 访问器 | 功能 |
-|---|---|
-| `fishpi.user()` | 账户信息、他人资料、积分、常用表情、活跃度、签到、转账、关注/取关、勋章、改头像/资料、用户名联想、最近注册、VIP 信息 |
-| `fishpi.article()` | 发帖/改帖、列表、详情、Markdown 原文、草稿增删查、投票、感谢、收藏、关注、打赏、在线人数；`connect()` 建立文章频道长连接 |
-| `fishpi.comment()` | 发布、更新、投票、感谢、删除评论 |
-| `fishpi.chatroom()` | 发消息、历史、附近消息、撤回、弹幕、弹幕花费、禁言列表、消息原文、设置话题；`connect()` 建立聊天室长连接 |
-| `fishpi.chat()` | 私聊会话列表、历史、标记已读、未读、撤回；`connect(user)` 建立私聊/系统通知长连接 |
-| `fishpi.notice()` | 未读数、通知列表、标记已读、全部已读；`connect()` 建立通知长连接 |
-| `fishpi.emoji()` | 表情分组与表情项的增删改查 |
-| `fishpi.reaction()` | 给帖子/评论/聊天室消息贴表情 |
-| `fishpi.redpacket()` | 打开、发送红包 |
-| `fishpi.profession()` | 职业成长：查询/设置主职业、等级详情、经验记录、隐私配置、公开资料、排行榜 |
-| `fishpi.breezemoon()` | 清风明月列表、发送 |
-| `fishpi.finger(gold_key)` | 摸金手指（管理员，需金手指密钥）：勋章增删、背包、积分、活跃度、登录 IP |
-
-顶层方法（无需域，直接挂 `fishpi`）：`login`、`register`、`pre_register`、`verify`、`report`、`upload`、`log`。
-
-WebSocket 长连接（`chatroom`/`chat`/`notice`/`article` 的 `connect()`）返回独立句柄，通过 `on_*` 注册监听器，支持断开与重连。
-
-## API 文档
-
-完整文档请查看 [docs.rs](https://docs.rs/fishpi-sdk)。
-
-## 贡献
-
-欢迎提交 Issue 和 Pull Request。请确保代码通过 `cargo test` 和 `cargo clippy`。
-
-## 许可证
+协议说明：[摸鱼派 V3 中文参考](https://fishpi.cn/api-docs/v3-reference)。该页面可能需要登录。
 
 本项目采用 [MIT 许可证](LICENSE)。

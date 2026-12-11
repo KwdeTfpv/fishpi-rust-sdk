@@ -46,13 +46,6 @@ internal class ChatMarkdownRenderCache(
     }
 
     @Synchronized
-    fun trimToHalf() {
-        val targetEntries = (maxEntries / 2).coerceAtLeast(1)
-        val targetChars = (maxChars / 2).coerceAtLeast(1)
-        trimTo(targetEntries, targetChars)
-    }
-
-    @Synchronized
     fun clear() {
         entries.clear()
         totalChars = 0

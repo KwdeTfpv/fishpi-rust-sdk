@@ -15,7 +15,21 @@ data class ComposerAttachment(
     val uploaded: UploadedChatFile? = null,
     val error: String? = null,
     val referenced: Boolean = true,
-)
+    val progress: Int = -2,
+    val canRetry: Boolean = false,
+) {
+    val statusLabel: String get() = when {
+        status == AttachmentUpload.Status.Failed -> error ?: "上传失败"
+        status == AttachmentUpload.Status.Uploading -> when (progress) {
+            -2 -> "准备附件…"
+            -1 -> "获取票据…"
+            100 -> "等待服务端确认…"
+            else -> "上传 $progress%"
+        }
+        !referenced -> "未引用"
+        else -> "已上传"
+    }
+}
 
 data class ComposerAttachments(
     val items: List<ComposerAttachment> = emptyList(),
@@ -65,7 +79,7 @@ data class ComposerAttachments(
         if (items.isEmpty()) return this
         val next = items.map { item ->
             val upload = uploads[item.uploadId] ?: return@map item
-            item.copy(status = upload.status, uploaded = upload.uploaded, error = upload.error)
+            item.copy(status = upload.status, uploaded = upload.uploaded, error = upload.error, progress = upload.progress, canRetry = upload.canRetry)
         }
         return if (next == items) this else copy(items = next)
     }
@@ -78,10 +92,11 @@ data class ComposerAttachments(
     }
 
     fun resolve(text: String): String {
-        val markdown = items
-            .filter { it.referenced }
-            .mapNotNull { item -> item.uploaded?.markdown?.let { item.index to it } }
-            .toMap()
+        val markdown = items.filter { it.referenced }.associate { item ->
+            val receipt = item.uploaded?.markdown
+            check(item.status == AttachmentUpload.Status.Done && !receipt.isNullOrBlank()) { item.error ?: "附件尚未取得上传回执" }
+            item.index to receipt
+        }
         return resolveAttachmentPlaceholders(text, markdown)
     }
 }

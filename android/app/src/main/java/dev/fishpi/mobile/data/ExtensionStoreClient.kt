@@ -13,6 +13,11 @@ data class ExtensionStoreSession(
     val username: String,
 )
 
+class ExtensionStoreHttpException(
+    val status: Int,
+    message: String,
+) : IllegalStateException(message)
+
 data class ExtensionStoreItem(
     val id: Long,
     val name: String,
@@ -72,20 +77,6 @@ class ExtensionStoreClient private constructor(
         private const val MaxStoreContentBytes = 2 * 1024 * 1024
     }
 
-    fun getToken(apiKey: String): ExtensionStoreSession {
-        val data = requestJson(
-            method = "GET",
-            path = "/auth/getToken",
-            headers = mapOf("fishpi-key" to apiKey.trim()),
-        ).unwrapObject()
-        val user = data.optJSONObject("user") ?: JSONObject()
-        return ExtensionStoreSession(
-            accessToken = data.optString("access_token").ifBlank { error("鱼排扩展集市 Token 为空") },
-            userId = user.optString("id"),
-            username = user.optString("username"),
-        )
-    }
-
     fun getPublishedItems(
         search: String = "",
         type: String? = null,
@@ -102,6 +93,24 @@ class ExtensionStoreClient private constructor(
         }.joinToString("&")
         val data = requestJson("GET", "/items?$params").unwrapData()
         return parsePublishedPage(data)
+    }
+
+    fun exchangeToken(v3Token: String): ExtensionStoreSession {
+        val token = v3Token.trim()
+        require(token.isNotEmpty()) { "缺少摸鱼派 V3 访问令牌" }
+        val data = requestJson(
+            method = "GET",
+            path = "/auth/getToken",
+            headers = mapOf("fishpi-key-v3" to token),
+        ).unwrapData() as? JSONObject ?: error("鱼排扩展集市登录返回为空")
+        val accessToken = data.optString("access_token").ifBlank { data.optString("accessToken") }
+        if (accessToken.isBlank()) error("鱼排扩展集市登录未返回令牌")
+        val user = data.optJSONObject("user")
+        return ExtensionStoreSession(
+            accessToken = accessToken,
+            userId = user?.optString("id").orEmpty(),
+            username = user?.optString("username").orEmpty(),
+        )
     }
 
     private fun parsePublishedPage(data: Any?): ExtensionStorePage =
@@ -352,16 +361,14 @@ class ExtensionStoreClient private constructor(
             output.toByteArray()
         } ?: ByteArray(0)
         if (status !in 200..299) {
-            val message = bytes.toString(Charsets.UTF_8).ifBlank { responseMessage ?: "HTTP $status" }
-            error(message)
+            val raw = bytes.toString(Charsets.UTF_8)
+            val message = runCatching { JSONObject(raw).optString("msg") }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: raw.ifBlank { responseMessage ?: "HTTP $status" }
+            throw ExtensionStoreHttpException(status, message)
         }
         return bytes
-    }
-
-    private fun JSONObject.unwrapObject(): JSONObject {
-        val code = optInt("code", 0)
-        if (code != 0) error(optString("msg").ifBlank { "鱼排扩展集市请求失败" })
-        return optJSONObject("data") ?: JSONObject()
     }
 
     private fun JSONObject.unwrapData(): Any? {

@@ -7,38 +7,35 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import android.content.Intent
-import androidx.compose.runtime.DisposableEffect
-import dev.fishpi.mobile.data.FishPiNative
+import androidx.core.view.WindowCompat
+import dev.fishpi.mobile.apphost.RebuildApp
 import dev.fishpi.mobile.realtime.PendingRealtimeNavigation
-import dev.fishpi.mobile.realtime.RealtimeNavTarget
+import dev.fishpi.mobile.realtime.NavigationReceipts
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        FishPiNative.setChatRoomClientType("Rust", BuildConfig.VERSION_NAME)
-        handleNavIntent(intent)
+        handleNavIntent(intent, restored = savedInstanceState != null)
 
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        var darkTheme = true
         setContent {
-            val darkMode = isSystemInDarkTheme()
-
-            DisposableEffect(darkMode) {
-                enableEdgeToEdge(
-                    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) {
-                        darkMode
-                    },
-                    navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) {
-                        darkMode
-                    },
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    window.isNavigationBarContrastEnforced = false
+            RebuildApp { dark ->
+                if (darkTheme != dark) {
+                    darkTheme = dark
+                    bars.isAppearanceLightStatusBars = !dark
+                    bars.isAppearanceLightNavigationBars = !dark
                 }
-                onDispose {}
             }
-
-            FishPiApp()
         }
     }
 
@@ -48,13 +45,8 @@ class MainActivity : ComponentActivity() {
         handleNavIntent(intent)
     }
 
-    private fun handleNavIntent(intent: Intent?) {
-        if (intent != null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
-            RealtimeNavTarget.clear(intent)
-            return
-        }
-        val target = RealtimeNavTarget.fromIntent(intent) ?: return
-        RealtimeNavTarget.clear(intent)
-        PendingRealtimeNavigation.submit(target)
+    private fun handleNavIntent(intent: Intent?, restored: Boolean = false) {
+        intent ?: return
+        runCatching { NavigationReceipts.read(this, intent, restored) }.getOrNull()?.let(PendingRealtimeNavigation::submit)
     }
 }

@@ -1,6 +1,13 @@
 package dev.fishpi.mobile.realtime
 
 import android.content.Context
+import dev.fishpi.mobile.data.account.AccountRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import dev.fishpi.mobile.data.SessionStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,44 +52,52 @@ object RealtimeLifecycleController {
     private val _status = MutableStateFlow(KeepAliveStatus.Stopped)
     val status: StateFlow<KeepAliveStatus> = _status.asStateFlow()
 
+    private val lifecycle = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     fun attach(context: Context) {
+        if (appContext != null) return
         appContext = context.applicationContext
-        RealtimeNetworkMonitor.register(context.applicationContext)
-    }
-
-    fun restoreSession(context: Context): RealtimeSession? {
-        val store = SessionStore(context)
-        val apiKey = store.getApiKey().trim()
-        if (apiKey.isBlank()) return null
-        val account = store.getAccounts().firstOrNull { it.apiKey == apiKey }
-        return RealtimeSession(apiKey, account?.userName.orEmpty())
-    }
-
-    fun onSession(next: RealtimeSession?) {
-        session = next
-        if (next == null) {
-            stopEverything()
-        } else {
-            RealtimeConnectionManager.start(next)
+        RealtimeNotifier.cancelKeepAliveRestoreNotice(context.applicationContext)
+        val repository = AccountRepository.get(context)
+        lifecycle.launch {
+            repository.accounts.map { it.current?.let { account -> RealtimeSession(account.handle, account.user.userName) } }
+                .distinctUntilChanged().collect { next ->
+                    if (session == next) return@collect
+                    session = next
+                    if (next == null) stopEverything()
+                    else if (foreground || keepAliveEnabled()) {
+                        runCatching { RealtimeConnectionManager.start(next) }
+                            .onFailure { _status.value = KeepAliveStatus.Error }
+                        reconcileService()
+                    } else RealtimeConnectionManager.stop()
+                }
         }
+        RealtimeNetworkMonitor.register(context.applicationContext)
     }
 
     fun onForeground(isForeground: Boolean) {
         foreground = isForeground
         val current = session
         if (isForeground) {
+            appContext?.let { RealtimeNotifier.cancelKeepAliveRestoreNotice(it) }
             if (current != null && !RealtimeConnectionManager.hasActiveChatHandle()) {
                 RealtimeConnectionManager.start(current)
-            }
-            val context = appContext
-            if (context != null && keepAliveEnabled() && (current != null || restoreSession(context) != null)) {
-                RealtimeNotifier.cancelKeepAliveRestoreNotice(context)
             }
         } else if (!keepAliveEnabled()) {
             RealtimeConnectionManager.stop()
         } else if (current != null && !RealtimeConnectionManager.hasActiveChatHandle()) {
             RealtimeConnectionManager.start(current)
         }
+        reconcileService()
+    }
+
+    fun ensure(handle: Long, userName: String) {
+        val next = RealtimeSession(handle, userName)
+        if (session == next && RealtimeConnectionManager.hasActiveChatHandle()) return
+        session = next
+        if (!foreground && !keepAliveEnabled()) return
+        runCatching { RealtimeConnectionManager.start(next) }
+            .onFailure { _status.value = KeepAliveStatus.Error }
         reconcileService()
     }
 
@@ -106,18 +121,13 @@ object RealtimeLifecycleController {
         serviceRunning = true
         _status.value = KeepAliveStatus.Running
         appContext?.let { RealtimeNotifier.cancelKeepAliveRestoreNotice(it) }
-        val current = session ?: restoreSession(appContext ?: return)
-        if (current != null) {
-            session = current
-            if (!RealtimeConnectionManager.hasActiveChatHandle()) {
-                RealtimeConnectionManager.start(current)
-            }
-        }
+        session?.let { if (!RealtimeConnectionManager.hasActiveChatHandle()) RealtimeConnectionManager.start(it) }
     }
 
     fun onServiceStopped(reason: KeepAliveStopReason) {
         serviceStarting = false
         serviceRunning = false
+        if (!foreground && reason != KeepAliveStopReason.User) RealtimeConnectionManager.stop()
         _status.value = when (reason) {
             KeepAliveStopReason.Timeout -> KeepAliveStatus.StoppedBySystem
             KeepAliveStopReason.NoSession -> KeepAliveStatus.NoSession
@@ -135,9 +145,11 @@ object RealtimeLifecycleController {
         }
     }
 
-    fun onNetworkAvailable() {
+    fun onNetworkAvailable() { lifecycle.launch { handleNetworkAvailable() } }
+
+    private fun handleNetworkAvailable() {
         val current = session ?: return
-        if (!foreground && !keepAliveEnabled()) return
+        if (!foreground && !(keepAliveEnabled() && serviceRunning)) return
         val now = System.currentTimeMillis()
         if (now - lastNetworkRestartAt < NETWORK_RESTART_INTERVAL_MS) return
         lastNetworkRestartAt = now
@@ -150,7 +162,7 @@ object RealtimeLifecycleController {
     private fun reconcileService() {
         val context = appContext ?: return
         if (foreground && !serviceRunning) return
-        val shouldRun = keepAliveEnabled() && (session != null || restoreSession(context) != null)
+        val shouldRun = keepAliveEnabled() && session != null
         if (!shouldRun) {
             RealtimeNotifier.cancelKeepAliveRestoreNotice(context)
             if (serviceRunning) {

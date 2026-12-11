@@ -13,6 +13,7 @@ class PluginStreamCell {
 
     fun append(delta: String) {
         if (delta.isEmpty()) return
+        require(text.length + delta.length <= 32768) { "流文本超过限制" }
         text += delta
     }
 

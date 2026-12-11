@@ -5,9 +5,6 @@ import androidx.compose.ui.graphics.Color
 // ── Legacy accent aliases ───────────────────────────────────
 // Names are kept for compatibility with older UI files, but the color is no longer orange.
 internal val FishPiBrandOrange = Color(0xFF3E9D75)
-internal val FishPiOrange = FishPiBrandOrange
-internal val FishPiOrangePressed = Color(0xFF2F7F5E)
-internal val FishPiOrangeSoft = Color(0x263E9D75)
 internal val FishPiErrorRed = Color(0xFFC0392B)
 
 // ── Material 3 Tonal Palette: Primary (Green #3E9D75) ───────

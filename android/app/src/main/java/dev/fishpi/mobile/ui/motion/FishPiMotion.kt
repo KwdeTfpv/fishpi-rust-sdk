@@ -33,21 +33,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 
-/**
- * 全局动画令牌 + 点击反馈的唯一入口。
- */
 object FishPiMotion {
     const val durationFast = 120
     const val durationMedium = 180
     const val durationSlow = 240
 
-    // 缓动曲线。
     val easingStandard: Easing = FastOutSlowInEasing
     val easingDecelerate: Easing = LinearOutSlowInEasing // 入场：快进慢出
     val easingAccelerate: Easing = FastOutLinearInEasing // 出场：慢进快出
     val easingPress: Easing = CubicBezierEasing(0.2f, 0f, 0.2f, 1f)
 
-    // 便捷 tween spec。
     fun <T> tweenFast(easing: Easing = easingStandard): FiniteAnimationSpec<T> =
         tween(durationMillis = durationFast, easing = easing)
 
@@ -57,45 +52,31 @@ object FishPiMotion {
     fun <T> tweenSlow(easing: Easing = easingStandard): FiniteAnimationSpec<T> =
         tween(durationMillis = durationSlow, easing = easing)
 
-    // ---- 浮层 / BottomSheet 进出场（供 AnimatedVisibility 使用） ----
 
-    /** 通用浮层进场：淡入 + 轻微放大（0.98→1）。 */
     val enterOverlay: EnterTransition =
         fadeIn(tweenMedium(easingDecelerate)) +
             scaleIn(initialScale = 0.98f, animationSpec = tweenMedium(easingDecelerate))
 
-    /** 通用浮层出场：淡出 + 轻微缩小。 */
     val exitOverlay: ExitTransition =
         fadeOut(tweenFast(easingAccelerate)) +
             scaleOut(targetScale = 0.98f, animationSpec = tweenFast(easingAccelerate))
 
-    /** 底部面板进场：底部滑入 + 淡入。 */
     val enterBottomSheet: EnterTransition =
         slideInVertically(tweenMedium(easingDecelerate)) { it } +
             fadeIn(tweenMedium(easingDecelerate))
 
-    /** 底部面板出场：向底部滑出 + 淡出。 */
     val exitBottomSheet: ExitTransition =
         slideOutVertically(tweenFast(easingAccelerate)) { it } +
             fadeOut(tweenFast(easingAccelerate))
 
-    /** 详情页推入（右侧滑入 + 淡入） */
     val enterPush: EnterTransition =
         slideInHorizontally(tweenMedium(easingDecelerate)) { it } +
             fadeIn(tweenMedium(easingDecelerate))
 
-    /** 详情页推出（向右滑出 + 淡出）。 */
     val exitPush: ExitTransition =
         slideOutHorizontally(tweenFast(easingAccelerate)) { it } +
             fadeOut(tweenFast(easingAccelerate))
 
-    /**
-     * 列表 ↔ 详情二选一切换，供 `AnimatedContent.transitionSpec` 使用。
-     *
-     * [enteringDetail] = true 表示正在进入详情（列表→详情）：新页（详情）从右滑入，
-     *
-     * 用 zIndex 让详情始终压在列表之上，避免退场时详情被列表盖住。
-     */
     fun pushTransform(enteringDetail: Boolean): ContentTransform =
         if (enteringDetail) {
             (slideInHorizontally(tweenMedium(easingDecelerate)) { it } + fadeIn(tweenMedium(easingDecelerate)))
@@ -112,14 +93,6 @@ object FishPiMotion {
         }
 }
 
-/**
- * 点击反馈的唯一来源：涟漪 + 轻按压缩放。
- *
- * 形态约定：
- * - 全宽行 / 卡片：`pressScale = 1f`（只涟漪不缩放，防布局跳动）。
- * - 小圆 / 图标按钮：`rippleBounded = false`。
- * - chip / pill：默认 0.97f + bounded ripple。
- */
 fun Modifier.fishClickable(
     enabled: Boolean = true,
     role: Role? = null,
@@ -157,7 +130,6 @@ fun Modifier.fishClickable(
         )
 }
 
-/** 带长按的变体（供 article 消息块等 combinedClickable 场景用）。 */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun Modifier.fishCombinedClickable(
     enabled: Boolean = true,

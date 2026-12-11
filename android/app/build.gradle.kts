@@ -168,20 +168,20 @@ val copyRustArm64 = tasks.register<Copy>("copyRustArm64") {
 }
 
 val checkUiContract = tasks.register("checkUiContract") {
-    val featureRoot = layout.projectDirectory.dir("src/main/java/dev/fishpi/mobile/feature").asFile
-    inputs.dir(featureRoot)
+    val sourceRoot = layout.projectDirectory.dir("src/main/java/dev/fishpi/mobile").asFile
+    val featureRoot = sourceRoot.resolve("feature")
+    val rebuildRoots = listOf("article", "auth", "content", "feed", "feedback", "kit", "looks", "market", "me", "nav", "notice", "plugins", "posts", "preferences", "privatechat", "room", "shell", "skins").map { sourceRoot.resolve("ui/$it") }
+    inputs.files(listOf(featureRoot) + rebuildRoots)
     doLast {
         val forbiddenImports = listOf(
             "dev.fishpi.mobile.data.",
             "dev.fishpi.mobile.plugin.",
             "android.content.SharedPreferences",
         )
-        val violations = featureRoot.walkTopDown()
-            .filter { file ->
-                file.isFile &&
-                    file.extension == "kt" &&
-                    file.path.contains("${File.separator}ui${File.separator}")
-            }
+        val legacyUi = featureRoot.walkTopDown().filter { it.path.contains("${File.separator}ui${File.separator}") }
+        val rebuildUi = rebuildRoots.asSequence().flatMap { it.walkTopDown() }
+        val violations = (legacyUi + rebuildUi)
+            .filter { it.isFile && it.extension == "kt" }
             .flatMap { file ->
                 file.readLines().withIndex()
                     .filter { (_, line) ->
@@ -189,13 +189,13 @@ val checkUiContract = tasks.register("checkUiContract") {
                         trimmed.startsWith("import ") && forbiddenImports.any { trimmed.contains(it) }
                     }
                     .map { (index, line) ->
-                        "${file.relativeTo(featureRoot).path}:${index + 1}: ${line.trim()}"
+                        "${file.relativeTo(sourceRoot).path}:${index + 1}: ${line.trim()}"
                     }
             }
             .toList()
         if (violations.isNotEmpty()) {
             throw org.gradle.api.GradleException(
-                "feature/**/ui must not import data/plugin/SharedPreferences:\n" +
+                "UI must not import data/plugin/SharedPreferences:\n" +
                     violations.joinToString("\n"),
             )
         }
@@ -208,6 +208,7 @@ tasks.named("preBuild") {
 
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
+    implementation("androidx.javascriptengine:javascriptengine:1.0.0-alpha07")
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.recyclerview)
     implementation(libs.androidx.activity.compose)
@@ -238,5 +239,6 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.mlkit.barcode.scanning)
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation(libs.junit)
 }

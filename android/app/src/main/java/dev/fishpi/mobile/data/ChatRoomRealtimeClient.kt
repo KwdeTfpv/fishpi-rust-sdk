@@ -1,192 +1,68 @@
 package dev.fishpi.mobile.data
 
-internal class ChatRoomRealtimeClient : NativeRealtimeClient() {
+import dev.fishpi.mobile.realtime.ChatRoomEvent
+import dev.fishpi.mobile.realtime.ChatRoomSnapshot
+import org.json.JSONObject
 
-    fun connect(
-        apiKey: String,
-        selfUsername: String,
-        onMessage: (ChatRoomMessage) -> Unit,
-        onRevoke: (String) -> Unit,
-        onReaction: (ChatReactionUpdate) -> Unit,
-        onRedPacketStatus: (RedPacketStatusUpdate) -> Unit,
-        onOnline: (Int, String, List<ChatOnlineUser>) -> Unit,
-        onDiscussChanged: (String) -> Unit,
-        onNodeChanged: (String) -> Unit,
-        onStatus: (String) -> Unit,
-    ) {
-        connectInternal(
-            connectingStatus = "正在连接聊天室...",
-            failedStatus = "聊天室连接失败",
-            onStatus = onStatus,
-        ) {
-            val callback = NativeCallback(
-                mainHandler = mainHandler,
-                onMessage = onMessage,
-                onRevoke = onRevoke,
-                onReaction = onReaction,
-                onRedPacketStatus = onRedPacketStatus,
-                onOnline = onOnline,
-                onDiscussChanged = onDiscussChanged,
-                onNodeChanged = onNodeChanged,
-                onStatus = onStatus,
-            )
-            FishPiNative.connectChatRoom(apiKey, selfUsername, callback)
-        }
+internal class ChatRoomRealtimeClient : SessionStream(1) {
+    private val ids = compareBy<ChatRoomMessage>({ it.oId.trimStart('0').length }, { it.oId.trimStart('0') })
+    private val seen = LinkedHashSet<String>()
+    private fun remember(key: String): Boolean {
+        if (!seen.add(key)) return false
+        if (seen.size > 512) seen.remove(seen.first())
+        return true
     }
-
-    override fun disconnectNative(handle: Long) {
-        FishPiNative.disconnectChatRoom(handle)
-    }
-
-    fun pauseEvents() {
-        val handle = currentHandle()
-        if (handle != 0L) {
-            Thread {
-                FishPiNative.pauseChatRoomEvents(handle)
-            }.start()
-        }
-    }
-
-    fun resumeEvents() {
-        val handle = currentHandle()
-        if (handle != 0L) {
-            Thread {
-                FishPiNative.resumeChatRoomEvents(handle)
-            }.start()
-        }
-    }
-
-    fun reconnect(onStatus: (String) -> Unit) {
-        val handle = currentHandle()
-        if (handle == 0L) {
-            onStatus("聊天室未连接")
-            return
-        }
-        onStatus("聊天室正在重连...")
-        Thread {
-            val ok = FishPiNative.reconnectChatRoom(handle)
-            mainHandler.post {
-                onStatus(if (ok) "聊天室连接已恢复" else "聊天室重连失败")
+    fun head(old: ChatRoomSnapshot, data: JSONObject, version: Long): ChatRoomSnapshot = roster(old, data).copy(
+        messages = data.streamRows { it.toChatRoomMessage() }.distinctBy { it.oId }.sortedWith(ids),
+        topic = data.getString("topic"), hasMore = data.getBoolean("hasMore"), nextBefore = data.streamText("nextBefore"),
+        initialized = true, version = version, refreshing = false, error = null,
+    )
+    fun roster(old: ChatRoomSnapshot, data: JSONObject) = old.copy(
+        onlineCount = data.getInt("onlineCount"), onlineUsers = data.streamRows("onlineUsers") { ChatOnlineUser(it.getString("name"), it.getString("avatar"), it.getString("id")) },
+        nodesComplete = data.getBoolean("nodesComplete"), nodesSampledAt = data.getLong("sampledAt"), moreUsers = data.getBoolean("moreUsers"),
+    )
+    fun event(frame: JSONObject): ChatRoomEvent? {
+        val type = frame.getString("type")
+        val revision = frame.streamText("revision").orEmpty()
+        val id = frame.streamText("id") ?: frame.optJSONObject("message")?.getString("oId").orEmpty()
+        if (!remember("$type:$id:$revision")) return null
+        return when (type) {
+            "message" -> ChatRoomEvent.Message(frame.getJSONObject("message").toChatRoomMessage(), frame.getBoolean("created"), revision)
+            "delete" -> ChatRoomEvent.Revoke(id, revision)
+            "reaction" -> {
+                val r = frame.optJSONObject("state")
+                ChatRoomEvent.Reaction(ChatReactionUpdate(id,r?.getJSONArray("summary").toReactionSummaryList(),r?.getString("currentUserReaction").orEmpty(),
+                    targetType = r?.getString("targetType").orEmpty(), groupType = r?.getString("groupType").orEmpty(), dataJson = r?.toString().orEmpty()), revision, r == null)
             }
-        }.start()
+            "claim" -> ChatRoomEvent.RedPacketStatus(RedPacketStatusUpdate(frame.getString("packetId"),frame.getLong("count"),frame.getLong("got"),frame.getString("sender")),
+                id, frame.getLong("createdAt"), frame.getString("actor"), frame.getString("actorId"))
+            "barrage" -> ChatRoomEvent.Barrage(frame.getJSONObject("message").toChatRoomMessage())
+            "presence" -> ChatRoomEvent.Presence(id, frame.getString("text"),frame.getString("username"),frame.streamText("avatarUrl"),
+                frame.getBoolean("joined"), frame.getLong("createdAt"), frame.streamText("mountId"), frame.takeUnless { it.isNull("mountVersion") }?.getLong("mountVersion"))
+            "topic" -> ChatRoomEvent.DiscussChanged(frame.getString("topic"),revision)
+            else -> error("未知聊天室事件")
+        }
     }
-
-    fun hasActiveHandle(): Boolean = currentHandle() != 0L
-
-    private class NativeCallback(
-        mainHandler: android.os.Handler,
-        private val onMessage: (ChatRoomMessage) -> Unit,
-        private val onRevoke: (String) -> Unit,
-        private val onReaction: (ChatReactionUpdate) -> Unit,
-        private val onRedPacketStatus: (RedPacketStatusUpdate) -> Unit,
-        private val onOnline: (Int, String, List<ChatOnlineUser>) -> Unit,
-        private val onDiscussChanged: (String) -> Unit,
-        private val onNodeChanged: (String) -> Unit,
-        private val onStatus: (String) -> Unit,
-    ) {
-        private val dispatcher = RealtimeEventDispatcher(mainHandler, onStatus)
-        private val customSeq = java.util.concurrent.atomic.AtomicLong(0L)
-
-        @Suppress("unused")
-        fun onEvent(payload: String) {
-            dispatcher.dispatch(payload) { event, type ->
-                when (type) {
-                    "message" -> {
-                        val item = event.optJSONObject("message") ?: return@dispatch
-                        val message = item.toChatRoomMessage()
-                        post { onMessage(message) }
-                    }
-                    "online" -> {
-                        val count = event.optInt("onlineCount", 0)
-                        val topic = event.optString("discussing")
-                        val users = event.optJSONArray("users").toOnlineUserList()
-                        post { onOnline(count, topic, users) }
-                    }
-                    "discussChanged" -> {
-                        val topic = event.optString("topic")
-                        post { onDiscussChanged(topic) }
-                    }
-                    "node" -> {
-                        val name = event.optString("name")
-                        if (name.isNotBlank()) {
-                            post { onNodeChanged(name) }
-                        }
-                    }
-                    "revoke" -> {
-                        val id = event.optString("id")
-                        post {
-                            if (id.isNotBlank()) {
-                                onRevoke(id)
-                            }
-                        }
-                    }
-                    "redPacketStatus" -> {
-                        val id = event.optRealtimeMessageId()
-                        if (id.isNotBlank()) {
-                            val update = RedPacketStatusUpdate(
-                                messageId = id,
-                                count = event.optLong("count"),
-                                got = event.optLong("got"),
-                                whoGive = event.optString("whoGive"),
-                            )
-                            post { onRedPacketStatus(update) }
-                        }
-                    }
-                    "chatReaction" -> {
-                        val id = event.optRealtimeMessageId()
-                        if (id.isNotBlank()) {
-                            val update = ChatReactionUpdate(
-                                messageId = id,
-                                summary = event.optJSONArray("reactionSummary").toReactionSummaryList(),
-                                actorReaction = event.optString("actorReaction"),
-                                actorUserId = event.optString("actorUserId"),
-                                targetType = event.optString("targetType"),
-                                groupType = event.optString("groupType"),
-                                dataJson = event.opt("data")?.toString().orEmpty(),
-                            )
-                            post { onReaction(update) }
-                        }
-                    }
-                    "custom" -> {
-                        val message = event.optString("message")
-                        if (message.isNotBlank()) {
-                            val systemMessage = ChatRoomMessage(
-                                oId = "custom:${System.currentTimeMillis()}:${customSeq.incrementAndGet()}",
-                                userName = "",
-                                userNickname = "",
-                                content = message,
-                                time = "",
-                                client = "system",
-                                contentKind = ChatContentKind.System,
-                            )
-                            post { onMessage(systemMessage) }
-                        }
-                    }
-                }
+    fun apply(old: ChatRoomSnapshot, e: ChatRoomEvent): ChatRoomSnapshot = when (e) {
+        is ChatRoomEvent.Message -> {
+            val exists = old.messages.any { it.oId == e.message.oId }
+            if (!old.initialized || !e.created && !exists) old else {
+                val rows = (old.messages.filterNot { it.oId == e.message.oId } + e.message).sortedWith(ids)
+                val overflow = rows.size > 50
+                val head = rows.takeLast(50)
+                old.copy(messages = head, hasMore = overflow || old.hasMore, nextBefore = if (overflow) head.first().oId else old.nextBefore)
             }
         }
-    }
-}
-
-private fun org.json.JSONArray?.toOnlineUserList(): List<ChatOnlineUser> {
-    if (this == null) return emptyList()
-    return buildList {
-        for (index in 0 until length()) {
-            val item = opt(index)
-            when (item) {
-                is org.json.JSONObject -> {
-                    val username = item.optString("userName").trim()
-                    if (username.isNotBlank()) {
-                        add(ChatOnlineUser(userName = username, avatarUrl = item.optString("avatar").trim()))
-                    }
-                }
-                else -> {
-                    val username = optString(index).trim()
-                    if (username.isNotBlank()) {
-                        add(ChatOnlineUser(userName = username))
-                    }
-                }
+        is ChatRoomEvent.Revoke -> old.copy(messages = old.messages.filterNot { it.oId == e.messageId })
+        is ChatRoomEvent.Reaction -> old.copy(messages = old.messages.map { if (it.oId != e.update.messageId) it else it.copy(reactionsUnavailable = e.unavailable, reactionSummary = e.update.summary, currentUserReaction = e.update.actorReaction) })
+        is ChatRoomEvent.RedPacketStatus -> old.copy(messages = old.messages.map { m ->
+            val p = m.redPacket
+            if (p == null || m.oId != e.update.messageId || e.update.got < p.got) m else {
+                val finished = e.update.count > 0 && e.update.got >= e.update.count
+                m.copy(redPacket = p.copy(got = e.update.got, count = e.update.count, finished = finished, openable = p.openable && !finished))
             }
-        }
+        })
+        is ChatRoomEvent.DiscussChanged -> old.copy(topic = e.topic)
+        is ChatRoomEvent.Barrage, is ChatRoomEvent.Presence -> old
     }
 }

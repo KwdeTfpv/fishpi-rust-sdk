@@ -1,5 +1,7 @@
 package dev.fishpi.mobile.ui.components
 
+import dev.fishpi.mobile.ui.kit.KitIcons
+
 import dev.fishpi.mobile.ui.theme.FishPiType
 import dev.fishpi.mobile.*
 import androidx.compose.foundation.background
@@ -21,8 +23,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,10 +44,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import dev.fishpi.mobile.data.FishPiUser
 import dev.fishpi.mobile.data.MedalView
-import dev.fishpi.mobile.ui.glass.LocalFishPiGlassBackdrop
-import dev.fishpi.mobile.ui.glass.fishPiGlassSurface
 import dev.fishpi.mobile.utils.toFishPiGeneratedBadgeOrNull
-import dev.fishpi.mobile.ui.glass.FishPiSurfaceTone
 
 internal enum class FishPiAvatarFallback {
     Text,
@@ -92,8 +89,8 @@ internal fun FishPiAvatar(
                     fontWeight = FontWeight.SemiBold,
                 )
                 FishPiAvatarFallback.Icon -> Icon(
-                    imageVector = Icons.Rounded.AccountCircle,
-                    contentDescription = null,
+                    imageVector = KitIcons.AccountCircle,
+                    contentDescription = contentDescription,
                     tint = fallbackTint,
                     modifier = Modifier.size(size * 0.66f),
                 )
@@ -119,18 +116,13 @@ internal fun FishPiAvatar(
 internal fun FishPiUserSummaryCard(
     user: FishPiUser,
     medals: List<MedalView>,
-    apiKey: String,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(FishPiTheme.radiusBox))
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
-                shape = RoundedCornerShape(FishPiTheme.radiusBox),
-                tone = FishPiSurfaceTone.Elevated,
-                borderWidth = FishPiTheme.borderWidth,
-            )
+            .background(FishPiTheme.surfaceElevated)
+            .border(FishPiTheme.borderWidth, FishPiTheme.outlineStrong, RoundedCornerShape(FishPiTheme.radiusBox))
             .padding(FishPiTheme.spacingSection),
         verticalArrangement = Arrangement.spacedBy(FishPiTheme.spacingSection),
     ) {
@@ -141,7 +133,7 @@ internal fun FishPiUserSummaryCard(
             FishPiAvatar(
                 avatarUrl = user.userAvatarUrl,
                 displayName = user.displayName,
-                contentDescription = "用户头像",
+                contentDescription = "${user.displayName} 的头像",
             )
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -187,7 +179,6 @@ internal fun FishPiUserSummaryCard(
         }
         FishPiMedalWallContent(
             medals = medals,
-            apiKey = apiKey,
             emptyText = user.role.ifBlank { "暂无可展示勋章" },
         )
     }
@@ -196,7 +187,6 @@ internal fun FishPiUserSummaryCard(
 @Composable
 private fun FishPiMedalWallContent(
     medals: List<MedalView>,
-    apiKey: String,
     emptyText: String,
 ) {
     Text(
@@ -213,7 +203,6 @@ private fun FishPiMedalWallContent(
     } else {
         FishPiMedalRow(
             medals = medals,
-            apiKey = apiKey,
             contentPadding = PaddingValues(end = 4.dp),
         )
     }
@@ -222,7 +211,6 @@ private fun FishPiMedalWallContent(
 @Composable
 private fun FishPiMedalRow(
     medals: List<MedalView>,
-    apiKey: String,
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     LazyRow(
@@ -232,8 +220,7 @@ private fun FishPiMedalRow(
         itemsIndexed(medals) { index, medal ->
             FishPiMedalBadge(
                 medal = medal,
-                apiKey = apiKey,
-                modifier = if (index == 0) Modifier else Modifier.fishPiOverlapStart(8.dp),
+                    modifier = if (index == 0) Modifier else Modifier.fishPiOverlapStart(8.dp),
             )
         }
     }
@@ -242,7 +229,6 @@ private fun FishPiMedalRow(
 @Composable
 internal fun FishPiMedalBadge(
     medal: MedalView,
-    apiKey: String,
     modifier: Modifier = Modifier,
     fillWidth: Boolean = false,
 ) {
@@ -358,12 +344,8 @@ internal fun FishPiProfileStatChip(label: String, value: String) {
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(FishPiTheme.radiusBox))
-            .fishPiGlassSurface(
-                backdrop = LocalFishPiGlassBackdrop.current,
-                shape = RoundedCornerShape(FishPiTheme.radiusBox),
-                tone = FishPiSurfaceTone.Base,
-                borderWidth = FishPiTheme.borderWidth,
-            )
+            .background(FishPiTheme.surfaceElevated)
+            .border(FishPiTheme.borderWidth, FishPiTheme.outlineStrong, RoundedCornerShape(FishPiTheme.radiusBox))
             .padding(
                 horizontal = FishPiTheme.spacingControl,
                 vertical = FishPiTheme.spacingControl * 0.75f,

@@ -336,16 +336,9 @@ internal class ChatManagedBubbleDrawable(
 
     private val palette = style.palette(dark)
     private val fillColor = if (own) palette.ownBackground else palette.background
-    private val radiusPx = style.radius * density
     private val borderPx = style.borderWidth * density
-    private val smallPx = 5f * density
     private val shadowColor = colorMix(palette.border, 0.27f, Color.TRANSPARENT)
-    private val memoLineColor = Color.argb(
-        (255 * 0.18f).roundToInt(),
-        Color.red(palette.border),
-        Color.green(palette.border),
-        Color.blue(palette.border),
-    )
+    private val memoLineColor = colorAlpha(palette.border, 0.18f)
     private val hasShape = style.shape != null
 
     private var boxWidth = 0f
@@ -370,11 +363,7 @@ internal class ChatManagedBubbleDrawable(
         when (shape) {
             null -> {
                 val inset = borderPx / 2f
-                val radii = if (own) {
-                    floatArrayOf(radiusPx, radiusPx, smallPx, smallPx, radiusPx, radiusPx, radiusPx, radiusPx)
-                } else {
-                    floatArrayOf(smallPx, smallPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx, radiusPx)
-                }
+                val radii = cornerRadii(5f, style.radius, !own, density)
                 contour.addRoundRect(
                     inset,
                     inset,
@@ -619,14 +608,16 @@ internal class ChatManagedBubbleDrawable(
                     ),
                     Path.Direction.CW,
                 )
-                leafFillPaint.shader = angleGradient(
+                leafFillPaint.shader = angleLinearGradient(
+                    centerX = size / 2f,
+                    centerY = size / 2f,
                     width = size,
                     height = size,
-                    degrees = 144f,
+                    angleDegrees = 144f,
                     colors = intArrayOf(
-                        alphaOf(palette.ink, 0.23f),
+                        colorAlpha(palette.ink, 0.23f),
                         palette.ink,
-                        alphaOf(palette.ink, 0.23f),
+                        colorAlpha(palette.ink, 0.23f),
                     ),
                     positions = floatArrayOf(0.47f, 0.48f, 0.56f),
                 )
@@ -647,8 +638,8 @@ internal class ChatManagedBubbleDrawable(
                     radiusX = size * 5f / 15f,
                     radiusY = size * 5f / 15f,
                     colors = intArrayOf(
-                        alphaOf(palette.ink, 0.46f),
-                        alphaOf(palette.ink, 0.46f),
+                        colorAlpha(palette.ink, 0.46f),
+                        colorAlpha(palette.ink, 0.46f),
                         palette.ink,
                         palette.ink,
                         Color.TRANSPARENT,
@@ -710,36 +701,6 @@ internal class ChatManagedBubbleDrawable(
         return shader
     }
 
-    private fun angleGradient(
-        width: Float,
-        height: Float,
-        degrees: Float,
-        colors: IntArray,
-        positions: FloatArray,
-    ): Shader {
-        val radians = Math.toRadians(degrees.toDouble())
-        val dx = Math.sin(radians).toFloat()
-        val dy = -Math.cos(radians).toFloat()
-        val length = kotlin.math.abs(width * dx) + kotlin.math.abs(height * dy)
-        val centerX = width / 2f
-        val centerY = height / 2f
-        return LinearGradient(
-            centerX - dx * length / 2f,
-            centerY - dy * length / 2f,
-            centerX + dx * length / 2f,
-            centerY + dy * length / 2f,
-            colors,
-            positions,
-            Shader.TileMode.CLAMP,
-        )
-    }
-
-    private fun alphaOf(color: Int, fraction: Float): Int = Color.argb(
-        (Color.alpha(color) * fraction).roundToInt(),
-        Color.red(color),
-        Color.green(color),
-        Color.blue(color),
-    )
     override fun setAlpha(alpha: Int) {
         fillPaint.alpha = alpha
     }

@@ -55,13 +55,12 @@ internal fun ChatRoomMessage.repeatableDraftContent(includeImageFallback: Boolea
 internal fun ChatRoomMessage.canBeRevokedBy(
     session: AppSession,
     revoked: Boolean = false,
-    allowRevokeOthers: Boolean = session.user.canRevokeOthers,
-    excludeRedPacket: Boolean = true,
+    others: Boolean = false,
 ): Boolean {
-    if (revoked || oId.isBlank() || (excludeRedPacket && contentKind == ChatContentKind.RedPacket)) {
+    if (unavailable || revoked || oId.isBlank() || !oId.all(Char::isDigit) || contentKind == ChatContentKind.RedPacket) {
         return false
     }
-    return userName.equals(session.user.userName, ignoreCase = true) || allowRevokeOthers
+    return authorId == session.user.userId || (others && session.user.canRevokeOthers)
 }
 
 internal fun messageTimeSeparator(previous: ChatRoomMessage?, current: ChatRoomMessage): String? {

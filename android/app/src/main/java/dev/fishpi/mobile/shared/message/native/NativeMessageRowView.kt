@@ -81,13 +81,14 @@ internal class NativeMessageRowView(
     fun bindAuthor(label: String) {
         authorLine.removeAllViews()
         authorLine.layoutParams = LayoutParams(
-            dp(theme.authorLineWidthDp),
+            ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply {
             topMargin = dp(theme.authorLineTopMarginDp)
         }
         authorLine.gravity = Gravity.CENTER_VERTICAL or (if (mine) Gravity.END else Gravity.START)
         authorLine.setPadding(0, 0, 0, 0)
+        authorName.maxWidth = contentWidthPx(this, theme.contentWidthFraction)
         authorName.text = label
         authorName.setTextColor(theme.authorName)
         authorName.textSize = theme.authorNameTextSizeSp
