@@ -24,6 +24,7 @@ import dev.fishpi.mobile.BuildConfig
 import dev.fishpi.mobile.compat.routes.LegacyRouteBindings
 import dev.fishpi.mobile.compat.room.RoomFilters
 import dev.fishpi.mobile.data.SessionStore
+import dev.fishpi.mobile.data.SwipeQuote
 import dev.fishpi.mobile.data.UpdateChannel
 import dev.fishpi.mobile.ui.kit.*
 import dev.fishpi.mobile.ui.nav.Destination
@@ -36,6 +37,7 @@ internal fun SettingsRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, on
     var filters by rememberSaveable { mutableStateOf(false) }
     var logout by rememberSaveable { mutableStateOf(false) }
     val chat = bindings.chatFilters
+    var triggerDp by remember(chat.swipeQuoteTriggerDp) { mutableIntStateOf(chat.swipeQuoteTriggerDp) }
     if (filters) {
         RoomFilters(chat, bindings.onSaveChatFilters) { filters = false }
         return
@@ -57,6 +59,30 @@ internal fun SettingsRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, on
             PrefLink("聊天过滤", "用户、关键词、前缀和正则表达式") { filters = true }
             PrefSwitch("显示聊天头像", chat.showAvatars) { bindings.onSaveChatFilters(chat.copy(showAvatars = it)) }
             PrefSwitch("按回车发送", chat.sendOnEnter) { bindings.onSaveChatFilters(chat.copy(sendOnEnter = it)) }
+            Text("滑动消息引用", style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+                SwipeQuoteOptions.forEach { option ->
+                    KitChip(option.second, chat.swipeQuote == option.first, onClick = {
+                        bindings.onSaveChatFilters(chat.copy(swipeQuote = option.first))
+                    })
+                }
+            }
+            Text(
+                "在聊天室里把消息框向左或向右滑动，即可引用这条消息。",
+                style = MaterialTheme.typography.bodySmall,
+                color = Kit.colors.muted,
+            )
+            if (chat.swipeQuote != SwipeQuote.Off) {
+                Text("触发距离：${triggerDp}dp", style = MaterialTheme.typography.bodySmall)
+                KitSlider(
+                    value = triggerDp.toDouble(),
+                    onValueChange = { triggerDp = it.toInt().coerceIn(24, 120) },
+                    valueRange = 24.0..120.0,
+                    onValueChangeFinished = {
+                        bindings.onSaveChatFilters(chat.copy(swipeQuoteTriggerDp = triggerDp))
+                    },
+                )
+            }
             PrefLink("通知设置") { onNavigate(Destination.NoticePreferences) }
         } }
         item { PrefGroup("外观与扩展") {
@@ -68,6 +94,11 @@ internal fun SettingsRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, on
 }
 
 private const val repository = "https://github.com/KwdeTfpv/fishpi-rust-sdk"
+private val SwipeQuoteOptions = listOf(
+    SwipeQuote.Off to "关闭",
+    SwipeQuote.Left to "左滑",
+    SwipeQuote.Right to "右滑",
+)
 private val credits = listOf(Triple("只有午安(Kirito)", "Kirito", "作者"), Triple("adlered", "adlered", "社区创始人 / 赞助"), Triple("csfwff", "csfwff", "社区创始人 / 赞助"), Triple("Yui", "Yui", "贡献者 / 赞助"), Triple("18", "18", "贡献者 / 赞助"), Triple("涛之雨(taozhiyu)", "taozhiyu", "贡献者 / 赞助"), Triple("开摆（8888）", "8888", "贡献者 / 赞助"))
 private data class UpdateRecord(val checked: Long, val result: String, val downloaded: Long, val downloadResult: String, val channel: UpdateChannel)
 private fun SessionStore.record() = UpdateRecord(getUpdateCheckAt(), getUpdateCheckResult(), getUpdateDownloadAt(), getUpdateDownloadResult(), getUpdateChannel())

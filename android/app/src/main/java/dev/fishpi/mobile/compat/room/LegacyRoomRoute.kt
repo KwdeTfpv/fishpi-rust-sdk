@@ -169,6 +169,10 @@ private class ChatRouteBridge(
     override val redPacketReceiversError get() = interactionState.redPacketReceiversError
     override val isUploadingAttachment get() = composerState.attachments.hasPendingUpload
     override val atCandidates get() = states.mentionCandidates.value
+    override val mentionAnchor get() = composerState.atAnchor
+    override val mentionQuery get() = composerState.atQuery
+    override val mentionLoading get() = composerState.atLoading
+    override val mentionError get() = composerState.atError
     override val packetRiskPrompt get() = interactionState.packetRiskPrompt
     override val redPacketResult get() = interactionState.redPacketResult
     override val redPacketResultSource get() = interactionState.redPacketResultSource

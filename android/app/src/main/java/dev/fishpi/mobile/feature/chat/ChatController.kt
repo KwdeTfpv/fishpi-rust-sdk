@@ -589,6 +589,8 @@ internal class ChatController(
                 atAnchor = null,
                 atQuery = null,
                 atCandidates = emptyList(),
+                atLoading = false,
+                atError = null,
             )
         }
         syncErrorFromLegacy()
@@ -911,17 +913,38 @@ internal class ChatController(
 
     private fun searchMention(anchor: Int?, query: String?) {
         mentionJob?.cancel()
-        _legacyComposerState.update { it.copy(atAnchor = anchor, atQuery = query, atCandidates = emptyList()) }
-        if (anchor == null || query.isNullOrBlank()) return
+        val active = anchor != null && !query.isNullOrBlank()
+        _legacyComposerState.update {
+            it.copy(
+                atAnchor = anchor,
+                atQuery = query,
+                atLoading = active,
+                atError = null,
+                atCandidates = if (active) it.atCandidates else emptyList(),
+            )
+        }
+        if (!active) return
         mentionJob = scope.launch {
             delay(220)
             try {
-                val users = RoomMessagesNative::mentions.read(sessionHandle, roomBody("prefix" to query)).getJSONArray("list").mapObjects { AtUserCandidate(it.getString("name"), it.optString("avatar")) }
-                _legacyComposerState.update { if (it.atQuery == query && it.atAnchor == anchor) it.copy(atCandidates = users) else it }
+                val users = RoomMessagesNative::mentions.read(sessionHandle, roomBody("prefix" to query))
+                    .getJSONArray("list")
+                    .mapObjects { AtUserCandidate(it.getString("name"), it.optString("avatar"), it.optString("nickname")) }
+                    .filter { it.userName.isNotBlank() }
+                    .distinctBy { it.userName }
+                _legacyComposerState.update {
+                    if (it.atQuery == query && it.atAnchor == anchor) it.copy(atCandidates = users, atLoading = false, atError = null) else it
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _legacyComposerState.update { it.copy(atCandidates = emptyList()) }
+                _legacyComposerState.update {
+                    if (it.atQuery == query && it.atAnchor == anchor) {
+                        it.copy(atCandidates = emptyList(), atLoading = false, atError = "搜索用户失败，请稍后重试")
+                    } else {
+                        it
+                    }
+                }
             }
         }
     }
@@ -1313,6 +1336,8 @@ internal data class ChatLegacyComposerState(
     val atAnchor: Int? = null,
     val atQuery: String? = null,
     val atCandidates: List<AtUserCandidate> = emptyList(),
+    val atLoading: Boolean = false,
+    val atError: String? = null,
     val error: String? = null,
 )
 

@@ -4,6 +4,7 @@ import android.view.MotionEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ import dev.fishpi.mobile.LocalFishPiThemeTokens
 import dev.fishpi.mobile.chatui.ChatMarkdownRenderCache
 import dev.fishpi.mobile.chatui.MarkwonChatRenderer
 import dev.fishpi.mobile.data.ChatRoomMessage
+import dev.fishpi.mobile.data.SwipeQuote
 import dev.fishpi.mobile.domain.article.LocalArticleLinkSummaries
 import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.shared.message.ChatListItem
@@ -48,6 +50,9 @@ internal fun RoomMessageList(
     onRepeatClick: (ChatRoomMessage) -> Unit, onVideoFullscreenClick: (String, PlaybackSession) -> Unit,
     onTapBlankArea: () -> Unit, controller: NativeMessageListController,
     scrollToBottomMinItems: Int = 0,
+    swipeQuote: SwipeQuote = SwipeQuote.Off,
+    swipeQuoteTriggerDp: Int = 56,
+    onSwipeQuote: ((ChatRoomMessage) -> Unit)? = null,
 ) {
     val layout = LocalHomeLayout.current
     val palette = LocalFishPiPalette.current
@@ -76,6 +81,18 @@ internal fun RoomMessageList(
             { packet(it) }, { a, b -> gesture(a, b) }, { a, b -> react(a, b) }, { repeatMessage(it) },
             { a, b -> video(a, b) }, findArticle = { summaries?.find(it) }), layout, theme)
     }
+    val swipeSetting by rememberUpdatedState(swipeQuote)
+    val swipeTriggerDp by rememberUpdatedState(swipeQuoteTriggerDp)
+    val quoteBySwipe by rememberUpdatedState(onSwipeQuote)
+    val swipeTouch = remember(controller) {
+        SwipeQuoteTouch({ rows.native.currentItems }) { item -> quoteBySwipe?.invoke(item.message) }
+    }
+    val swipeDecoration = remember(controller) { SwipeQuoteDecoration(swipeTouch) }
+    SideEffect {
+        swipeTouch.setting = swipeSetting
+        swipeTouch.triggerDp = swipeTriggerDp
+        swipeTouch.accentColor = theme.accent
+    }
     val edges by rememberUpdatedState<(RecyclerView) -> Unit> { view ->
         val lm = view.layoutManager as LinearLayoutManager
         val first = lm.findFirstVisibleItemPosition(); val last = lm.findLastVisibleItemPosition()
@@ -95,6 +112,8 @@ internal fun RoomMessageList(
             itemAnimator = null
             setItemViewCacheSize(12)
             adapter = rows
+            addOnItemTouchListener(swipeTouch)
+            addItemDecoration(swipeDecoration)
             controller.recyclerView = this
             controller.adapter = rows.native
             setOnTouchListener { _, event ->
@@ -149,6 +168,10 @@ internal fun RoomMessageList(
     })
     DisposableEffect(controller) {
         onDispose {
+            controller.recyclerView?.let {
+                it.removeOnItemTouchListener(swipeTouch)
+                it.removeItemDecoration(swipeDecoration)
+            }
             controller.recyclerView?.adapter = null
             controller.recyclerView = null
             controller.adapter = null

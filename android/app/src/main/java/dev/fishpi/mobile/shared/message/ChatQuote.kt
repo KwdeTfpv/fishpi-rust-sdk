@@ -1,6 +1,5 @@
 package dev.fishpi.mobile.shared.message
 
-import dev.fishpi.mobile.data.ChatMediaKind
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.utils.extractImageTokens
 import dev.fishpi.mobile.utils.normalizeWebUrl
@@ -86,7 +85,7 @@ private fun ChatRoomMessage.toQuoteParts(): QuoteParts {
 }
 
 private fun ChatRoomMessage.allQuoteImageUrls(): List<String> {
-    return mediaUrls(ChatMediaKind.Image)
+    return allRenderableImageUrls()
         .map(String::normalizeWebUrl)
         .filter(String::isNotBlank)
         .distinct()

@@ -74,8 +74,14 @@ internal fun RichContent(source: String, onOpenUser: (String) -> Unit, modifier:
             is ContentBlock.Body -> if (p.value.isNotBlank()) RichBody(p.value, markdown, open, textSize ?: MaterialTheme.typography.bodyMedium.fontSize)
             is ContentBlock.Asset -> if (p.video) VideoCard(p.label) { media.openVideo(p.src) } else {
                 val index = ordinal++
-                AsyncImage(model = p.src, imageLoader = rememberFishPiImageLoader(), contentDescription = p.label.ifBlank { "查看图片 ${index + 1}" },
-                    contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().aspectRatio(1.6f).clip(MaterialTheme.shapes.medium).clickable { media.open(images, index) })
+                val isGif = p.src.hasGifSuffix()
+                val preview = remember(p.src) { if (isGif) gifPreviewSource(p.src) else p.src }
+                Box(Modifier.fillMaxWidth().aspectRatio(1.6f).clip(MaterialTheme.shapes.medium).clickable { media.open(images, index) }) {
+                    AsyncImage(model = preview, imageLoader = rememberFishPiImageLoader(), contentDescription = p.label.ifBlank { "查看图片 ${index + 1}" },
+                        contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    if (isGif) Text("GIF", modifier = Modifier.align(Alignment.BottomEnd).padding(KitSpacing.xs).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 2.dp),
+                        color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
             }
         } }
     }
@@ -188,3 +194,7 @@ private fun RichBody(source: String, markdown: Boolean, open: (String) -> Unit, 
         },
     )
 }
+
+private fun String.hasGifSuffix(): Boolean = substringBefore('?').endsWith(".gif", ignoreCase = true)
+
+private fun gifPreviewSource(source: String): String = if ('?' in source) source else "$source?imageView2/2/w/1440/format/webp"

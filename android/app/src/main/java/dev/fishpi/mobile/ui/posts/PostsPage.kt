@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitBadge
 import dev.fishpi.mobile.ui.kit.KitCard
@@ -478,6 +479,7 @@ private fun PostFooter(article: PostSummary) {
         if (article.avatar.isNotBlank()) {
             AsyncImage(
                 model = article.avatar,
+                imageLoader = rememberFishPiImageLoader(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(16.dp).clip(CircleShape),

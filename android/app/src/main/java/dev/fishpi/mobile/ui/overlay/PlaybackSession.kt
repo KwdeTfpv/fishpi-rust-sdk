@@ -52,10 +52,18 @@ internal class PlaybackSession(context: Context) {
     fun prepare(url: String, playWhenReady: Boolean = true) {
         if (released) return
         setSource(url)
-        if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+        val ended = player.playbackState == Player.STATE_ENDED
+        if (ended) player.seekTo(0)
+        if (ended || player.playbackState == Player.STATE_IDLE) {
             player.prepare()
         }
         player.playWhenReady = playWhenReady
+    }
+
+    fun play() {
+        if (released) return
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        player.play()
     }
 
     fun bindInline(view: PlayerView) {

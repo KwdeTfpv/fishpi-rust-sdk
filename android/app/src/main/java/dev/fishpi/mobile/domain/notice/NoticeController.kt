@@ -547,7 +547,7 @@ private fun JSONObject.toCommunityNotice(): CommunityNotice {
     val group = NOTICE_GROUP[category] ?: NoticeGroup.Other
     val title = optString("title").ifBlank { noticeKind(category) }
     val detail = optString("description").ifBlank { descriptionHtml.toPlainSummary(fromHtml = true) }
-    val actor = optJSONObject("actorInfo")?.toActor() ?: article?.author ?: comment?.author
+    val actor = optJSONObject("actorInfo")?.toActor() ?: comment?.author ?: article?.author
     val duplicated = detail.isBlank() || detail.replace(" ", "") == title.replace(" ", "")
     val shownDetail = if (group == NoticeGroup.Following && actor != null && duplicated) {
         buildString {

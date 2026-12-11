@@ -1,8 +1,6 @@
 package dev.fishpi.mobile.compat.room.composer
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -11,7 +9,6 @@ import dev.fishpi.mobile.feature.chat.ChatAction
 import dev.fishpi.mobile.feature.chat.DefaultChatUiBridge
 import dev.fishpi.mobile.ui.components.ChatToolAction
 import dev.fishpi.mobile.ui.room.composer.*
-import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.compat.content.DraftAttachments
 import dev.fishpi.mobile.compat.content.RoomEmojiTray
 
@@ -50,9 +47,14 @@ internal fun ChatComposerDock(
             topic.selected?.let { DraftReference("话题 · #$it#", "取消话题引用", topic::cancel) }
             bridge.quote?.let { DraftReference("回复 ${it.username}：${it.preview}", "取消消息回复") { bridge.setQuote(null) } }
             if (bridge.attachments.isNotEmpty()) DraftAttachments(bridge.attachments, { dispatch(ChatAction.RetryAttachment(it)) }, { dispatch(ChatAction.RemoveAttachment(it)) })
-            if (bridge.atCandidates.isNotEmpty()) LazyRow {
-                items(bridge.atCandidates) { user -> KitTextAction("@${user.displayName}", { dispatch(ChatAction.PickMention(user.username)) }, compact = true) }
-            }
+            MentionSuggestions(
+                candidates = bridge.atCandidates,
+                query = bridge.mentionQuery,
+                loading = bridge.mentionLoading,
+                error = bridge.mentionError,
+                onPick = { dispatch(ChatAction.PickMention(it)) },
+                onRetry = { dispatch(ChatAction.SearchMention(bridge.mentionAnchor, bridge.mentionQuery)) },
+            )
         }, panel = { maxHeight ->
             Box(Modifier.fillMaxWidth().height(maxHeight)) {
                 when (tray) {

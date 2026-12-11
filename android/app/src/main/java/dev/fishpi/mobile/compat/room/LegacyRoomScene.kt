@@ -94,6 +94,7 @@ import coil3.request.ImageRequest
 import coil3.size.Size
 import dev.fishpi.mobile.*
 import dev.fishpi.mobile.shared.message.*
+import dev.fishpi.mobile.shared.message.ui.MessageActionGroup
 import dev.fishpi.mobile.shared.message.ui.MessageActionSpec
 import dev.fishpi.mobile.ui.components.ErrorState
 import dev.fishpi.mobile.ui.components.LoadingScreen
@@ -122,7 +123,6 @@ import dev.fishpi.mobile.ui.components.ChatToolAction
 import dev.fishpi.mobile.plugin.PluginToolbarAction
 import dev.fishpi.mobile.plugin.PluginToolbarEntry
 import dev.fishpi.mobile.utils.appendDraftBlock
-import dev.fishpi.mobile.utils.appendMentionDraft
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -573,6 +573,9 @@ internal fun LegacyRoomScene(
                         items = visibleMessageItems,
                         selfUsername = session.user.userName,
                         showAvatars = chatFilters.showAvatars,
+                        swipeQuote = chatFilters.swipeQuote,
+                        swipeQuoteTriggerDp = chatFilters.swipeQuoteTriggerDp,
+                        onSwipeQuote = { message -> bridge.setQuote(message.toQuote()) },
                         scrollToBottomRequest = scrollToBottomRequest,
                         scrollToBottomMinItems = scrollToBottomMinItems,
                         allowScrollToBottom = actionAnchor == null,
@@ -917,14 +920,13 @@ internal fun LegacyRoomScene(
                 message = message, revoked = revoked, canRevoke = message.canBeRevokedBy(session, revoked, others = true),
                 onCopyContent = { context.copyToClipboard("消息内容", message.copyableText()) },
                 onCopyUsername = { context.copyToClipboard("用户名", message.userName.ifBlank { message.displayName }) },
-                onMentionUser = { bridge.replaceDraft(appendMentionDraft(bridge.input, message.userName), requestFocus = true, resetInput = true) },
                 onQuote = { bridge.setQuote(message.toQuote()) }, onRepeat = { dispatch(ChatAction.RepeatMessage(message)) },
                 onRevoke = { dispatch(ChatAction.RevokeMessage(message)) }, onReactions = null,
                 onCopyImage = image?.let { { copyMessageImage(message) } }, onCopyImageLink = image?.let { { copyMessageImageLink(message) } },
                 onFavoriteEmoji = image?.let { { bridge.favoriteEmoji(it) } },
                 extraActions = buildList {
-                    bridge.pluginMenuActions.forEach { action -> add(MessageActionSpec(action.label, KitIcons.Extension, action.enabled, onClick = { bridge.emitPluginMenuAction(action, message) })) }
-                    if (message.oId.isNotBlank() && !revoked) add(MessageActionSpec("举报", KitIcons.Info, true, onClick = { reportTarget = message.oId; actionAnchor = null; bridge.dismissMessageActions() }))
+                    bridge.pluginMenuActions.forEach { action -> add(MessageActionSpec(action.label, KitIcons.Extension, action.enabled, onClick = { bridge.emitPluginMenuAction(action, message) }, group = MessageActionGroup.Extra)) }
+                    if (message.oId.isNotBlank() && !revoked) add(MessageActionSpec("举报", KitIcons.Info, true, onClick = { reportTarget = message.oId; actionAnchor = null; bridge.dismissMessageActions() }, group = MessageActionGroup.Extra))
                 },
             )
             RoomMessageTools(message, anchor, actions, onReaction = { dispatch(ChatAction.ReactToMessage(message, it)) }, onDismiss = { actionAnchor = null; bridge.dismissMessageActions() })

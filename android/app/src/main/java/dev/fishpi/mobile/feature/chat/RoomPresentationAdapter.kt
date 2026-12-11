@@ -69,6 +69,10 @@ internal interface DefaultChatUiBridge {
     val redPacketReceiversError: String?
     val isUploadingAttachment: Boolean
     val atCandidates: List<ChatMentionCandidateUiModel>
+    val mentionAnchor: Int?
+    val mentionQuery: String?
+    val mentionLoading: Boolean
+    val mentionError: String?
     val packetRiskPrompt: ChatRoomMessage?
     val redPacketResult: RedPacketOpenResult?
     val redPacketResultSource: ChatRoomMessage?

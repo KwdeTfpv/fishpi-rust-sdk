@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import dev.fishpi.mobile.compat.content.LocalContentNavigation
 import dev.fishpi.mobile.compat.content.safeWebSource
+import dev.fishpi.mobile.platform.isDownloadableFile
 import dev.fishpi.mobile.shared.content.ContentLinkTarget
 import dev.fishpi.mobile.shared.content.contentLinkTarget
 import dev.fishpi.mobile.ui.kit.KitDialog
@@ -28,6 +29,11 @@ internal fun SafeLinkPreview(url: String, onDismiss: () -> Unit) {
     val close by rememberUpdatedState(onDismiss)
     val handler = LocalUriHandler.current
     var problem by remember(url) { mutableStateOf<String?>(null) }
+    val file = remember(source) { source?.takeIf(::isDownloadableFile) }
+    if (file != null) {
+        FileDownloadDialog(url = file, onDismiss = close)
+        return
+    }
     LaunchedEffect(url) {
         if (source == null || inApp) return@LaunchedEffect
         if (navigation?.open(target) == true) close()

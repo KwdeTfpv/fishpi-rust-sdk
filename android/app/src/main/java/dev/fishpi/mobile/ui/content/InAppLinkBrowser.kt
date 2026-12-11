@@ -68,7 +68,10 @@ import dev.fishpi.mobile.ui.kit.compactLinkAddress
 internal fun InAppLinkBrowser(url: String, onDismiss: () -> Unit) {
     val address = remember(url) { absoluteBrowserUrl(url) }
     var state by remember(url) { mutableStateOf(BrowserViewState(address, loading = address != null)) }
-    val browser = remember(url) { RestrictedWebBrowser(address) { state = it } }
+    var pendingDownload by remember(url) { mutableStateOf<String?>(null) }
+    val browser = remember(url) {
+        RestrictedWebBrowser(address, onState = { state = it }, onDownload = { pendingDownload = it })
+    }
     val goBack = { if (!browser.back()) onDismiss() }
     FishPiFullScreenDialog(onDismissRequest = goBack) {
         val context = LocalContext.current
@@ -188,6 +191,9 @@ internal fun InAppLinkBrowser(url: String, onDismiss: () -> Unit) {
                 }
             }
         }
+    pendingDownload?.let { file ->
+        FileDownloadDialog(url = file, onDismiss = { pendingDownload = null })
+    }
     }
 
 private val BrowserProblem.title: String
@@ -198,7 +204,6 @@ private val BrowserProblem.title: String
         BrowserProblem.Unsafe -> "该网页已被拦截"
         BrowserProblem.Renderer -> "网页意外关闭"
         BrowserProblem.Unavailable -> "网页组件不可用"
-        BrowserProblem.Download -> "应用内不支持下载"
     }
 
 private val BrowserProblem.detail: String
@@ -209,7 +214,6 @@ private val BrowserProblem.detail: String
         BrowserProblem.Unsafe -> "系统检测到此页面可能不安全。"
         BrowserProblem.Renderer -> "可以重试打开此网页，或返回原来的页面。"
         BrowserProblem.Unavailable -> "请确认设备上的 Android System WebView 可用。"
-        BrowserProblem.Download -> "如需下载，请手动在外部浏览器打开。"
     }
 
 @Composable

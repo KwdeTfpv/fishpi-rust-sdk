@@ -94,12 +94,11 @@ internal class PrivatePeer(val name: String, initial: Participant, private val s
                     Head(emptyList(), peer, null, true)
                 }
                 if (version != ticket) return@launch
-                val wasEmpty = ledger.serverCount == 0
                 ledger.head(head.rows, fence, head.exhausted)
                 before = head.before; more = head.before != null
                 headReady = true
                 data.update { it.copy(peer = head.peer, loading = false, more = more) }
-                publish(follow = nearBottom && wasEmpty)
+                publish(follow = nearBottom)
                 if (!streamed && !head.peer.builtin) try { unread = api.overview(head.peer.id).unread } catch (e: CancellationException) { throw e } catch (failure: Exception) { }
                 maybeRead()
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -177,7 +176,7 @@ internal class PrivatePeer(val name: String, initial: Participant, private val s
                 local = ledger.submit(content, session.user.userAvatarUrl); publish(true)
                 val sent = api.send(data.value.peer.id, actionKey(), content)
                 if (closed) return@launch
-                ledger.reject(local)
+                ledger.confirm(local, sent.id, sent.sentAt)
                 draft.commit(snapshot.revision); onPreview(content, "")
                 try { api.detail(data.value.peer.id, sent.id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     errorMessage("已收到发送回执，详情核对：${e.label()}")

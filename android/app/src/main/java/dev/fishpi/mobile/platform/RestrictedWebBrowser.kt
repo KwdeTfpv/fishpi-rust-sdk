@@ -52,7 +52,7 @@ internal fun openInExternalBrowser(context: Context, address: String): Boolean {
 }
 
 internal enum class BrowserProblem(val retryable: Boolean) {
-    Invalid(false), Network(true), Certificate(true), Unsafe(false), Renderer(true), Unavailable(true), Download(false),
+    Invalid(false), Network(true), Certificate(true), Unsafe(false), Renderer(true), Unavailable(true),
 }
 
 private val FishPiCookieHosts = listOf("fishpi.cn", "new.fishpi.cn")
@@ -66,6 +66,7 @@ internal data class BrowserViewState(
 internal class RestrictedWebBrowser(
     private val initialUrl: String?,
     private val onState: (BrowserViewState) -> Unit,
+    private val onDownload: (String) -> Unit = {},
 ) {
     private var frame: FrameLayout? = null
     private var webView: WebView? = null
@@ -210,7 +211,7 @@ internal class RestrictedWebBrowser(
         view.setDownloadListener { url, _, _, _, _ ->
             if (view === webView) {
                 val download = url?.let(::absoluteBrowserUrl)
-                fail(if (download != null) BrowserProblem.Download else BrowserProblem.Invalid, download)
+                if (download != null) onDownload(download) else fail(BrowserProblem.Invalid, url)
             }
         }
         container.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
@@ -221,13 +222,19 @@ internal class RestrictedWebBrowser(
     private fun browserClient() = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (view !== webView) return true
-            val address = request.url.toString()
-            if (absoluteBrowserUrl(address) != null) return false
-            if (request.isForMainFrame) {
-                view.stopLoading()
-                fail(BrowserProblem.Invalid, current)
+            val address = absoluteBrowserUrl(request.url.toString())
+            if (address == null) {
+                if (request.isForMainFrame) {
+                    view.stopLoading()
+                    fail(BrowserProblem.Invalid, current)
+                }
+                return true
             }
-            return true
+            if (request.isForMainFrame && hasDownloadableExtension(address)) {
+                onDownload(address)
+                return true
+            }
+            return false
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {

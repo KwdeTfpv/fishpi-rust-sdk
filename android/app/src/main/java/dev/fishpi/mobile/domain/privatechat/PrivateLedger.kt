@@ -18,7 +18,6 @@ internal class PrivateLedger(private val self: String) {
     private val revoked = mutableSetOf<String>()
     val lastServerKey get() = server.keys.lastOrNull()
     val knownKeys get() = server.keys.toSet()
-    val serverCount get() = server.size
     fun lines(): List<PrivateLine> = server.values + awaiting.values
 
     fun submit(content: String, avatar: String): String {
@@ -29,6 +28,12 @@ internal class PrivateLedger(private val self: String) {
     }
 
     fun reject(key: String) { awaiting.remove(key) }
+
+    fun confirm(key: String, id: String, sentAt: String) {
+        val line = awaiting[key] ?: return
+        awaiting[key] = line.copy(pending = false, message = line.message.copy(oId = id, time = sentAt.ifBlank { line.message.time }))
+    }
+
     fun revoke(id: String) {
         revoked += id
         server[id]?.let { server[id] = it.copy(revoked = true) }
@@ -48,6 +53,7 @@ internal class PrivateLedger(private val self: String) {
         val batch = window.mapIndexed { index, msg ->
             key(msg) to project(msg, canClaim = index > lastKnown && (lastKnown >= 0 || fence.isEmpty()))
         }
+        awaiting.values.removeAll { it.message.oId in ids }
         removed.forEach { revoked += it.key }
         val middle = batch.toMutableList()
         for ((id, line) in removed.asReversed()) {
@@ -72,7 +78,8 @@ internal class PrivateLedger(private val self: String) {
         val id = key(message)
         val existing = server[id]
         val local = if (existing == null && canClaim && message.userName.equals(self, true)) {
-            awaiting.values.firstOrNull { it.message.content.trim() == message.content.trim() }
+            awaiting.values.firstOrNull { it.message.oId == message.oId }
+                ?: awaiting.values.firstOrNull { it.message.content.trim() == message.content.trim() }
                 ?: awaiting.values.filter { sameDisplay(it.message, message) }.singleOrNull()
         } else null
         local?.let { awaiting.remove(it.key) }

@@ -3,6 +3,7 @@ package dev.fishpi.mobile.data
 data class AtUserCandidate(
     val userName: String,
     val avatarUrl: String = "",
+    val nickname: String = "",
 )
 
 data class FishPiUser(

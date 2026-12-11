@@ -4,6 +4,8 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
+enum class SwipeQuote { Off, Left, Right }
+
 data class ChatFilterConfig(
     val blockedUsers: List<String> = DefaultBlockedUsers,
     val blockedKeywords: List<String> = emptyList(),
@@ -11,6 +13,8 @@ data class ChatFilterConfig(
     val blockedRegex: List<String> = emptyList(),
     val showAvatars: Boolean = true,
     val sendOnEnter: Boolean = true,
+    val swipeQuote: SwipeQuote = SwipeQuote.Off,
+    val swipeQuoteTriggerDp: Int = 56,
 ) {
     private val compiledBlockedRegex: List<Regex> by lazy {
         blockedRegex.mapNotNull { source ->
@@ -72,6 +76,12 @@ class SessionStore(context: Context) {
                 blockedRegex = json.optJSONArray("blocked_regex").toUniqueStringList(emptyList()),
                 showAvatars = json.optBoolean("show_avatars", true),
                 sendOnEnter = json.optBoolean("send_on_enter", true),
+                swipeQuote = when (json.optString("swipe_quote", "off").lowercase()) {
+                    "left" -> SwipeQuote.Left
+                    "right" -> SwipeQuote.Right
+                    else -> SwipeQuote.Off
+                },
+                swipeQuoteTriggerDp = json.optInt("swipe_quote_trigger_dp", 56).coerceIn(24, 120),
             )
         }.getOrDefault(ChatFilterConfig())
     }
@@ -87,6 +97,8 @@ class SessionStore(context: Context) {
                     .put("blocked_regex", config.blockedRegex.toJsonArray())
                     .put("show_avatars", config.showAvatars)
                     .put("send_on_enter", config.sendOnEnter)
+                    .put("swipe_quote", config.swipeQuote.name.lowercase())
+                    .put("swipe_quote_trigger_dp", config.swipeQuoteTriggerDp)
                     .toString(),
             )
             .apply()

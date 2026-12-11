@@ -1,8 +1,13 @@
 package dev.fishpi.mobile.compat.room
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -10,21 +15,26 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.shared.message.QuickReactionOptions
 import dev.fishpi.mobile.shared.message.native.MessageActionAnchor
+import dev.fishpi.mobile.shared.message.ui.MessageActionGroup
 import dev.fishpi.mobile.shared.message.ui.MessageActionSpec
 import dev.fishpi.mobile.ui.kit.*
+import dev.fishpi.mobile.ui.motion.FishPiMotion
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomMessageTools(message: ChatRoomMessage, anchor: MessageActionAnchor?, actions: List<MessageActionSpec>, onReaction: (String) -> Unit, onDismiss: () -> Unit) {
     var confirm by remember(message.oId) { mutableStateOf<MessageActionSpec?>(null) }
-    var reactionsOpen by remember(message.oId) { mutableStateOf(false) }
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { shown = true }
+    val enter by animateFloatAsState(if (shown) 1f else 0f, animationSpec = FishPiMotion.tweenMedium(FishPiMotion.easingDecelerate), label = "message-menu-enter")
     val position = remember(anchor) { object : PopupPositionProvider {
         override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
             val rect = anchor?.rectInWindow
@@ -36,42 +46,54 @@ internal fun RoomMessageTools(message: ChatRoomMessage, anchor: MessageActionAnc
         }
     } }
     Popup(position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        KitSurface(modifier = Modifier.widthIn(max = KitSpacing.touch * 6).heightIn(max = KitSpacing.touch * 7), shape = MaterialTheme.shapes.large, color = Kit.colors.surface, contentColor = Kit.colors.text, tonalElevation = KitSpacing.xs, shadowElevation = KitSpacing.xs) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(KitSpacing.sm), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
-                KitSurface(onClick = { reactionsOpen = !reactionsOpen }, shape = RoundedCornerShape(KitSpacing.sm), color = Kit.colors.soft) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = KitSpacing.sm, vertical = KitSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (reactionsOpen) "收起表情" else "表情回应", style = MaterialTheme.typography.labelLarge, color = Kit.colors.accent)
-                        Spacer(Modifier.weight(1f))
-                        Text(if (reactionsOpen) "−" else "+", style = MaterialTheme.typography.titleMedium, color = Kit.colors.accent)
-                    }
-                }
-                if (reactionsOpen) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
-                        QuickReactionOptions.forEach { reaction ->
-                            KitChip(reaction.emoji, message.currentUserReaction == reaction.value, { onDismiss(); onReaction(reaction.value) })
-                        }
+        KitSurface(
+            modifier = Modifier
+                .width(KitSpacing.touch * 6)
+                .graphicsLayer {
+                    alpha = enter
+                    val scale = 0.94f + 0.06f * enter
+                    scaleX = scale
+                    scaleY = scale
+                },
+            shape = MaterialTheme.shapes.large,
+            color = Kit.colors.surface,
+            contentColor = Kit.colors.text,
+            border = BorderStroke(1.dp, Kit.colors.outline.copy(alpha = 0.5f)),
+            shadowElevation = KitSpacing.sm,
+        ) {
+            Column {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = KitSpacing.xs, vertical = KitSpacing.xs),
+                    horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    QuickReactionOptions.forEach { reaction ->
+                        KitChip(reaction.emoji, message.currentUserReaction == reaction.value, { onDismiss(); onReaction(reaction.value) })
                     }
                 }
                 KitHairline()
-                actions.chunked(3).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
-                        row.forEach { action ->
-                            KitSurface(
-                                onClick = { if (action.danger) confirm = action else { onDismiss(); action.onClick() } },
-                                enabled = action.enabled,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(KitSpacing.md),
-                                color = if (action.danger) Kit.colors.danger.copy(alpha = 0.10f) else Kit.colors.soft,
-                                contentColor = if (action.danger) Kit.colors.danger else Kit.colors.text,
-                            ) {
-                                Column(Modifier.padding(vertical = KitSpacing.sm, horizontal = KitSpacing.xs), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Icon(action.icon, null, Modifier.size(KitSpacing.lg), tint = if (action.danger) Kit.colors.danger else Kit.colors.accent)
-                                    Spacer(Modifier.height(KitSpacing.xs))
-                                    Text(action.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                val scrollGroups = listOf(MessageActionGroup.Primary, MessageActionGroup.Media, MessageActionGroup.Extra)
+                    .mapNotNull { group -> actions.filter { it.group == group }.takeIf { it.isNotEmpty() } }
+                val dangerActions = actions.filter { it.group == MessageActionGroup.Danger }
+                if (scrollGroups.isNotEmpty()) {
+                    Column(Modifier.heightIn(max = KitSpacing.touch * 7).verticalScroll(rememberScrollState()).padding(vertical = KitSpacing.xs)) {
+                        scrollGroups.forEachIndexed { index, group ->
+                            if (index > 0) KitHairline(startIndent = 44.dp)
+                            group.forEach { action ->
+                                ActionRow(action) {
+                                    onDismiss()
+                                    action.onClick()
                                 }
                             }
                         }
-                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                if (dangerActions.isNotEmpty()) {
+                    KitHairline(startIndent = 44.dp)
+                    Column(Modifier.padding(vertical = KitSpacing.xs)) {
+                        dangerActions.forEach { action ->
+                            ActionRow(action) { confirm = action }
+                        }
                     }
                 }
             }
@@ -85,7 +107,36 @@ internal fun RoomMessageTools(message: ChatRoomMessage, anchor: MessageActionAnc
                 KitTextAction("取消", { confirm = null }, compact = true)
                 KitTextAction(action.label, { onDismiss(); action.onClick() }, compact = true, tint = if (action.danger) Kit.colors.danger else Kit.colors.accent)
             },
-        ) {}
+        ) {
+            action.confirmText?.let { text ->
+                Text(text, style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionRow(action: MessageActionSpec, onPick: () -> Unit) {
+    val ink = when {
+        !action.enabled -> Kit.colors.muted.copy(alpha = 0.6f)
+        action.danger -> Kit.colors.danger
+        else -> Kit.colors.text
+    }
+    val tint = when {
+        !action.enabled -> ink
+        action.danger -> Kit.colors.danger
+        else -> Kit.colors.accent
+    }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = KitSpacing.touch)
+            .clip(RoundedCornerShape(KitSpacing.sm))
+            .clickable(enabled = action.enabled, role = Role.Button, onClick = onPick)
+            .padding(horizontal = KitSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KitSpacing.md),
+    ) {
+        Icon(action.icon, contentDescription = null, modifier = Modifier.size(KitSpacing.lg), tint = tint)
+        Text(action.label, style = MaterialTheme.typography.bodyLarge, color = ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

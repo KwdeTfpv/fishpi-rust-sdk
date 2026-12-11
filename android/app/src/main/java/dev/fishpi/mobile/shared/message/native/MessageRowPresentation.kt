@@ -403,7 +403,7 @@ private class ChatVideoCard(
             } else if (exo.isPlaying) {
                 exo.pause()
             } else {
-                exo.play()
+                session?.play()
             }
         }
     }
@@ -476,7 +476,7 @@ private class ChatVideoCard(
         } else if (activePlayer.mediaItemCount == 0) {
             activeSession.prepare(videoUrl, playImmediately)
         } else if (playImmediately) {
-            activePlayer.play()
+            activeSession.play()
         }
     }
 

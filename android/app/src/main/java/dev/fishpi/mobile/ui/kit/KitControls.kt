@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -527,12 +528,14 @@ internal fun KitSlider(
     onValueChange: (Double) -> Unit,
     valueRange: ClosedFloatingPointRange<Double>,
     modifier: Modifier = Modifier,
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val c = Kit.colors
     val start = valueRange.start
     val span = (valueRange.endInclusive - start).takeIf { it > 0.0 } ?: 1.0
     val fraction = ((value - start) / span).toFloat().coerceIn(0f, 1f)
     var trackWidth by remember { mutableStateOf(0f) }
+    val finished by rememberUpdatedState(onValueChangeFinished)
     fun emit(x: Float) {
         if (trackWidth <= 0f) return
         onValueChange(start + span * (x / trackWidth).coerceIn(0f, 1f))
@@ -553,12 +556,17 @@ internal fun KitSlider(
             }
             .onSizeChanged { trackWidth = it.width.toFloat() }
             .pointerInput(start, span) {
-                detectTapGestures { offset -> emit(offset.x) }
+                detectTapGestures { offset ->
+                    emit(offset.x)
+                    finished?.invoke()
+                }
             }
             .pointerInput(start, span) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset -> emit(offset.x) },
                     onHorizontalDrag = { change, _ -> emit(change.position.x) },
+                    onDragEnd = { finished?.invoke() },
+                    onDragCancel = { finished?.invoke() },
                 )
             },
     ) {

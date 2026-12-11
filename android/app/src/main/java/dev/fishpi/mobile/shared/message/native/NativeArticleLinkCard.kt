@@ -3,7 +3,11 @@ package dev.fishpi.mobile.shared.message.native
 import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.text.Spannable
+import android.text.SpannableStringBuilder
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
@@ -25,8 +29,9 @@ internal class NativeArticleLinkCard(
         }
 
     init {
-        orientation = VERTICAL
+        orientation = HORIZONTAL
         isFocusable = true
+        clipToOutline = true
         val density = resources.displayMetrics.density
         fun px(dp: Float) = (dp * density).roundToInt()
         background = GradientDrawable().apply {
@@ -34,32 +39,54 @@ internal class NativeArticleLinkCard(
             setColor(theme.linkCardFill)
             setStroke(maxOf(1, px(theme.borderWidthDp)), theme.linkCardBorder)
         }
-        val paddingH = px(theme.spacingControlDp)
-        val paddingV = px(theme.spacingControlDp * 0.8f)
-        setPadding(paddingH, paddingV, paddingH, paddingV)
         foreground = TypedValue().let { value ->
             if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)) context.getDrawable(value.resourceId) else null
         }
-        fun line(value: String, color: Int, size: Float, lines: Int, face: Typeface, space: Int) {
-            if (value.isBlank()) return
-            addView(TextView(context).apply {
-                text = value
-                setTextColor(color)
-                textSize = size
-                maxLines = lines
-                ellipsize = TextUtils.TruncateAt.END
-                includeFontPadding = false
-                typeface = face
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = space })
+        minimumHeight = px(48f)
+        addView(View(context).apply {
+            setBackgroundColor(theme.accent)
+        }, LayoutParams(px(3f), ViewGroup.LayoutParams.MATCH_PARENT))
+        val content = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(px(theme.spacingControlDp), px(theme.spacingItemDp), px(theme.spacingControlDp), px(theme.spacingItemDp))
         }
-        val label = "摸鱼派 · 帖子"
-        val gap = px(theme.spacingMicroDp)
-        val smallText = theme.bodyTextSizeSp - 3f
-        line(label, theme.linkText, smallText, 1, Typeface.DEFAULT, 0)
-        line(summary.title, theme.bubbleText, theme.bodyTextSizeSp, if (summary.description.isBlank()) 2 else 1, Typeface.DEFAULT_BOLD, gap)
-        line(summary.description, theme.weakText, smallText, 1, Typeface.DEFAULT, gap)
-        contentDescription = listOf(label, summary.title, summary.description).filter(String::isNotBlank).joinToString("，")
+        addView(content, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        fun TextView.tune(color: Int, size: Float, lines: Int, face: Typeface, topGap: Float, lineGap: Float = theme.spacingTightDp) {
+            setTextColor(color)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            maxLines = lines
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+            typeface = face
+            setLineSpacing(px(lineGap).toFloat(), 1f)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = px(topGap)
+            }
+        }
+        val eyebrowText = SpannableStringBuilder("帖子").apply {
+            setSpan(StyleSpan(Typeface.BOLD), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(theme.accent), 0, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append(" · fishpi.cn")
+            setSpan(ForegroundColorSpan(theme.weakText), "帖子".length, length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        content.addView(TextView(context).apply {
+            text = eyebrowText
+            tune(theme.weakText, theme.microTextSizeSp, 1, Typeface.DEFAULT, 0f, 0f)
+        })
+        content.addView(TextView(context).apply {
+            text = summary.title
+            tune(theme.bubbleText, theme.cardHeadingTextSizeSp, 2, Typeface.DEFAULT_BOLD, theme.spacingMicroDp)
+        })
+        if (summary.description.isNotBlank()) {
+            content.addView(TextView(context).apply {
+                text = summary.description
+                tune(theme.weakText, theme.cardBodyTextSizeSp, 2, Typeface.DEFAULT, theme.spacingMicroDp)
+            })
+        }
+        contentDescription = listOf("帖子", summary.title, summary.description, "fishpi.cn")
+            .filter(String::isNotBlank)
+            .joinToString("，")
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

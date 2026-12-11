@@ -60,6 +60,7 @@ import androidx.media3.ui.PlayerView
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Precision
+import dev.fishpi.mobile.FishPiOriginalImage
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.compat.content.LocalContentSources
 import dev.fishpi.mobile.rememberFishPiImageLoader
@@ -76,6 +77,21 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.fishpi.mobile.ui.kit.KitBrandLoading
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import dev.fishpi.mobile.ui.kit.Kit
+import dev.fishpi.mobile.ui.media.saveImageToGallery
+import dev.fishpi.mobile.ui.motion.FishPiMotion
+import dev.fishpi.mobile.ui.motion.fishClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 internal fun MediaDeck(request: MediaOverlayRequest, dismiss: () -> Unit) {
@@ -113,19 +129,40 @@ private fun ImageDeck(images: List<String>, initial: Int, dismiss: () -> Unit) {
     val src = images[pager.currentPage]
     var zoomed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var saveSource by remember { mutableStateOf<String?>(null) }
+    var actions by remember { mutableStateOf(false) }
     fun perform(block: suspend () -> Unit) {
         if (busy) return
         busy = true
         scope.launch { try { block() } catch (e: java.util.concurrent.CancellationException) { throw e } catch (e: Exception) { FishPiNotifier.error(e.message ?: "操作失败") } finally { busy = false } }
     }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/*")) { target ->
-        val from = saveSource; saveSource = null
-        if (target != null && from != null) perform {
-            withContext(Dispatchers.IO) { context.openImageStream(from).use { input -> requireNotNull(context.contentResolver.openOutputStream(target)).use { input.copyTo(it) } } }
-            FishPiNotifier.success("已保存原图")
+    fun shareImage() = perform {
+        val shareUri = withContext(Dispatchers.IO) {
+            context.cleanupSharedImageCache()
+            val dir = File(context.cacheDir, "shared-images").apply { mkdirs() }
+            val output = File.createTempFile("image-", ".${context.imageExtensionOf(src)}", dir)
+            context.openImageStream(src).use { i -> output.outputStream().use { i.copyTo(it) } }
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", output)
         }
+        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, shareUri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "分享原图"))
     }
+    fun saveImage() = perform {
+        withContext(Dispatchers.IO) { context.saveImageToGallery(src) }
+        FishPiNotifier.success("已保存到相册")
+    }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) saveImage() else FishPiNotifier.error("没有存储权限，无法保存图片")
+    }
+    fun saveImageWithPermission() {
+        val granted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
+            context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        if (granted) saveImage() else storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    }
+    fun copyImageLink() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("图片链接", src))
+        FishPiNotifier.success("已复制图片链接")
+    }
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = KitSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
             KitIconAction(KitIcons.Close, "关闭", dismiss, tint = Color.White)
@@ -136,18 +173,7 @@ private fun ImageDeck(images: List<String>, initial: Int, dismiss: () -> Unit) {
                 color = Color.White.copy(alpha = 0.72f),
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
-            KitIconAction(KitIcons.Share, "分享", onClick = {
-                perform {
-                    val shareUri = withContext(Dispatchers.IO) {
-                        context.cleanupSharedImageCache()
-                        val dir = File(context.cacheDir, "shared-images").apply { mkdirs() }
-                        val output = File.createTempFile("image-", ".${context.imageExtensionOf(src)}", dir)
-                        context.openImageStream(src).use { i -> output.outputStream().use { i.copyTo(it) } }
-                        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", output)
-                    }
-                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, shareUri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "分享原图"))
-                }
-            }, tint = Color.White, enabled = !busy)
+            KitIconAction(KitIcons.Share, "分享", onClick = { shareImage() }, tint = Color.White, enabled = !busy)
         }
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f), userScrollEnabled = !zoomed) { page ->
             var scale by remember(page) { mutableFloatStateOf(1f) }; var offset by remember(page) { mutableStateOf(Offset.Zero) }
@@ -170,10 +196,13 @@ private fun ImageDeck(images: List<String>, initial: Int, dismiss: () -> Unit) {
                             .data(images[page])
                             .size(screenWidthPx, screenHeightPx)
                             .precision(Precision.INEXACT)
+                            .memoryCacheKey("fishpi-original:${images[page]}")
+                            .apply { extras.set(FishPiOriginalImage, true) }
                             .build()
                     }, imageLoader = rememberFishPiImageLoader(), contentDescription = "原图 ${page + 1}", contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize().zoomable(
                         canPan = { scale > 1.001f },
+                        onLongPress = { actions = true },
                         onTransform = { zoom, pan, centroid -> apply(zoom, pan, focus(centroid)) },
                         onDoubleTap = { position ->
                             if (scale > 1.001f) { scale = 1f; offset = Offset.Zero } else apply(2.5f, Offset.Zero, focus(position))
@@ -185,10 +214,45 @@ private fun ImageDeck(images: List<String>, initial: Int, dismiss: () -> Unit) {
         }
         if (busy) KitProgressBar(progress = null, modifier = Modifier.fillMaxWidth())
     }
+    AnimatedVisibility(
+        visible = actions,
+        enter = FishPiMotion.enterBottomSheet,
+        exit = FishPiMotion.exitBottomSheet,
+    ) {
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClickLabel = "关闭图片操作",
+            ) { actions = false },
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = KitRadius.hero, topEnd = KitRadius.hero))
+                    .background(Kit.colors.raised).navigationBarsPadding().padding(top = KitSpacing.sm, bottom = KitSpacing.sm),
+            ) {
+                Text("图片操作", Modifier.semantics { heading() }.padding(horizontal = KitSpacing.xl, vertical = KitSpacing.sm), style = MaterialTheme.typography.labelMedium, color = Kit.colors.muted)
+                ImageAction("保存图片", Kit.colors.onRaised) { actions = false; saveImageWithPermission() }
+                ImageAction("分享", Kit.colors.onRaised) { actions = false; shareImage() }
+                ImageAction("复制链接", Kit.colors.onRaised) { actions = false; copyImageLink() }
+                HorizontalDivider(color = Kit.colors.outline, modifier = Modifier.padding(horizontal = KitSpacing.xl))
+                ImageAction("取消", Kit.colors.muted) { actions = false }
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun ImageAction(label: String, contentColor: Color, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).fishClickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.CenterStart) {
+        Text(label, Modifier.padding(horizontal = KitSpacing.xl), style = MaterialTheme.typography.bodyLarge, color = contentColor)
+    }
 }
 
 private fun Modifier.zoomable(
     canPan: () -> Boolean,
+    onLongPress: () -> Unit,
     onTransform: (zoom: Float, pan: Offset, centroid: Offset) -> Unit,
     onDoubleTap: (Offset) -> Unit,
 ): Modifier = pointerInput(Unit) {
@@ -199,9 +263,16 @@ private fun Modifier.zoomable(
         val downTime = down.uptimeMillis
         var multi = false
         var moved = false
+        var longPressed = false
         var upChange: PointerInputChange? = null
-        do {
-            val event = awaitPointerEvent()
+        while (true) {
+            val remaining = viewConfiguration.longPressTimeoutMillis - (SystemClock.uptimeMillis() - downTime)
+            val event = if (!longPressed && !multi && !moved && remaining > 0L) withTimeoutOrNull(remaining) { awaitPointerEvent() } else awaitPointerEvent()
+            if (event == null) {
+                longPressed = true
+                onLongPress()
+                continue
+            }
             if (event.changes.count { it.pressed } >= 2) {
                 multi = true
                 val zoom = event.calculateZoom()
@@ -214,22 +285,19 @@ private fun Modifier.zoomable(
                 val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
                 if (change != null) {
                     if (change.pressed) {
-                        if (!multi && canPan()) {
-                            val delta = change.position - change.previousPosition
-                            if (delta.getDistance() > 0f) {
-                                onTransform(1f, delta, change.position)
-                                change.consume()
-                                moved = true
-                            }
+                        val delta = change.position - change.previousPosition
+                        if (delta.getDistance() > viewConfiguration.touchSlop) moved = true
+                        if (!multi && !longPressed && !moved && canPan() && delta.getDistance() > 0f) {
+                            onTransform(1f, delta, change.position)
+                            change.consume()
                         }
-                    } else {
-                        upChange = change
-                    }
+                    } else upChange = change
                 }
             }
-        } while (event.changes.any { it.pressed })
+            if (!event.changes.any { it.pressed }) break
+        }
         val up = upChange ?: return@awaitEachGesture
-        if (multi || moved) return@awaitEachGesture
+        if (multi || moved || longPressed) return@awaitEachGesture
         val duration = up.uptimeMillis - downTime
         val distance = (up.position - down.position).getDistance()
         if (duration > viewConfiguration.doubleTapTimeoutMillis || distance > viewConfiguration.touchSlop) return@awaitEachGesture
@@ -267,7 +335,7 @@ private fun VideoDeck(src: String, borrowed: PlaybackSession?, dismiss: () -> Un
             override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING }
         }
         active.player.addListener(listener)
-        if (borrowed == null) active.prepare(src) else active.player.playWhenReady = true
+        if (borrowed == null) active.prepare(src) else active.play()
         onDispose {
             active.player.removeListener(listener)
             if (borrowed == null) { active.player.pause(); active.release() }
@@ -333,7 +401,7 @@ private fun VideoDeck(src: String, borrowed: PlaybackSession?, dismiss: () -> Un
                 if (!playing && !buffering && problem == null) {
                     Box(
                         Modifier.align(Alignment.Center).size(64.dp).clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f)).clickable { active.player.play() },
+                            .background(Color.Black.copy(alpha = 0.45f)).clickable { active.play() },
                         contentAlignment = Alignment.Center,
                     ) { Icon(PlayGlyph, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(30.dp)) }
                 }

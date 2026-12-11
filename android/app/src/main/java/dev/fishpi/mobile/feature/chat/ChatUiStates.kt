@@ -28,7 +28,9 @@ internal fun ChatLegacyComposerState.coldOnly(): ChatLegacyComposerState {
         cursorPosition == 0 &&
         atQuery == null &&
         atAnchor == null &&
-        atCandidates.isEmpty()
+        atCandidates.isEmpty() &&
+        !atLoading &&
+        atError == null
     if (isCold) return this
     return copy(
         input = "",
@@ -36,6 +38,8 @@ internal fun ChatLegacyComposerState.coldOnly(): ChatLegacyComposerState {
         atQuery = null,
         atAnchor = null,
         atCandidates = emptyList(),
+        atLoading = false,
+        atError = null,
     )
 }
 
@@ -46,7 +50,7 @@ internal fun List<AtUserCandidate>.mapToUiModels(): List<ChatMentionCandidateUiM
         map { candidate ->
             ChatMentionCandidateUiModel(
                 username = candidate.userName,
-                displayName = candidate.userName,
+                displayName = candidate.nickname.ifBlank { candidate.userName },
                 avatarUrl = candidate.avatarUrl,
             )
         }

@@ -6,12 +6,16 @@ import dev.fishpi.mobile.shared.message.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import dev.fishpi.mobile.data.ChatRoomMessage
 
+internal enum class MessageActionGroup { Primary, Media, Extra, Danger }
+
 internal data class MessageActionSpec(
     val label: String,
     val icon: ImageVector,
     val enabled: Boolean,
     val danger: Boolean = false,
     val onClick: () -> Unit,
+    val confirmText: String? = null,
+    val group: MessageActionGroup = MessageActionGroup.Primary,
 )
 
 
@@ -21,7 +25,6 @@ internal fun bubbleMessageActionSpecs(
     canRevoke: Boolean,
     onCopyContent: () -> Unit,
     onCopyUsername: () -> Unit,
-    onMentionUser: (() -> Unit)?,
     onQuote: () -> Unit,
     onRepeat: () -> Unit,
     onRevoke: () -> Unit,
@@ -41,26 +44,6 @@ internal fun bubbleMessageActionSpecs(
             onClick = onCopyContent,
         ),
     )
-    if (onCopyImage != null && hasImage) {
-        add(
-            MessageActionSpec(
-                label = "复制图片",
-                icon = KitIcons.Image,
-                enabled = true,
-                onClick = onCopyImage,
-            ),
-        )
-    }
-    if (onCopyImageLink != null && hasImage) {
-        add(
-            MessageActionSpec(
-                label = "复制链接",
-                icon = KitIcons.Link,
-                enabled = true,
-                onClick = onCopyImageLink,
-            ),
-        )
-    }
     add(
         MessageActionSpec(
             label = "引用",
@@ -69,16 +52,6 @@ internal fun bubbleMessageActionSpecs(
             onClick = onQuote,
         ),
     )
-    if (onMentionUser != null) {
-        add(
-            MessageActionSpec(
-                label = "@TA",
-                icon = KitIcons.AlternateEmail,
-                enabled = message.userName.isNotBlank(),
-                onClick = onMentionUser,
-            ),
-        )
-    }
     add(
         MessageActionSpec(
             label = "复读",
@@ -97,27 +70,6 @@ internal fun bubbleMessageActionSpecs(
             ),
         )
     }
-    if (canRevoke) {
-        add(
-            MessageActionSpec(
-                label = "撤回",
-                icon = KitIcons.DeleteOutline,
-                enabled = true,
-                danger = true,
-                onClick = onRevoke,
-            ),
-        )
-    }
-    if (onFavoriteEmoji != null && hasImage) {
-        add(
-            MessageActionSpec(
-                label = "收藏",
-                icon = KitIcons.StarOutline,
-                enabled = true,
-                onClick = onFavoriteEmoji,
-            ),
-        )
-    }
     add(
         MessageActionSpec(
             label = "用户名",
@@ -126,6 +78,51 @@ internal fun bubbleMessageActionSpecs(
             onClick = onCopyUsername,
         ),
     )
+    if (onFavoriteEmoji != null && hasImage) {
+        add(
+            MessageActionSpec(
+                label = "收藏",
+                icon = KitIcons.StarOutline,
+                enabled = true,
+                onClick = onFavoriteEmoji,
+                group = MessageActionGroup.Media,
+            ),
+        )
+    }
+    if (onCopyImage != null && hasImage) {
+        add(
+            MessageActionSpec(
+                label = "复制图片",
+                icon = KitIcons.Image,
+                enabled = true,
+                onClick = onCopyImage,
+                group = MessageActionGroup.Media,
+            ),
+        )
+    }
+    if (onCopyImageLink != null && hasImage) {
+        add(
+            MessageActionSpec(
+                label = "复制链接",
+                icon = KitIcons.Link,
+                enabled = true,
+                onClick = onCopyImageLink,
+                group = MessageActionGroup.Media,
+            ),
+        )
+    }
     addAll(extraActions)
+    if (canRevoke) {
+        add(
+            MessageActionSpec(
+                label = "撤回",
+                icon = KitIcons.DeleteOutline,
+                enabled = true,
+                danger = true,
+                onClick = onRevoke,
+                confirmText = "撤回后，聊天室中的这条消息会被移除。",
+                group = MessageActionGroup.Danger,
+            ),
+        )
+    }
 }
-

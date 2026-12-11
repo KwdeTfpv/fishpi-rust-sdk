@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -334,6 +336,7 @@ private fun NoticeDetail(
                 KitHairline()
                 Text(
                     item.title,
+                    Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, lineHeight = 24.sp),
                     fontWeight = FontWeight.SemiBold,
                     color = Kit.colors.text,
@@ -341,9 +344,17 @@ private fun NoticeDetail(
                 if (state.loading) {
                     KitSkeletonList(rows = 2, avatar = false)
                 }
-                if (item.descriptionHtml.isNotBlank()) {
+                val commentBody = item.comment?.let { it.contentHtml.ifBlank { it.content } }.orEmpty()
+                val descriptionText = item.descriptionHtml.plainNoticeText()
+                val titleText = item.title.trim()
+                val showDescription = item.descriptionHtml.isNotBlank() && commentBody.isBlank() &&
+                    descriptionText.isNotBlank() && descriptionText != titleText &&
+                    descriptionText != item.article?.title?.trim().orEmpty()
+                val showPlainDetail = item.detail.isNotBlank() && !showDescription && commentBody.isBlank() &&
+                    item.detail.trim() != titleText
+                if (showDescription) {
                     RichContent(item.descriptionHtml, onOpenUser = {}, onOpenLink = openWeb)
-                } else if (item.detail.isNotBlank()) {
+                } else if (showPlainDetail) {
                     Text(item.detail, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.muted)
                 }
                 item.actor?.let { actor ->
@@ -365,8 +376,18 @@ private fun NoticeDetail(
                         }
                     }
                 }
+                item.comment?.let { comment ->
+                    if (comment.contentHtml.isNotBlank()) {
+                        RichContent(comment.contentHtml, onOpenUser = {}, onOpenLink = openWeb)
+                    } else if (comment.content.isNotBlank()) {
+                        Text(comment.content, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.text)
+                    }
+                }
                 item.article?.let { article ->
                     Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+                        if (item.comment != null) {
+                            Text("原帖", style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
+                        }
                         if (article.title.isNotBlank()) {
                             Text(
                                 article.title,
@@ -386,13 +407,6 @@ private fun NoticeDetail(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                    }
-                }
-                item.comment?.let { comment ->
-                    if (comment.contentHtml.isNotBlank()) {
-                        RichContent(comment.contentHtml, onOpenUser = {}, onOpenLink = openWeb)
-                    } else if (comment.content.isNotBlank()) {
-                        Text(comment.content, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.text)
                     }
                 }
                 if (!item.contentAvailable) {
@@ -451,8 +465,7 @@ private fun NoticeDetail(
 }
 
 @Composable
-private fun NoticeAvatar(avatar: String, size: Dp, label: String, fallback: @Composable () -> Unit) {
-    if (avatar.isBlank()) {
+private fun NoticeAvatar(avatar: String, size: Dp, label: String, fallback: @Composable () -> Unit) {    if (avatar.isBlank()) {
         fallback()
         return
     }
@@ -533,5 +546,8 @@ private fun noticeTint(group: NoticeGroup) = when (group) {
     NoticeGroup.Other -> Kit.colors.muted
     NoticeGroup.All -> Kit.colors.accent
 }
+
+private fun String.plainNoticeText(): String =
+    replace(Regex("<[^>]*>"), " ").replace("&nbsp;", " ").replace(Regex("\\s+"), " ").trim()
 
 
