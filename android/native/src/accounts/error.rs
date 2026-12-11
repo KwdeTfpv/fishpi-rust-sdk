@@ -8,7 +8,7 @@ pub(crate) type NativeResult<T> = Result<T, NativeError>;
 pub(crate) struct NativeError {
     kind: &'static str,
     message: Cow<'static, str>,
-    code: Option<&'static str>,
+    code: Option<Cow<'static, str>>,
     status: Option<u16>,
     retry_after: Option<u64>,
     session_retained: Option<bool>,
@@ -46,8 +46,8 @@ impl NativeError {
         Self::new("mfa_required", "请输入两步验证码").with_code("mfa_required")
     }
 
-    pub(crate) fn with_code(mut self, code: &'static str) -> Self {
-        self.code = Some(code);
+    pub(crate) fn with_code(mut self, code: impl Into<Cow<'static, str>>) -> Self {
+        self.code = Some(code.into());
         self
     }
 
@@ -60,7 +60,7 @@ impl NativeError {
     pub(crate) fn json(self) -> Value {
         let mut error = json!({"kind": self.kind, "message": self.message});
         if let Some(v) = self.code {
-            error["code"] = v.into();
+            error["code"] = v.into_owned().into();
         }
         if let Some(v) = self.status {
             error["status"] = v.into();
@@ -96,41 +96,6 @@ impl From<Error> for NativeError {
                 message,
                 retry_after,
             } => {
-                const KNOWN: &[&str] = &[
-                    "-1",
-                    "400",
-                    "401",
-                    "403",
-                    "404",
-                    "409",
-                    "410",
-                    "413",
-                    "415",
-                    "422",
-                    "429",
-                    "500",
-                    "503",
-                    "mfa_required",
-                    "invalid_mfa_code",
-                    "invalid_credentials",
-                    "invalid_request",
-                    "invalid_grant",
-                    "invalid_client",
-                    "invalid_scope",
-                    "insufficient_scope",
-                    "access_denied",
-                    "invalid_token",
-                    "unauthorized",
-                    "forbidden",
-                    "rate_limited",
-                    "temporarily_unavailable",
-                    "server_error",
-                    "appearance_included_in_vip",
-                    "duration_unavailable",
-                    "insufficient_points",
-                    "idempotency_conflict",
-                    "confirmation_required",
-                ];
                 let fallback = match status {
                     401 => "身份验证未通过",
                     403 => "服务拒绝了此操作",
@@ -144,10 +109,7 @@ impl From<Error> for NativeError {
                     text => Cow::Owned(text.to_owned()),
                 };
                 Self {
-                    code: KNOWN
-                        .iter()
-                        .copied()
-                        .find(|&key| Some(key) == code.as_deref()),
+                    code: code.map(Cow::Owned),
                     status: Some(status),
                     retry_after: retry_after.map(|v| v.as_secs().min(i64::MAX as u64)),
                     ..Self::new("api", message)
