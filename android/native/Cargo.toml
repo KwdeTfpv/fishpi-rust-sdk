@@ -22,3 +22,4 @@ tokio = { version = "1.48.0", features = ["full"] }
 lto = "thin"
 opt-level = "z"
 codegen-units = 1
+strip = "symbols"
