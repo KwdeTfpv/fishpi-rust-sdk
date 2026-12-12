@@ -70,7 +70,7 @@ internal enum class MeAction(val label: String, val icon: ImageVector) {
     Bag("背包", KitIcons.CardGiftcard),
     Transfer("转账", KitIcons.Payments),
     Emoji("收藏表情", KitIcons.EmojiEmotions),
-    DisplayPreferences("显示与偏好", KitIcons.Palette),
+    DisplayPreferences("社区显示与偏好", KitIcons.Palette),
     Settings("设置", KitIcons.Settings),
     Market("扩展集市", KitIcons.Storefront),
     Admin("管理后台", KitIcons.Inbox),

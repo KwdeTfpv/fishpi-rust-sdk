@@ -53,6 +53,7 @@ internal class OfficialScan(private val issuer: Long? = null) : AutoCloseable {
     var message by mutableStateOf<String?>(null); private set
     var checkRequired by mutableStateOf(false); private set
     var seconds by mutableStateOf(0L); private set
+    var totalSeconds by mutableStateOf(0L); private set
     var throttled by mutableStateOf(false); private set
     val canDecide get() = page == ScanPage.Active && !busy && !checkRequired && !throttled
     val canExchange get() = canDecide && issuer == null && snapshot?.state == ScanState.Approved && reviewed != null && reviewed == snapshot?.account?.id && !exchangeAttempted
@@ -84,6 +85,7 @@ internal class OfficialScan(private val issuer: Long? = null) : AutoCloseable {
         if (snapshot == null) {
             val now = SystemClock.elapsedRealtime()
             deadline = now + (expires - System.currentTimeMillis()).coerceIn(0L, Long.MAX_VALUE - now)
+            totalSeconds = ((expires - System.currentTimeMillis()) / 1000L).coerceAtLeast(1L)
         }
         snapshot = ScanSnapshot(state, expires, account, qr)
         page = ScanPage.Active; failures = 0; checkRequired = false; message = null

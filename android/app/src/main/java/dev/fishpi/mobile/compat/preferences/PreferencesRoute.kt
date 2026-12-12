@@ -10,11 +10,16 @@ import android.provider.Settings
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -36,8 +41,15 @@ import java.util.Date
 internal fun SettingsRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, onNavigate: (Destination) -> Unit) {
     var filters by rememberSaveable { mutableStateOf(false) }
     var logout by rememberSaveable { mutableStateOf(false) }
+    var swipeOpen by rememberSaveable { mutableStateOf(false) }
     val chat = bindings.chatFilters
+    var chosenSwipe by remember { mutableStateOf(chat.swipeQuote) }
     var triggerDp by remember(chat.swipeQuoteTriggerDp) { mutableIntStateOf(chat.swipeQuoteTriggerDp) }
+    val openSwipe: () -> Unit = {
+        chosenSwipe = chat.swipeQuote
+        triggerDp = chat.swipeQuoteTriggerDp
+        swipeOpen = true
+    }
     if (filters) {
         RoomFilters(chat, bindings.onSaveChatFilters) { filters = false }
         return
@@ -49,49 +61,69 @@ internal fun SettingsRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, on
         confirmLabel = "退出",
         onConfirm = { logout = false; bindings.onLogout() },
     ) {}
-    PreferencePage("设置", onBack) {
-        item { PrefGroup("账号") {
-            PrefLink("账号管理", "已保存 ${bindings.savedAccounts.size} 个账号") { onNavigate(Destination.Accounts) }
-            PrefLink("账号与安全", "邮箱、密码、登录设备与两步验证") { onNavigate(Destination.AccountSecurity) }
-            PrefLink("为另一台设备登录 App") { onNavigate(Destination.WebAuth) }
-        } }
-        item { PrefGroup("聊天与通知") {
-            PrefLink("聊天过滤", "用户、关键词、前缀和正则表达式") { filters = true }
-            PrefSwitch("显示聊天头像", chat.showAvatars) { bindings.onSaveChatFilters(chat.copy(showAvatars = it)) }
-            PrefSwitch("按回车发送", chat.sendOnEnter) { bindings.onSaveChatFilters(chat.copy(sendOnEnter = it)) }
-            Text("滑动消息引用", style = MaterialTheme.typography.bodyMedium)
+    if (swipeOpen) KitDialog(
+        onDismissRequest = { swipeOpen = false },
+        title = "滑动消息引用",
+        dismissLabel = "取消",
+        confirmLabel = "保存",
+        onConfirm = {
+            bindings.onSaveChatFilters(chat.copy(swipeQuote = chosenSwipe, swipeQuoteTriggerDp = triggerDp))
+            swipeOpen = false
+        },
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
             Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
                 SwipeQuoteOptions.forEach { option ->
-                    KitChip(option.second, chat.swipeQuote == option.first, onClick = {
-                        bindings.onSaveChatFilters(chat.copy(swipeQuote = option.first))
-                    })
+                    KitChip(option.second, chosenSwipe == option.first, onClick = { chosenSwipe = option.first })
                 }
             }
-            Text(
-                "在聊天室里把消息框向左或向右滑动，即可引用这条消息。",
-                style = MaterialTheme.typography.bodySmall,
-                color = Kit.colors.muted,
-            )
-            if (chat.swipeQuote != SwipeQuote.Off) {
-                Text("触发距离：${triggerDp}dp", style = MaterialTheme.typography.bodySmall)
+            Text("在聊天室里把消息框向左或向右滑动，即可引用这条消息。", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+            if (chosenSwipe != SwipeQuote.Off) {
+                Text("触发距离 ${triggerDp}dp", style = MaterialTheme.typography.bodySmall)
                 KitSlider(
                     value = triggerDp.toDouble(),
                     onValueChange = { triggerDp = it.toInt().coerceIn(24, 120) },
                     valueRange = 24.0..120.0,
-                    onValueChangeFinished = {
-                        bindings.onSaveChatFilters(chat.copy(swipeQuoteTriggerDp = triggerDp))
-                    },
                 )
             }
-            PrefLink("通知设置") { onNavigate(Destination.NoticePreferences) }
+        }
+    }
+    PreferencePage("设置", onBack) {
+        item { SettingsSection("账号") {
+            KitActionRow(KitIcons.AccountCircle, "账号管理", "已保存 ${bindings.savedAccounts.size} 个账号", { onNavigate(Destination.Accounts) })
+            KitActionRow(Icons.Rounded.Lock, "账号与安全", "邮箱、密码、登录设备与两步验证", { onNavigate(Destination.AccountSecurity) })
+            KitActionRow(KitIcons.QrCodeScanner, "授权其他设备登录", "生成登录码，让另一台设备登录 App", { onNavigate(Destination.WebAuth) }, showDivider = false)
         } }
-        item { PrefGroup("外观与扩展") {
-            PrefLink("皮肤、布局与壁纸", bindings.themeOptions.firstOrNull { it.key == bindings.themeKey }?.label ?: "布局设计") { onNavigate(Destination.Skins) }
-            PrefLink("插件管理") { onNavigate(Destination.Plugins) }
+        item { SettingsSection("聊天与通知") {
+            KitActionRow(KitIcons.FilterList, "聊天过滤", "用户、关键词、前缀和正则表达式", { filters = true })
+            KitSwitchRow(KitIcons.Image, "显示聊天头像", chat.showAvatars, { bindings.onSaveChatFilters(chat.copy(showAvatars = it)) })
+            KitSwitchRow(Icons.AutoMirrored.Rounded.KeyboardReturn, "按回车发送", chat.sendOnEnter, { bindings.onSaveChatFilters(chat.copy(sendOnEnter = it)) })
+            KitActionRow(Icons.Rounded.SwapHoriz, "滑动消息引用", swipeDetail(chat.swipeQuote, triggerDp), openSwipe)
+            KitActionRow(KitIcons.Notifications, "通知设置", null, { onNavigate(Destination.NoticePreferences) }, showDivider = false)
         } }
-        item { PrefGroup("应用") { PrefLink("关于 APP", "版本 ${BuildConfig.VERSION_NAME} · 更新与鸣谢") { onNavigate(Destination.About) }; PrefLink("退出登录") { logout = true } } }
+        item { SettingsSection("外观与扩展") {
+            KitActionRow(KitIcons.Palette, "应用主题与壁纸", bindings.themeOptions.firstOrNull { it.key == bindings.themeKey }?.label ?: "布局设计", { onNavigate(Destination.Skins) })
+            KitActionRow(KitIcons.Extension, "插件管理", null, { onNavigate(Destination.Plugins) }, showDivider = false)
+        } }
+        item { SettingsSection("应用") {
+            KitActionRow(KitIcons.Info, "关于 APP", "版本 ${BuildConfig.VERSION_NAME} · 更新与鸣谢", { onNavigate(Destination.About) })
+            KitActionRow(KitIcons.Logout, "退出登录", "退出后需要重新登录", { logout = true }, danger = true, showDivider = false)
+        } }
     }
 }
+
+@Composable
+private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Kit.colors.muted)
+        content()
+    }
+}
+
+private fun swipeDetail(value: SwipeQuote, trigger: Int): String =
+    SwipeQuoteOptions.firstOrNull { it.first == value }?.second?.let {
+        if (value == SwipeQuote.Off) "已关闭" else "$it · 触发 ${trigger}dp"
+    } ?: "已关闭"
 
 private const val repository = "https://github.com/KwdeTfpv/fishpi-rust-sdk"
 private val SwipeQuoteOptions = listOf(

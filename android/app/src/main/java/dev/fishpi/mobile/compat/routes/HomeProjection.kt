@@ -59,6 +59,7 @@ internal fun LegacyHomeSnapshot(
             hours = "${settings.startTime}–${settings.endTime}",
             progress = progress,
             activity = state.activity?.liveness?.takeIf { it.isFinite() && it >= 0 }?.let { formatLivenessValue(it) },
+            resting = resting,
         ),
         articles = state.recommendedArticles.take(2).map {
             HomeArticle(it.id, it.title, it.author, it.tags, it.commentCount, it.sticky, it.perfect)

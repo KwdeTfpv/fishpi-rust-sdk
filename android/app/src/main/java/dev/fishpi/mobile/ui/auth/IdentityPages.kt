@@ -18,11 +18,13 @@ import dev.fishpi.mobile.rememberFishPiImageLoader
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.fishpi.mobile.BuildConfig
 import dev.fishpi.mobile.domain.session.AccountChoice
 import dev.fishpi.mobile.domain.session.Identity
 import dev.fishpi.mobile.ui.kit.*
@@ -73,10 +75,22 @@ private fun CredentialFields(initial: String, button: String, onSubmit: (String,
     var name by remember(initial) { mutableStateOf(initial) }
     var password by remember { mutableStateOf("") }
     var mfa by remember { mutableStateOf("") }
+    var revealed by remember { mutableStateOf(false) }
     val enabled = !identity.busy
-    Field("用户名或邮箱", name, { name = it; identity.credentialsChanged() }, enabled)
-    Field("密码", password, { password = it; identity.credentialsChanged() }, enabled, KeyboardType.Password)
-    Field("MFA 动态验证码（可选）", mfa, { mfa = it.trim(); identity.clearMessage() }, enabled, KeyboardType.NumberPassword)
+    KitTextField(name, { name = it; identity.credentialsChanged() }, Modifier.fillMaxWidth(), label = "用户名或邮箱", enabled = enabled, singleLine = true)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("密码", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Kit.colors.muted, fontWeight = FontWeight.Medium)
+            KitTextAction(if (revealed) "隐藏" else "显示", { revealed = !revealed }, enabled = enabled, compact = true)
+        }
+        KitTextField(password, { password = it; identity.credentialsChanged() }, Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            visualTransformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation())
+    }
+    KitTextField(mfa, { mfa = it.trim(); identity.clearMessage() }, Modifier.fillMaxWidth(), label = "两步验证码",
+        placeholder = "未开启两步验证可留空", enabled = enabled, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        visualTransformation = PasswordVisualTransformation())
     KitButton(if (identity.busy) "正在核验…" else button, { onSubmit(name.trim(), password, mfa.trim()) }, Modifier.fillMaxWidth(), enabled && name.isNotBlank() && password.isNotBlank())
 }
 
@@ -99,18 +113,20 @@ private fun SavedAccounts(manage: Boolean, onRemove: (AccountChoice) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
         KitSectionHeader("本机保存的账号")
         if (identity.choices.isEmpty()) Text("尚无已保存账号", color = Kit.colors.muted)
-        identity.choices.forEach { row ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), horizontalArrangement = Arrangement.spacedBy(KitSpacing.md), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                AccountAvatar(row)
-                Column(Modifier.weight(1f)) {
-                    Text(row.name, style = MaterialTheme.typography.bodyLarge)
-                    if (row.handle.isNotBlank()) Text("@${row.handle}", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+        else AuthSheet(padding = PaddingValues(horizontal = KitSpacing.md, vertical = KitSpacing.xs), spacing = 0.dp) {
+            identity.choices.forEachIndexed { index, row ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = KitSpacing.xs), horizontalArrangement = Arrangement.spacedBy(KitSpacing.md), verticalAlignment = Alignment.CenterVertically) {
+                    AccountAvatar(row)
+                    Column(Modifier.weight(1f)) {
+                        Text(row.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        if (row.handle.isNotBlank()) Text("@${row.handle}", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+                    }
+                    if (row.current) KitBadge("当前", tint = Kit.colors.link)
+                    else KitTextAction("登录", { identity.choose(row) }, enabled = !identity.busy, compact = true)
+                    if (manage && !row.current) KitTextAction("移除", { onRemove(row) }, enabled = !identity.busy, compact = true)
                 }
-                if (row.current) Text("当前", color = Kit.colors.link)
-                else KitTextAction("登录", { identity.choose(row) }, enabled = !identity.busy, compact = true)
-                if (manage && !row.current) KitTextAction("移除", { onRemove(row) }, enabled = !identity.busy, compact = true)
+                if (index != identity.choices.lastIndex) KitHairline(startIndent = 56.dp)
             }
-            KitHairline(Modifier.fillMaxWidth())
         }
     }
 }
@@ -137,19 +153,24 @@ internal fun LoginRoute() {
         "scan" -> LoginScanRoute(toLogin)
         else -> {
             BackHandler(back != null) { back?.invoke() }
-            IdentityFrame(if (identity.adding) "添加或切换账号" else "账号登录", back, identity.busy) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                    IdentityHeading(if (identity.adding) "添加账号 · 当前身份仍保留" else "摸鱼派社区", "登录摸鱼派", "使用账号密码，或扫描客户端登录码。")
-                    if (completed) StatusText("注册成功，请使用新账号登录。", false)
-                    StatusText(identity.error); StatusText(identity.notice, false)
+            AuthScaffold(title = if (identity.adding) "添加账号" else null, back = back) {
+                Spacer(Modifier.height(if (identity.adding) KitSpacing.md else 36.dp))
+                AuthHeroLogo(Modifier.align(Alignment.CenterHorizontally))
+                if (completed) AuthNotice("注册成功，请使用新账号登录。", false)
+                AuthNotice(identity.error, true)
+                AuthNotice(identity.notice, false)
+                AuthSheet {
                     CredentialFields(initialName, "登录", identity::login)
                     if (identity.canRetryStartup) KitButton("重试已保存凭据", identity::retryStartup, Modifier.fillMaxWidth(), !identity.busy, false)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Kit.sizes.item), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        KitTextAction("扫码登录", { identity.clearMessage(); pane = "scan" }, enabled = !identity.busy)
+                    KitHairline()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        KitTextAction("扫码登录本机", { identity.clearMessage(); pane = "scan" }, enabled = !identity.busy)
+                        Spacer(Modifier.width(KitSpacing.sm))
                         KitTextAction("注册账号", { identity.clearMessage(); completed = false; pane = "register" }, enabled = !identity.busy)
                     }
                 }
-                SavedAccounts(true) { removing = it }
+                if (identity.choices.isNotEmpty()) SavedAccounts(true) { removing = it }
+                Text("v${BuildConfig.VERSION_NAME}", Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
             }
             RemovePrompt(removing, { removing = null }, identity::remove)
         }
@@ -159,7 +180,6 @@ internal fun LoginRoute() {
 @Composable
 internal fun AccountRoute(onBack: () -> Unit) {
     val identity = LocalIdentity.current
-    var logout by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<AccountChoice?>(null) }
     val close: () -> Unit = { if (!identity.busy) onBack() }
     BackHandler(onBack = close)
@@ -170,13 +190,9 @@ internal fun AccountRoute(onBack: () -> Unit) {
         }
         SavedAccounts(true) { removing = it }
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-            KitActionRow(KitIcons.PersonAdd, "添加账号", "登录另一个账号并保留当前账号", identity::beginAdd, enabled = !identity.busy)
-            KitActionRow(KitIcons.Logout, "退出当前账号", "断开实时连接并删除本机保存", { logout = true }, enabled = !identity.busy, danger = true, showDivider = false)
+            KitActionRow(KitIcons.PersonAdd, "添加账号", "登录另一个账号并保留当前账号", identity::beginAdd, enabled = !identity.busy, showDivider = false)
         }
     }
     RemovePrompt(removing, { removing = null }, identity::remove)
-    if (logout) KitDialog(onDismissRequest = { logout = false }, title = "退出 @${identity.ownerHandle}？", confirmLabel = "确认退出", onConfirm = { logout = false; identity.logout() }) {
-        Text("将断开此账号的实时连接，并删除本机保存的此账号。其他账号仍会保留。", style = MaterialTheme.typography.bodyMedium, color = Kit.colors.muted)
-    }
 }
 

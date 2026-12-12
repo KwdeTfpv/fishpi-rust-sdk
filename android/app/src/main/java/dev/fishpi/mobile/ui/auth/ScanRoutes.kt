@@ -8,21 +8,36 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -33,7 +48,6 @@ import com.google.zxing.qrcode.QRCodeWriter
 import dev.fishpi.mobile.compat.auth.CameraFrame
 import dev.fishpi.mobile.domain.session.OfficialScan
 import dev.fishpi.mobile.domain.session.ScanPage
-import dev.fishpi.mobile.domain.session.ScanSnapshot
 import dev.fishpi.mobile.domain.session.ScanState
 import dev.fishpi.mobile.ui.kit.*
 import kotlinx.coroutines.delay
@@ -53,43 +67,195 @@ private fun Scanner(read: (String) -> Unit) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) granted = permission() }
         owner.lifecycle.addObserver(observer); onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    if (granted && !failure) Box(Modifier.fillMaxWidth().aspectRatio(1.2f).clip(MaterialTheme.shapes.large).background(Kit.colors.raised), contentAlignment = Alignment.Center) {
-        CameraFrame(Modifier.fillMaxSize(), read) { failure = true }
-        Box(Modifier.fillMaxWidth(.62f).aspectRatio(1f).border(KitSpacing.xs, Kit.colors.accent, MaterialTheme.shapes.medium))
-        KitSurface(Modifier.align(Alignment.BottomCenter).padding(Kit.sizes.item), color = Kit.colors.surface, shape = MaterialTheme.shapes.small) {
-            Text("将二维码放入框内", Modifier.padding(KitSpacing.sm), color = Kit.colors.text)
+    if (granted && !failure) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+            ScannerPreview(read) { failure = true }
+            Text(
+                "将二维码放入框内，扫描后需在两端确认。",
+                Modifier.fillMaxWidth(),
+                style = MaterialTheme.typography.bodySmall,
+                color = Kit.colors.muted,
+                textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
+    AuthSheet {
+        if (!granted) {
+            ScannerStateHeader(KitIcons.CameraAlt, "需要相机权限", "扫描另一台设备上的登录码；也可以返回改用账号密码。")
+            KitButton("允许使用相机", { launcher.launch(Manifest.permission.CAMERA) }, Modifier.fillMaxWidth())
+            KitButton(
+                "打开应用设置",
+                {
+                    try {
+                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                    } catch (_: Exception) {
+                        deniedSettings = true
+                    }
+                },
+                Modifier.fillMaxWidth(),
+                prominent = false,
+            )
+            if (deniedSettings) AuthNotice("请在系统设置 → 应用 → 本应用 → 权限中开启相机。", true)
+        } else {
+            ScannerStateHeader(KitIcons.WarningAmber, "无法使用相机", "无法打开后置摄像头或识别二维码。请确认相机可用后重试。")
+            KitButton("重试相机", { failure = false }, Modifier.fillMaxWidth())
         }
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-        IdentityHeading("登录客户端", "扫描客户端登录码", "识别登录码后将联网核验账号；两端确认后才会登录。")
-        if (!granted) {
-            StatusText("尚未取得相机权限。可允许使用相机，或返回使用其他方式。")
-            KitButton("允许使用相机", { launcher.launch(Manifest.permission.CAMERA) })
-            KitButton("打开应用设置", { try { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) } catch (_: Exception) { deniedSettings = true } }, prominent = false)
-            if (deniedSettings) StatusText("请在系统设置 → 应用 → 本应用 → 权限中开启相机。")
-        } else if (failure) {
-            StatusText("无法打开后置摄像头或识别二维码。请确认相机可用后重试。")
-            KitButton("重试相机", { failure = false })
+}
+
+@Composable
+private fun ScannerPreview(onRead: (String) -> Unit, onFailure: () -> Unit) {
+    val colors = Kit.colors
+    val reduced = rememberReducedMotion()
+    val phase = if (reduced) {
+        0.5f
+    } else {
+        val transition = rememberInfiniteTransition(label = "auth-scan")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Restart),
+            label = "auth-scan-phase",
+        )
+        value
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .fishPiPanel(
+                shape = RoundedCornerShape(KitRadius.card),
+                containerColor = colors.raised,
+                borderColor = colors.outlineStrong,
+                borderWidth = Kit.sizes.border,
+            ),
+    ) {
+        CameraFrame(Modifier.fillMaxSize(), onRead, onFailure)
+        Canvas(Modifier.fillMaxSize()) {
+            val inset = size.minDimension * 0.18f
+            val length = size.minDimension * 0.09f
+            val stroke = 2.5.dp.toPx()
+            val frame = Rect(inset, inset, size.width - inset, size.height - inset)
+            drawRect(colors.outline.copy(alpha = 0.45f), topLeft = frame.topLeft, size = frame.size, style = Stroke(1.dp.toPx()))
+            fun corner(x: Float, y: Float, dx: Float, dy: Float) {
+                drawLine(colors.accent, Offset(x, y), Offset(x + dx * length, y), stroke, StrokeCap.Round)
+                drawLine(colors.accent, Offset(x, y), Offset(x, y + dy * length), stroke, StrokeCap.Round)
+            }
+            corner(frame.left, frame.top, 1f, 1f)
+            corner(frame.right, frame.top, -1f, 1f)
+            corner(frame.left, frame.bottom, 1f, -1f)
+            corner(frame.right, frame.bottom, -1f, -1f)
+            val lineY = frame.top + frame.height * phase
+            drawLine(
+                colors.accent.copy(alpha = 0.9f),
+                Offset(frame.left + 10.dp.toPx(), lineY),
+                Offset(frame.right - 10.dp.toPx(), lineY),
+                2.dp.toPx(),
+                StrokeCap.Round,
+            )
         }
+    }
+}
+
+@Composable
+private fun ScannerStateHeader(icon: ImageVector, title: String, detail: String) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+        KitIconTile(icon, Kit.colors.accent, size = 52.dp, filled = true)
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Kit.colors.text)
+        Text(detail, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.muted)
     }
 }
 
 @Composable
 private fun LoginQr(payload: String) {
     val matrix = remember(payload) { runCatching { QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, 0, 0) }.getOrNull() }
-    if (matrix == null) { StatusText("无法生成可扫描的二维码。请拒绝本次请求，再生成新码。"); return }
-    Canvas(Modifier.fillMaxWidth(.86f).aspectRatio(1f).semantics { contentDescription = "仅供另一台设备扫码的短时登录二维码" }) {
-        drawRect(Color.White)
-        val side = (size.minDimension / matrix.width).toInt()
-        if (side > 0) {
-            val left = ((size.width - side * matrix.width) / 2).toInt()
-            val top = ((size.height - side * matrix.height) / 2).toInt()
-            val cell = Size(side.toFloat(), side.toFloat())
-            for (y in 0 until matrix.height) for (x in 0 until matrix.width) if (matrix[x, y]) {
-                drawRect(Color.Black, Offset((left + x * side).toFloat(), (top + y * side).toFloat()), cell)
+    if (matrix == null) {
+        AuthNotice("无法生成可扫描的二维码。请拒绝本次请求，再生成新码。", true)
+        return
+    }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .widthIn(max = 300.dp)
+                .fillMaxWidth(0.82f)
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(KitRadius.tile))
+                .background(Color.White)
+                .padding(KitSpacing.lg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(Modifier.fillMaxSize().semantics { contentDescription = "仅供另一台设备扫码的短时登录二维码" }) {
+                val side = (size.minDimension / matrix.width).toInt()
+                if (side > 0) {
+                    val left = ((size.width - side * matrix.width) / 2).toInt()
+                    val top = ((size.height - side * matrix.height) / 2).toInt()
+                    val cell = Size(side.toFloat(), side.toFloat())
+                    for (y in 0 until matrix.height) for (x in 0 until matrix.width) if (matrix[x, y]) {
+                        drawRect(Color.Black, Offset((left + x * side).toFloat(), (top + y * side).toFloat()), cell)
+                    }
+                }
             }
         }
     }
+}
+
+@Composable
+private fun ScanStatusPill(state: ScanState) {
+    val colors = Kit.colors
+    val (label, tone) = when (state) {
+        ScanState.Waiting -> "等待扫码" to colors.muted
+        ScanState.Claimed -> "已扫码 · 待核对" to colors.accent
+        ScanState.AppConfirmed -> "待批准" to colors.accent
+        ScanState.Approved -> "已批准 · 待换码" to colors.success
+        ScanState.Consumed -> "已完成" to colors.success
+        ScanState.Denied -> "已拒绝" to colors.danger
+    }
+    Row(
+        Modifier
+            .fishPiPanel(
+                shape = CircleShape,
+                containerColor = tone.copy(alpha = 0.12f),
+                borderColor = tone.copy(alpha = 0.40f),
+                borderWidth = Kit.sizes.border,
+            )
+            .padding(horizontal = KitSpacing.md, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs),
+    ) {
+        Box(Modifier.size(6.dp).background(tone, CircleShape))
+        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = tone)
+    }
+}
+
+@Composable
+private fun ScanSteps() {
+    val colors = Kit.colors
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
+        listOf("生成一次性登录码", "另一台设备扫码并核对账号", "两端确认后登录此设备").forEachIndexed { index, text ->
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .background(colors.accent.copy(alpha = 0.14f), CircleShape)
+                        .border(Kit.sizes.border, colors.accent.copy(alpha = 0.50f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("${index + 1}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = colors.accent)
+                }
+                Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.text)
+            }
+        }
+    }
+}
+
+private fun scanNote(issuer: Boolean, state: ScanState): String = when (state) {
+    ScanState.Waiting -> if (issuer) "请用要登录的设备扫描二维码，不要分享或转发。" else "正在检查登录码…"
+    ScanState.Claimed -> if (issuer) "另一台设备已扫码，正在等待对方核对账号。" else "请核对账号。不是你要登录的账号，请拒绝。"
+    ScanState.AppConfirmed -> if (issuer) "扫码端已确认此账号，请核对后再批准登录。" else "本机已确认，等待发码端批准。"
+    ScanState.Approved -> if (issuer) "已批准，正在等待对方换码；尚不能确定登录完成。" else "双端均已确认，换码将为本机保存独立凭据。"
+    ScanState.Consumed -> "请求已消费。"
+    ScanState.Denied -> "请求已被拒绝。"
 }
 
 @Composable
@@ -108,7 +274,10 @@ private fun ScanRoute(issuer: Boolean, back: () -> Unit) {
     val owner = identity.session?.handle
     if (issuer && owner == null) {
         BackHandler(onBack = back)
-        IdentityFrame("为另一台设备登录 App", back) { StatusText("当前没有已登录的网站会话，请先使用账号密码登录。") }
+        AuthScaffold(title = "授权其他设备登录", back = back) {
+            Spacer(Modifier.height(KitSpacing.xl))
+            AuthNotice("当前没有已登录的网站会话，请先使用账号密码登录。", true)
+        }
         return
     }
     var serial by remember(owner) { mutableIntStateOf(0) }
@@ -133,56 +302,140 @@ private fun ScanRoute(issuer: Boolean, back: () -> Unit) {
             if (flow.page == ScanPage.Finished || (flow.page == ScanPage.Initial && !flow.busy)) back() else leaving = true
         }
         BackHandler(onBack = leave)
-        IdentityFrame(if (issuer) "为另一台设备登录 App" else "扫码登录", leave, flow.busy && !flow.reading) {
+        AuthScaffold(title = if (issuer) "授权其他设备登录" else "扫码登录本机", back = leave, brand = true) {
             when (flow.page) {
-                ScanPage.Initial -> if (issuer) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                    IdentityHeading("发码账号 · @${identity.ownerHandle}", identity.ownerName, "此码用于让另一台设备登录这个账号，不会授权网页登录。需要当前会话有网站发码权限。")
-                    KitButton("为此账号生成登录码", { run { flow.create() } }, enabled = !flow.busy)
-                } else if (flow.busy) StatusText("正在检查登录码…", false) else Scanner { raw -> run { flow.scan(raw) } }
-                ScanPage.RetryClaim -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                    IdentityHeading("登录此设备", "绑定扫码请求", "绑定后才会显示要登录的账号；现在还没有登录。")
-                    StatusText(flow.message)
-                    if (!flow.busy) KitButton("用同一绑定证明重查", { run { flow.claim() } }, enabled = !flow.throttled)
-                }
-                ScanPage.Active -> flow.snapshot?.let { current -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                    val account = current.account
-                    if (issuer) IdentityHeading("发码账号", identity.ownerName, "@${identity.ownerHandle}")
-                    else if (account != null) IdentityHeading("将登录此设备的账号", account.nickname.ifBlank { account.name }, "@${account.name} · ID ${account.id}")
-                    ScanProgress(issuer, current)
-                    Text("此码还剩 ${flow.seconds} 秒有效", color = Kit.colors.muted)
-                    if (issuer && current.state == ScanState.Waiting) current.qr?.let { LoginQr(it) }
-                    StatusText(flow.message)
-                    when {
-                        !issuer && current.state == ScanState.Claimed && account != null -> KitButton("确认登录 @${account.name}", { run { flow.decide(true, account.id) } }, enabled = flow.canDecide)
-                        issuer && current.state == ScanState.AppConfirmed -> KitButton("批准这台设备登录 @${identity.ownerHandle}", { run { flow.decide(true) } }, enabled = flow.canDecide)
-                        !issuer && current.state == ScanState.Approved -> KitButton("换码并登录此设备", { run { flow.exchange(identity) } }, enabled = flow.canExchange)
+                ScanPage.Initial -> if (issuer) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(KitSpacing.lg)) {
+                        Spacer(Modifier.height(KitSpacing.md))
+                        AuthHeroIcon(KitIcons.QrCodeScanner)
+                        AuthSheet {
+                            Text(
+                                "授权其他设备登录",
+                                Modifier.fillMaxWidth(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                            )
+                            ScanSteps()
+                        }
+                        AuthSheet(spacing = KitSpacing.xs) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(identity.ownerName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                    Text("@${identity.ownerHandle}", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+                                }
+                                KitBadge("发码账号")
+                            }
+                            Text("此码只用于登录这个账号，不会授权网页登录。", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+                        }
+                        KitButton("为此账号生成登录码", { run { flow.create() } }, Modifier.fillMaxWidth(), enabled = !flow.busy)
+                        Text("代码短时有效，请勿转发给他人。", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted, textAlign = TextAlign.Center)
                     }
-                    if (flow.checkRequired) KitButton("查询最新状态", { run { flow.refresh() } }, enabled = !flow.busy && !flow.throttled, prominent = false)
-                    KitButton("拒绝本次登录", { run { flow.decide(false) } }, enabled = flow.canDecide, prominent = false)
-                } }
-                ScanPage.Finished -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                    IdentityHeading(if (issuer) "发码端" else "扫码端", "本次请求已结束")
-                    StatusText(flow.message, false)
-                    KitButton(if (issuer) "准备新码" else "重新扫描", { serial++ })
-                    KitTextAction("返回", back)
+                } else if (flow.busy) {
+                    Spacer(Modifier.height(KitSpacing.xl))
+                    AuthNotice("正在检查登录码…", false)
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
+                        Scanner { raw -> run { flow.scan(raw) } }
+                    }
+                }
+
+                ScanPage.RetryClaim -> {
+                    Spacer(Modifier.height(KitSpacing.md))
+                    AuthSheet {
+                        ScannerStateHeader(KitIcons.WarningAmber, "绑定扫码请求", "绑定后才会显示要登录的账号；现在还没有登录。")
+                        AuthNotice(flow.message, true)
+                    }
+                    if (!flow.busy) KitButton("用同一绑定证明重查", { run { flow.claim() } }, Modifier.fillMaxWidth(), enabled = !flow.throttled)
+                }
+
+                ScanPage.Active -> flow.snapshot?.let { current ->
+                    val state = current.state
+                    val total = flow.totalSeconds.takeIf { it > 0L } ?: flow.seconds.coerceAtLeast(1L)
+                    val progress = (flow.seconds.toFloat() / total).coerceIn(0f, 1f)
+                    val pending = current.account
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
+                        if (issuer) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("发码账号", style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
+                                    Text(identity.ownerName, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                                }
+                                ScanStatusPill(state)
+                            }
+                        } else {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { ScanStatusPill(state) }
+                        }
+                        Text(scanNote(issuer, state), Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted, textAlign = TextAlign.Center)
+                        if (issuer && state == ScanState.Waiting) {
+                            AuthSheet {
+                                current.qr?.let { LoginQr(it) }
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("剩余 ${flow.seconds} 秒", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+                                    Text("${(progress * 100f).toInt()}%", style = MaterialTheme.typography.labelMedium, color = Kit.colors.muted)
+                                }
+                                KitProgressBar(progress)
+                            }
+                        }
+                        if (!issuer && pending != null) {
+                            AuthSheet(spacing = KitSpacing.xs) {
+                                Text("将登录此设备的账号", style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
+                                Text(pending.nickname.ifBlank { pending.name }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text("@${pending.name} · ID ${pending.id}", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+                            }
+                        }
+                        AuthNotice(flow.message, flow.checkRequired.not())
+                        val primary: Pair<String, () -> Unit>? = when {
+                            issuer && state == ScanState.AppConfirmed -> "批准这台设备登录" to { run { flow.decide(true) } }
+                            !issuer && state == ScanState.Claimed && pending != null -> "确认登录 @${pending.name}" to { run { flow.decide(true, pending.id) } }
+                            !issuer && state == ScanState.Approved -> "换码并登录此设备" to { run { flow.exchange(identity) } }
+                            else -> null
+                        }
+                        primary?.let { (label, action) ->
+                            KitButton(
+                                label,
+                                action,
+                                Modifier.fillMaxWidth(),
+                                enabled = if (!issuer && state == ScanState.Approved) flow.canExchange else flow.canDecide,
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            if (flow.checkRequired) {
+                                KitTextAction("查询最新状态", { run { flow.refresh() } }, enabled = !flow.busy && !flow.throttled, compact = true)
+                                Spacer(Modifier.width(KitSpacing.sm))
+                            }
+                            KitTextAction("拒绝本次登录", { run { flow.decide(false) } }, enabled = flow.canDecide, compact = true, tint = Kit.colors.danger)
+                        }
+                    }
+                }
+
+                ScanPage.Finished -> {
+                    val success = flow.snapshot?.state == ScanState.Consumed
+                    val tint = if (success) Kit.colors.success else Kit.colors.danger
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(KitSpacing.lg)) {
+                        Spacer(Modifier.height(KitSpacing.xl))
+                        KitIconTile(if (success) KitIcons.CheckCircle else KitIcons.ErrorOutline, tint, size = 72.dp, filled = true)
+                        Text(
+                            if (success) (if (issuer) "另一台设备已登录" else "已登录此设备") else "本次扫码登录已结束",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center,
+                        )
+                        AuthSheet { Text(flow.message.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = Kit.colors.muted) }
+                        KitButton(if (issuer) "准备新码" else "重新扫描", { serial++ }, Modifier.fillMaxWidth())
+                        KitTextAction("返回", back)
+                    }
                 }
             }
         }
-        if (leaving) KitDialog(onDismissRequest = { leaving = false }, title = "离开本次扫码登录？", confirmLabel = "仅离开", dismissLabel = "继续查看", onConfirm = { leaving = false; back() }) {
+        if (leaving) KitDialog(
+            onDismissRequest = { leaving = false },
+            title = "离开本次扫码登录？",
+            confirmLabel = "仅离开",
+            dismissLabel = "继续查看",
+            onConfirm = { leaving = false; back() },
+        ) {
             Text("仅离开会停止本机跟进，不会撤回已经提交的决定。未消费的码会到期；如果要立即拒绝，请返回后选择“拒绝本次登录”。", style = MaterialTheme.typography.bodyMedium, color = Kit.colors.muted)
         }
     }
 }
-
-@Composable
-private fun ScanProgress(issuer: Boolean, current: ScanSnapshot) {
-    Text(when (current.state) {
-        ScanState.Waiting -> "请用要登录的设备扫码。不要分享或转发此码。"
-        ScanState.Claimed -> if (issuer) "另一台设备已扫码，正在等待对方核对账号。" else "请核对账号。不是你要登录的账号，请拒绝。"
-        ScanState.AppConfirmed -> if (issuer) "扫码端已确认此账号。请核对另一台设备是你本人正在操作的设备，再批准登录。" else "本机已确认账号，请回到生成二维码的一端批准登录。"
-        ScanState.Approved -> if (issuer) "已批准，正在等待对方换码；尚不能确定登录完成。" else "双端均已确认。换码将为此设备保存独立的 App 凭据，不会复制发码端会话。"
-        ScanState.Consumed -> "请求已消费。"
-        ScanState.Denied -> "请求已被拒绝。"
-    })
-}
-

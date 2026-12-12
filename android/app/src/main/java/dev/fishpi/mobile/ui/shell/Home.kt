@@ -26,16 +26,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.fishpi.mobile.ui.bottomBarContentPadding
@@ -45,7 +50,6 @@ import dev.fishpi.mobile.ui.kit.KitEmpty
 import dev.fishpi.mobile.ui.kit.KitHairline
 import dev.fishpi.mobile.ui.kit.KitIconAction
 import dev.fishpi.mobile.ui.kit.KitIcons
-import dev.fishpi.mobile.ui.kit.KitProgressBar
 import dev.fishpi.mobile.ui.kit.KitRadius
 import dev.fishpi.mobile.ui.kit.KitSectionHeader
 import dev.fishpi.mobile.ui.kit.KitSpacing
@@ -54,7 +58,7 @@ import dev.fishpi.mobile.ui.kit.KitTopBar
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 
 internal enum class HomeLayout { A, B, C }
-internal data class WorkSnapshot(val greeting: String, val day: String, val status: String, val hours: String, val progress: Float?, val activity: String?)
+internal data class WorkSnapshot(val greeting: String, val day: String, val status: String, val hours: String, val progress: Float?, val activity: String?, val resting: Boolean = false)
 internal data class HomeArticle(val id: String, val title: String, val author: String, val tags: String, val comments: Long, val sticky: Boolean, val perfect: Boolean)
 internal data class HomeChat(
     val node: String = "聊天室",
@@ -179,7 +183,7 @@ private fun HomeFocus(work: WorkSnapshot, wide: Boolean, onOpen: () -> Unit, onA
         Spacer(Modifier.height(KitSpacing.lg))
         WorkBand(work, onOpen, onAdjust)
         Spacer(Modifier.height(KitSpacing.sm))
-        KitProgressBar(progress = work.progress, modifier = Modifier.fillMaxWidth())
+        WorkProgress(work, Modifier.fillMaxWidth())
         WorkStatusLine(work)
     }
 }
@@ -201,14 +205,44 @@ private fun WorkStatusLine(work: WorkSnapshot) {
 
 @Composable
 private fun WorkBand(work: WorkSnapshot, onOpen: () -> Unit, onAdjust: () -> Unit) {
-    val percent = work.progress?.let { "${(it.coerceIn(0f, 1f) * 100).toInt()}%" } ?: "—"
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Metric(percent, "今日进度", onOpen)
-        Metric(work.hours.removePrefix("距下班").trim().ifBlank { work.hours }, "距下班", onAdjust, alignEnd = true)
+        Metric(work.progressLabel(), "今日进度", onOpen)
+        Metric(if (work.resting) "休息日" else work.hours, "工作时间", onAdjust, alignEnd = true)
+    }
+}
+
+private fun WorkSnapshot.progressLabel(): String = when {
+    resting -> "休息"
+    progress != null -> "${(progress.coerceIn(0f, 1f) * 100).toInt()}%"
+    else -> "—"
+}
+
+@Composable
+private fun WorkProgress(work: WorkSnapshot, modifier: Modifier = Modifier, height: Dp = 6.dp) {
+    val c = Kit.colors
+    val shape = CircleShape
+    val labels = remember(work.hours) { work.hours.split('–', '-').map { it.trim() }.takeIf { it.size == 2 && it.none(String::isBlank) } }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+        Box(
+            Modifier.fillMaxWidth().height(height).clip(shape).background(c.soft).semantics {
+                if (work.resting) contentDescription = "今天休息，不计算今日进度"
+                else work.progress?.let { progressBarRangeInfo = ProgressBarRangeInfo(it.coerceIn(0f, 1f), 0f..1f) }
+            },
+        ) {
+            if (!work.resting && work.progress != null) {
+                Box(
+                    Modifier.fillMaxWidth(work.progress.coerceIn(0f, 1f)).fillMaxHeight().clip(shape).background(c.accent),
+                )
+            }
+        }
+        if (labels != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(labels[0], style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1)
+            Text(labels[1], style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1)
+        }
     }
 }
 
@@ -239,7 +273,7 @@ private fun Metric(value: String, label: String, onClick: () -> Unit, alignEnd: 
 @Composable
 private fun HomeStrip(work: WorkSnapshot, onOpen: () -> Unit, onAdjust: () -> Unit) {
     val c = Kit.colors
-    val percent = work.progress?.let { "${(it.coerceIn(0f, 1f) * 100).toInt()}%" } ?: "—"
+    val percent = work.progressLabel()
     Column(
         Modifier.fillMaxWidth()
             .clickable(role = Role.Button, onClickLabel = "查看摸鱼面板", onClick = onOpen)
@@ -274,7 +308,7 @@ private fun HomeStrip(work: WorkSnapshot, onOpen: () -> Unit, onAdjust: () -> Un
                 maxLines = 1,
             )
         }
-        KitProgressBar(progress = work.progress, modifier = Modifier.fillMaxWidth())
+        WorkProgress(work, Modifier.fillMaxWidth())
         Text(
             listOfNotNull(work.status.takeIf(String::isNotBlank), work.activity?.let { "活跃 $it" }).joinToString(" · "),
             style = MaterialTheme.typography.labelSmall,
@@ -320,16 +354,14 @@ private fun HomeGreeting(work: WorkSnapshot, onOpen: () -> Unit, onAdjust: () ->
             )
             Text("今日进度", style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1)
             Text(
-                work.progress?.let { "${(it.coerceIn(0f, 1f) * 100).toInt()}%" } ?: "—",
+                work.progressLabel(),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = c.accent,
                 maxLines = 1,
             )
         }
-        work.progress?.let { progress ->
-            KitProgressBar(progress = progress, modifier = Modifier.fillMaxWidth().padding(top = KitSpacing.xs))
-        }
+        WorkProgress(work, Modifier.fillMaxWidth().padding(top = KitSpacing.xs), height = 5.dp)
     }
 }
 

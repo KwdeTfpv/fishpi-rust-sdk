@@ -47,7 +47,7 @@ internal fun DisplayPreferencesRoute(handle: Long, onBack: () -> Unit) {
     DisposableEffect(controller) { onDispose { controller.close() } }
     val state by controller.state.collectAsStateWithLifecycle()
     when {
-        state.loading && state.profile == null -> PreferencePage("显示与偏好", onBack) {
+        state.loading && state.profile == null -> PreferencePage("社区显示与偏好", onBack) {
             item {
                 Box(Modifier.fillMaxWidth().padding(KitSpacing.xl), contentAlignment = Alignment.Center) {
                     KitSkeletonList(rows = 2, avatar = false)
@@ -55,7 +55,7 @@ internal fun DisplayPreferencesRoute(handle: Long, onBack: () -> Unit) {
             }
         }
 
-        state.error != null && state.profile == null -> PreferencePage("显示与偏好", onBack) {
+        state.error != null && state.profile == null -> PreferencePage("社区显示与偏好", onBack) {
             item {
                 KitEmpty(
                     title = "暂时无法读取偏好",
@@ -72,7 +72,7 @@ internal fun DisplayPreferencesRoute(handle: Long, onBack: () -> Unit) {
 
 @Composable
 private fun PreferencesContent(controller: PreferencesController, state: PreferencesState, onBack: () -> Unit) {
-    PreferencePage("显示与偏好", onBack) {
+    PreferencePage("社区显示与偏好", onBack) {
         if (state.saving != null || state.saveError != null || state.notice != null) {
             item(key = "status") {
                 when {
