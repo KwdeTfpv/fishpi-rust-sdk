@@ -3,6 +3,8 @@
 -dontwarn org.commonmark.ext.gfm.strikethrough.Strikethrough
 
 -keep class dev.fishpi.mobile.data.account.AccountNative { *; }
+-keep class dev.fishpi.mobile.data.account.CaptchaNative { *; }
+-keep class dev.fishpi.mobile.data.account.CaptchaGate { *; }
 -keep class dev.fishpi.mobile.data.account.CredentialSlot { *; }
 -keep interface dev.fishpi.mobile.data.account.AccountEndObserver { *; }
 -keepclassmembers class * implements dev.fishpi.mobile.data.account.AccountEndObserver { public void onEnded(long); }

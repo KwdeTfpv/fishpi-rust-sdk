@@ -1,6 +1,7 @@
 package dev.fishpi.mobile.domain.session
 
 import dev.fishpi.mobile.data.account.AccountFailure
+import dev.fishpi.mobile.data.account.CaptchaGate
 import dev.fishpi.mobile.data.account.EnrollmentNative
 import dev.fishpi.mobile.data.account.accountData
 import kotlinx.coroutines.CancellationException
@@ -80,7 +81,10 @@ internal object Registration {
 
     suspend fun captchaOptions(): String = call(Action.Captcha, { EnrollmentNative.captchaOptions() }) { data ->
         if (data.getString("provider") != "geetest4") throw RegistrationIssue("当前站点使用了客户端不支持的验证组件。")
-        data.getString("captchaId").also { check(it.isNotBlank()) }
+        data.getString("captchaId").also {
+            check(it.isNotBlank())
+            CaptchaGate.rememberCaptchaId(it)
+        }
     }
 
     suspend fun options(referral: String): RegistrationPolicy = call(Action.Options, { EnrollmentNative.options(referral) }) { data ->

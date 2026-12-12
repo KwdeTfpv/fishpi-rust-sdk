@@ -22,6 +22,8 @@ import org.json.JSONObject
 private const val gateway = "https://appassets.androidplatform.net/fishpi/captcha.html"
 private const val captchaResult = "fishpi:geetest-result"
 private const val captchaError = "fishpi:geetest-error"
+private const val captchaReady = "fishpi:geetest-ready"
+private const val captchaClosed = "fishpi:geetest-closed"
 
 private fun captchaProof(raw: String?): String? {
     if (raw.isNullOrBlank() || raw.length > 32768) return null
@@ -38,12 +40,23 @@ private fun captchaProof(raw: String?): String? {
 }
 
 @Composable
-internal fun ChallengeBrowser(modifier: Modifier, captchaId: String, result: (String) -> Unit, fail: (String) -> Unit, loading: (Boolean) -> Unit) {
+internal fun ChallengeBrowser(
+    modifier: Modifier,
+    captchaId: String,
+    result: (String) -> Unit,
+    fail: (String) -> Unit,
+    loading: (Boolean) -> Unit,
+    ready: () -> Unit = {},
+    closed: () -> Unit = {},
+    product: String = "float",
+) {
     val context = LocalContext.current
     val browser = remember(context, captchaId) { try { WebView(context) } catch (_: RuntimeException) { null } }
     val done by rememberUpdatedState(result)
     val error by rememberUpdatedState(fail)
     val progress by rememberUpdatedState(loading)
+    val shown by rememberUpdatedState(ready)
+    val dismissed by rememberUpdatedState(closed)
     if (browser == null) {
         LaunchedEffect(Unit) { progress(false); error("无法启动验证页，请启用或更新系统 WebView 后重试。") }
         return
@@ -53,6 +66,7 @@ internal fun ChallengeBrowser(modifier: Modifier, captchaId: String, result: (St
         var alive = true
         var finished = false
         var started = false
+        var readySent = false
         var rendererGone = false
         fun reject(reason: String) {
             if (alive && !finished) { finished = true; progress(false); error(reason) }
@@ -75,6 +89,8 @@ internal fun ChallengeBrowser(modifier: Modifier, captchaId: String, result: (St
                 response.confirm("")
                 if (!alive || finished || url != gateway || view.url != gateway) return true
                 when (message) {
+                    captchaReady -> if (!finished && !readySent) { readySent = true; shown() }
+                    captchaClosed -> if (!finished) { finished = true; progress(false); dismissed() }
                     captchaResult -> {
                         val proof = captchaProof(defaultValue)
                         if (proof == null) reject("没有收到完整的极验结果，请重新验证。")
@@ -118,7 +134,7 @@ internal fun ChallengeBrowser(modifier: Modifier, captchaId: String, result: (St
                 if (url != gateway || view.url != gateway) { reject("验证页来源不正确。"); return }
                 started = true
                 progress(false)
-                view.evaluateJavascript("(function(){window.AndroidCaptcha={onResult:r=>prompt('$captchaResult',String(r)),onFailed:()=>prompt('$captchaError','')};try{startGeetest(${JSONObject.quote(captchaId)});}catch(e){window.AndroidCaptcha.onFailed();}})();", null)
+                view.evaluateJavascript("(function(){window.AndroidCaptcha={onResult:r=>prompt('$captchaResult',String(r)),onFailed:()=>prompt('$captchaError',''),onReady:()=>prompt('$captchaReady',''),onClosed:()=>prompt('$captchaClosed','')};try{startGeetest(${JSONObject.quote(captchaId)},${JSONObject.quote(product)});}catch(e){window.AndroidCaptcha.onFailed();}})();", null)
             }
         }
         progress(true)

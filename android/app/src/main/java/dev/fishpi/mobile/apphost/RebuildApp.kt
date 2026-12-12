@@ -18,9 +18,11 @@ import dev.fishpi.mobile.AppSession
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.LocalAppSession
 import dev.fishpi.mobile.data.SessionStore
+import dev.fishpi.mobile.domain.session.CaptchaVerification
 import dev.fishpi.mobile.domain.session.Identity
 import dev.fishpi.mobile.realtime.PendingRealtimeNavigation
 import dev.fishpi.mobile.realtime.RealtimeNotifier
+import dev.fishpi.mobile.ui.auth.CaptchaGateHost
 import dev.fishpi.mobile.ui.auth.LocalIdentity
 import dev.fishpi.mobile.ui.auth.LoginRoute
 import dev.fishpi.mobile.ui.kit.*
@@ -50,7 +52,10 @@ fun RebuildApp(onDarkTheme: (Boolean) -> Unit) {
         }
     }
     DisposableEffect(identity) { onDispose { identity.deactivate() } }
-    LaunchedEffect(identity) { identity.startup() }
+    LaunchedEffect(identity) {
+        CaptchaVerification.install()
+        identity.startup()
+    }
     val current = identity.session
     themes.Provide(onDarkTheme) {
         CompositionLocalProvider(LocalIdentity provides identity) {
@@ -76,6 +81,7 @@ fun RebuildApp(onDarkTheme: (Boolean) -> Unit) {
                         }
                     }
                 }
+                CaptchaGateHost()
                 if (confirmLogout && current != null) KitDialog(onDismissRequest = { confirmLogout = false }, title = "退出 @${current.user.userName}？", confirmLabel = "确认退出", onConfirm = { confirmLogout = false; identity.logout() }) {
                     Text("将移除此账号的本机登录；不会影响其他账号。", color = dev.fishpi.mobile.ui.kit.Kit.colors.muted)
                 }

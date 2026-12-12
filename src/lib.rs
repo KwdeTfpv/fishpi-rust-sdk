@@ -48,6 +48,7 @@ pub mod admin;
 pub mod app_login;
 pub mod appearance;
 mod auth;
+pub mod captcha;
 pub mod authored_articles;
 pub mod breezemoons;
 pub mod chatroom;
@@ -91,11 +92,13 @@ pub mod uploads;
 mod validation;
 
 pub use auth::{LoginOutcome, PasswordLogin};
+pub use captcha::{CaptchaFuture, CaptchaHandler, CaptchaSolution};
 pub use error::Error;
 pub use idempotency::IdempotencyKey;
 pub use resource::Pagination;
 pub use session::{DelegatedSessionStore, Session, WebsiteBinding, WebsiteCookie, WebsiteSessionStore};
 
+use std::sync::Arc;
 use transport::Transport;
 
 #[derive(Clone)]
@@ -112,5 +115,9 @@ impl FishPi {
         Ok(Self {
             http: Transport::new(origin)?,
         })
+    }
+
+    pub fn set_captcha_handler(&self, handler: Arc<dyn CaptchaHandler>) -> Result<(), Error> {
+        self.http.install_captcha(handler)
     }
 }

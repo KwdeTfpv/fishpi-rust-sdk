@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import android.content.Intent
 import androidx.core.view.WindowCompat
 import dev.fishpi.mobile.apphost.RebuildApp
+import dev.fishpi.mobile.domain.session.CaptchaVerification
 import dev.fishpi.mobile.realtime.PendingRealtimeNavigation
 import dev.fishpi.mobile.realtime.NavigationReceipts
 
@@ -37,6 +38,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        CaptchaVerification.setForeground(true)
+    }
+
+    override fun onPause() {
+        CaptchaVerification.setForeground(false)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {

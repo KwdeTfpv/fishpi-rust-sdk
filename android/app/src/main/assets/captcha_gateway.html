@@ -22,18 +22,31 @@ html, body {
 <div id="box"></div>
 <script src="https://static.geetest.com/v4/gt4.js"></script>
 <script>
-function startGeetest(captchaId) {
+function startGeetest(captchaId, product) {
     if (typeof initGeetest4 !== 'function') {
         AndroidCaptcha.onFailed('验证组件脚本未能加载');
         return;
     }
     try {
+        var mode = product === 'popup' || product === 'bind' ? product : 'float';
         initGeetest4({
             captchaId: captchaId,
-            product: 'float',
-            language: 'zh-cn'
+            product: mode,
+            language: 'zh-cn',
+            mask: { outside: false, bgColor: 'rgba(0,0,0,0.24)' }
         }, function (captchaObj) {
-            captchaObj.appendTo('#box');
+            if (mode !== 'bind') {
+                captchaObj.appendTo('#box');
+            }
+            captchaObj.onReady(function () {
+                AndroidCaptcha.onReady();
+                if (mode === 'bind' && typeof captchaObj.showCaptcha === 'function') {
+                    captchaObj.showCaptcha();
+                }
+            });
+            captchaObj.onClose(function () {
+                AndroidCaptcha.onClosed();
+            });
             captchaObj.onSuccess(function () {
                 var result = captchaObj.getValidate();
                 if (result) {

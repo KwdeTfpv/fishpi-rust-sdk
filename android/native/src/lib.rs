@@ -4,6 +4,7 @@ mod account_settings;
 mod accounts;
 mod admin;
 mod article_pages;
+mod captcha;
 mod careers;
 mod direct_messages;
 mod enrollment;

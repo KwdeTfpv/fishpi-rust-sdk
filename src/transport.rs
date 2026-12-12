@@ -1,3 +1,4 @@
+use crate::captcha::CaptchaHandler;
 use crate::error::Error;
 use reqwest::{
     Client, Method, RequestBuilder, Url,
@@ -5,6 +6,7 @@ use reqwest::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use std::sync::{Arc, OnceLock};
 use std::{net::IpAddr, time::Duration};
 use crate::validation::{has_control, has_control_or_whitespace};
 
@@ -12,6 +14,7 @@ use crate::validation::{has_control, has_control_or_whitespace};
 pub(crate) struct Transport {
     client: Client,
     origin: Url,
+    captcha: Arc<OnceLock<Arc<dyn CaptchaHandler>>>,
 }
 
 impl Transport {
@@ -47,7 +50,11 @@ impl Transport {
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(network)?;
-        Ok(Self { client, origin })
+        Ok(Self {
+            client,
+            origin,
+            captcha: Arc::new(OnceLock::new()),
+        })
     }
 
     pub(crate) fn url(&self, path: &'static str) -> Url {
@@ -120,10 +127,49 @@ impl Transport {
         Ok(self.client.request(method, url))
     }
 
+    pub(crate) fn install_captcha(&self, handler: Arc<dyn CaptchaHandler>) -> Result<(), Error> {
+        match self.captcha.set(handler) {
+            Ok(()) => Ok(()),
+            Err(_) if self.captcha.get().is_some() => Ok(()),
+            Err(_) => Err(Error::InvalidInput("captcha handler already installed")),
+        }
+    }
+
     pub(crate) async fn send<T: DeserializeOwned>(
         &self,
         req: RequestBuilder,
     ) -> Result<(T, HeaderMap), Error> {
+        let (value, headers) = self.send_value(req, true).await?;
+        let data = value
+            .get("data")
+            .cloned()
+            .ok_or(Error::Protocol("missing envelope data"))?;
+        let data =
+            serde_json::from_value(data).map_err(|_| Error::Protocol("invalid envelope data"))?;
+        Ok((data, headers))
+    }
+
+    async fn send_value(
+        &self,
+        req: RequestBuilder,
+        allow_captcha: bool,
+    ) -> Result<(Value, HeaderMap), Error> {
+        let retry = if allow_captcha { req.try_clone() } else { None };
+        match self.execute(req).await {
+            Err(error) if allow_captcha && is_captcha(&error) => {
+                let Some(retry) = retry else {
+                    return Err(error);
+                };
+                if !self.solve_captcha().await? {
+                    return Err(error);
+                }
+                self.execute(retry).await
+            }
+            result => result,
+        }
+    }
+
+    async fn execute(&self, req: RequestBuilder) -> Result<(Value, HeaderMap), Error> {
         let mut response = req.send().await.map_err(network)?;
         let status = response.status();
         let headers = std::mem::take(response.headers_mut());
@@ -138,13 +184,28 @@ impl Transport {
         if !status.is_success() || !success {
             return Err(rejection(status, &headers, value.as_ref()));
         }
-        let data = value
-            .and_then(|mut v| v.as_object_mut()?.remove("data"))
-            .ok_or(Error::Protocol("missing envelope data"))?;
-        let data =
-            serde_json::from_value(data).map_err(|_| Error::Protocol("invalid envelope data"))?;
-        Ok((data, headers))
+        let value = value.ok_or(Error::Protocol("missing envelope"))?;
+        Ok((value, headers))
     }
+
+    async fn solve_captcha(&self) -> Result<bool, Error> {
+        let Some(handler) = self.captcha.get().cloned() else {
+            return Ok(false);
+        };
+        let Some(proof) = handler.solve().await else {
+            return Ok(false);
+        };
+        let request = self
+            .client
+            .post(self.url("/validateCaptcha"))
+            .json(&serde_json::json!({ "captcha": proof.encode()? }));
+        self.execute(request).await?;
+        Ok(true)
+    }
+}
+
+fn is_captcha(error: &Error) -> bool {
+    matches!(error, Error::Api { status: 403, code: Some(code), .. } if code == "captcha_required")
 }
 
 fn rejection(status: reqwest::StatusCode, headers: &HeaderMap, value: Option<&Value>) -> Error {
