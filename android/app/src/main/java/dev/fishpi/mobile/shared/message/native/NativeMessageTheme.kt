@@ -133,8 +133,7 @@ internal fun NativeMessageTheme.wallpaperDrawable(): GradientDrawable =
 
 internal fun contentWidthPx(view: View, fraction: Float): Int {
     val config = view.resources.configuration
-    val fontScale = config.fontScale.takeIf { it > 0f } ?: 1f
-    val widthDp = config.screenWidthDp / fontScale * fraction
+    val widthDp = config.screenWidthDp.coerceAtLeast(1) * fraction
     return (widthDp * view.resources.displayMetrics.density).roundToInt()
 }
 

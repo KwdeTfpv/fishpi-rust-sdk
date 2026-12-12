@@ -72,7 +72,7 @@ internal class OfficialScan(private val issuer: Long? = null) : AutoCloseable {
         if (page != ScanPage.Active) return
         val left = minOf(current.expiresAt - System.currentTimeMillis(), deadline - now).coerceAtLeast(0L)
         seconds = if (left == 0L) 0L else 1L + (left - 1L) / 1000L
-        if (seconds == 0L && !busy) finish("二维码已到期，请由发码端创建新码。")
+        if (seconds == 0L && !busy) finish("登录码已到期，请重新生成。")
     }
     private fun apply(data: JSONObject) {
         val state = ScanState.entries.firstOrNull { it.wire == data.getString("state") } ?: throw AccountFailure("protocol")
@@ -91,7 +91,7 @@ internal class OfficialScan(private val issuer: Long? = null) : AutoCloseable {
         page = ScanPage.Active; failures = 0; checkRequired = false; message = null
         nextRead = SystemClock.elapsedRealtime() + 2500L
         when (state) {
-            ScanState.Consumed -> finish(if (issuer == null) "此请求已经消费，不能再次换码。" else "另一台设备已换取独立的 App 登录凭据。")
+            ScanState.Consumed -> finish(if (issuer == null) "这张码已被使用，不能再登录。" else "另一台设备已完成登录。")
             ScanState.Denied -> finish("本次扫码登录已被拒绝。")
             else -> Unit
         }
@@ -100,10 +100,10 @@ internal class OfficialScan(private val issuer: Long? = null) : AutoCloseable {
         val e = failure as? AccountFailure
         val status = e?.status
         val reason = when {
-            status == 410 -> "扫码请求已过期、已拒绝或已被消费。"
+            status == 410 -> "这张码已过期、已被拒绝或已被使用。"
             status == 404 -> "找不到该扫码请求。"
-            status == 403 || status == 401 || e?.kind == "expired" -> "发码会话失效、权限不足，或此设备未绑定该请求。"
-            status == 409 -> "扫码状态冲突，或该码已由另一台设备绑定。"
+            status == 403 || status == 401 || e?.kind == "expired" -> "登录会话失效、权限不足，或这台设备还没对上这张码。"
+            status == 409 -> "扫码状态冲突，或这张码已被另一台设备使用。"
             status == 422 -> "扫码参数不符合官方协议。"
             status == 429 -> e?.retryAfter?.let { "请求过于频繁，请在 $it 秒后重试。" } ?: "请求过于频繁，请稍候。"
             e?.code == "logout_in_progress" -> "发码账号正在退出。"
@@ -114,7 +114,7 @@ internal class OfficialScan(private val issuer: Long? = null) : AutoCloseable {
             else -> "未能完成本次扫码操作。"
         }
         if (action == ScanAction.Exchange) {
-            finish("$reason 登录未完成。换码可能已生效，不会再次提交；请生成新码并重新确认。")
+            finish("$reason 本次登录可能已完成，请勿重复提交；如仍未登录，请生成新码后重新扫码。")
             return
         }
         if (action == ScanAction.Open || action == ScanAction.Create) {
@@ -133,9 +133,9 @@ internal class OfficialScan(private val issuer: Long? = null) : AutoCloseable {
         nextRead = maxOf(retryAt, now + (2500L shl failures.coerceAtMost(3)))
         failures = (failures + 1).coerceAtMost(3)
         when (action) {
-            ScanAction.Claim -> { page = ScanPage.RetryClaim; message = "$reason 可以使用此设备的原绑定证明重查绑定。" }
+            ScanAction.Claim -> { page = ScanPage.RetryClaim; message = "$reason 可以重新检查这张码对应的账号。" }
             ScanAction.Decide -> { checkRequired = true; message = "$reason 决定可能已生效，将先查询结果，不会自动重提。" }
-            else -> { checkRequired = true; message = "$reason 将继续查询，不会自动提交确认或换码。" }
+            else -> { checkRequired = true; message = "$reason 将继续查询，不会自动提交确认。" }
         }
     }
     private suspend fun perform(action: ScanAction, block: suspend () -> Unit) {

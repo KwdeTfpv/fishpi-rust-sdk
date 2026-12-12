@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -31,6 +32,7 @@ import dev.fishpi.mobile.data.roomBody
 import dev.fishpi.mobile.feature.redpacket.*
 import dev.fishpi.mobile.ui.components.FishPiAvatar
 import dev.fishpi.mobile.ui.kit.*
+import dev.fishpi.mobile.ui.preferences.PrefSection
 import kotlinx.coroutines.delay
 
 @Composable
@@ -66,88 +68,26 @@ internal fun RoomOnline(onlineCount: Int, users: List<ChatOnlineUser>, onDismiss
 @Composable
 internal fun RoomFilters(config: ChatFilterConfig, onSave: (ChatFilterConfig) -> Unit, onDismiss: () -> Unit) {
     var clear by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<RuleKind?>(null) }
     val total = config.blockedUsers.size + config.blockedKeywords.size + config.blockedPrefixKeywords.size + config.blockedRegex.size
     RoomPage("聊天室过滤", onDismiss) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Kit.sizes.page, vertical = KitSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(KitSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(KitSpacing.lg),
         ) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                    Box(
-                        Modifier.size(44.dp).clip(CircleShape).background(Kit.colors.accent.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(KitIcons.VisibilityOff, null, tint = Kit.colors.accent, modifier = Modifier.size(22.dp))
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("只影响本机显示", style = MaterialTheme.typography.labelMedium, color = Kit.colors.muted)
-                        Text(
-                            if (total == 0) "还没有过滤规则" else "$total 条规则生效中",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    KitBadge(if (total == 0) "未设置" else total.toString(), if (total == 0) Kit.colors.muted else Kit.colors.accent, filled = total > 0)
+            PrefSection("过滤规则") {
+                RuleKind.entries.forEachIndexed { index, kind ->
+                    val count = config.rulesFor(kind).size
+                    KitActionRow(kind.icon, kind.title, if (count == 0) "未设置" else "$count 条", { editing = kind }, showDivider = index < RuleKind.entries.lastIndex)
                 }
-                Text(
-                    "命中的消息不会消失，会收进聊天室右上角“更多 → 已屏蔽的消息”，可随时查看。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Kit.colors.muted,
-                )
             }
-
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                Text("显示与输入", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Kit.colors.muted)
-                KitSwitchRow(KitIcons.Person, "显示头像", config.showAvatars, { onSave(config.copy(showAvatars = it)) })
-                KitSwitchRow(KitIcons.Send, "回车发送", config.sendOnEnter, { onSave(config.copy(sendOnEnter = it)) }, showDivider = false)
-            }
-
-            RuleSection(
-                icon = KitIcons.Person,
-                title = "屏蔽用户",
-                detail = "按用户名精确匹配，不区分大小写",
-                rules = config.blockedUsers,
-                placeholder = "输入用户名",
-                regex = false,
-            ) { onSave(config.copy(blockedUsers = it)) }
-            RuleSection(
-                icon = KitIcons.Tag,
-                title = "关键词",
-                detail = "消息包含任一关键词就隐藏",
-                rules = config.blockedKeywords,
-                placeholder = "输入关键词",
-                regex = false,
-            ) { onSave(config.copy(blockedKeywords = it)) }
-            RuleSection(
-                icon = KitIcons.Chat,
-                title = "开头关键词",
-                detail = "仅匹配消息开头，适合口令与刷屏",
-                rules = config.blockedPrefixKeywords,
-                placeholder = "输入开头词",
-                regex = false,
-            ) { onSave(config.copy(blockedPrefixKeywords = it)) }
-            RuleSection(
-                icon = KitIcons.Code,
-                title = "正则表达式",
-                detail = "整条消息参与匹配，语法错误不会保存",
-                rules = config.blockedRegex,
-                placeholder = "输入正则",
-                regex = true,
-            ) { onSave(config.copy(blockedRegex = it)) }
-
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                KitActionRow(
-                    icon = KitIcons.Delete,
-                    title = "清空全部规则",
-                    detail = "删除后聊天室恢复默认显示",
-                    onClick = { clear = true },
-                    enabled = total > 0,
-                    danger = true,
-                    showDivider = false,
-                )
+            PrefSection("维护") {
+                KitActionRow(KitIcons.Delete, "清空全部规则", "删除后聊天室恢复默认显示", { clear = true }, enabled = total > 0, danger = true, showDivider = false)
             }
         }
+    }
+    editing?.let { kind ->
+        RuleEditor(kind, config.rulesFor(kind), { editing = null }) { rules -> onSave(config.withRules(kind, rules)) }
     }
     if (clear) {
         KitDialog(
@@ -168,86 +108,86 @@ internal fun RoomFilters(config: ChatFilterConfig, onSave: (ChatFilterConfig) ->
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RuleSection(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    detail: String,
-    rules: List<String>,
-    placeholder: String,
-    regex: Boolean,
-    onSave: (List<String>) -> Unit,
-) {
+private fun RuleEditor(kind: RuleKind, rules: List<String>, close: () -> Unit, save: (List<String>) -> Unit) {
     var draft by remember { mutableStateOf("") }
     var issue by remember { mutableStateOf<String?>(null) }
     fun add() {
         val value = draft.trim()
         if (value.isEmpty()) return
         issue = when {
-            regex && runCatching { Regex(value) }.isFailure -> "正则表达式无效"
-            rules.any { it.equals(value, ignoreCase = !regex) } -> "规则已存在"
+            kind == RuleKind.Regex && runCatching { Regex(value) }.isFailure -> "正则表达式无效"
+            rules.any { it.equals(value, ignoreCase = kind != RuleKind.Regex) } -> "规则已存在"
             else -> null
         }
         if (issue == null) {
-            onSave(rules + value)
+            save(rules + value)
             draft = ""
         }
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-            Box(
-                Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(Kit.colors.accent.copy(alpha = 0.10f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, null, tint = Kit.colors.accent, modifier = Modifier.size(18.dp))
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(detail, style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
-            }
-            KitBadge(rules.size.toString(), if (rules.isEmpty()) Kit.colors.muted else Kit.colors.accent)
-        }
-        if (rules.isEmpty()) {
-            Text("还没有添加${title}规则", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted, modifier = Modifier.padding(vertical = 2.dp))
-        } else {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(KitSpacing.xs),
-            ) {
-                rules.forEach { rule ->
-                    val shape = RoundedCornerShape(KitSpacing.md)
-                    Row(
-                        Modifier
-                            .clip(shape)
-                            .background(Kit.colors.soft)
-                            .border(1.dp, Kit.colors.outline.copy(alpha = 0.45f), shape)
-                            .padding(start = KitSpacing.sm, end = 2.dp)
-                            .heightIn(min = 30.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(rule, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
-                        Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
-                            Box(
-                                Modifier.size(24.dp).clip(CircleShape).clickable(onClickLabel = "移除 $rule") { onSave(rules - rule) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(KitIcons.Close, "移除 $rule", tint = Kit.colors.muted, modifier = Modifier.size(12.dp))
-                            }
-                        }
-                    }
+    KitDialog(onDismissRequest = close, title = kind.title, actions = { KitTextAction("完成", close, compact = true) }) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+            if (rules.isEmpty()) {
+                Text("还没有规则", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(KitSpacing.xs),
+                ) {
+                    rules.forEach { rule -> RuleChip(rule) { save(rules - rule) } }
                 }
             }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+                KitTextField(draft, { draft = it; issue = null }, Modifier.weight(1f), placeholder = kind.placeholder, singleLine = true)
+                KitTextAction("添加", { add() }, enabled = draft.isNotBlank(), compact = true)
+            }
+            issue?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Kit.colors.danger) }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
-            KitTextField(
-                draft, { draft = it; issue = null },
-                Modifier.weight(1f),
-                placeholder = placeholder,
-                singleLine = true,
-            )
-            KitTextAction("添加", { add() }, enabled = draft.isNotBlank(), compact = true)
-        }
-        issue?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Kit.colors.danger) }
     }
+}
+
+@Composable
+private fun RuleChip(rule: String, remove: () -> Unit) {
+    val shape = RoundedCornerShape(KitSpacing.md)
+    Row(
+        Modifier
+            .clip(shape)
+            .background(Kit.colors.soft)
+            .border(1.dp, Kit.colors.outline.copy(alpha = 0.45f), shape)
+            .padding(start = KitSpacing.sm, end = 2.dp)
+            .heightIn(min = 30.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(rule, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+        Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(24.dp).clip(CircleShape).clickable(onClickLabel = "移除 $rule") { remove() },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(KitIcons.Close, "移除 $rule", tint = Kit.colors.muted, modifier = Modifier.size(12.dp))
+            }
+        }
+    }
+}
+
+private enum class RuleKind(val title: String, val placeholder: String, val icon: ImageVector) {
+    Users("屏蔽用户", "输入用户名", KitIcons.Person),
+    Keywords("关键词", "输入关键词", KitIcons.Tag),
+    Prefix("开头关键词", "输入开头词", KitIcons.Chat),
+    Regex("正则表达式", "输入正则", KitIcons.Code),
+}
+
+private fun ChatFilterConfig.rulesFor(kind: RuleKind): List<String> = when (kind) {
+    RuleKind.Users -> blockedUsers
+    RuleKind.Keywords -> blockedKeywords
+    RuleKind.Prefix -> blockedPrefixKeywords
+    RuleKind.Regex -> blockedRegex
+}
+
+private fun ChatFilterConfig.withRules(kind: RuleKind, rules: List<String>): ChatFilterConfig = when (kind) {
+    RuleKind.Users -> copy(blockedUsers = rules)
+    RuleKind.Keywords -> copy(blockedKeywords = rules)
+    RuleKind.Prefix -> copy(blockedPrefixKeywords = rules)
+    RuleKind.Regex -> copy(blockedRegex = rules)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

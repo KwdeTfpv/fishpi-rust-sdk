@@ -45,13 +45,16 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.fishpi.mobile.R
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitIcons
+import dev.fishpi.mobile.ui.kit.KitPageColumn
 import dev.fishpi.mobile.ui.kit.KitRadius
 import dev.fishpi.mobile.ui.kit.KitSpacing
+import dev.fishpi.mobile.ui.kit.KitSurface
 import dev.fishpi.mobile.ui.kit.KitTopBar
 import dev.fishpi.mobile.ui.kit.fishPiPanel
 import dev.fishpi.mobile.ui.kit.rememberReducedMotion
@@ -79,8 +82,26 @@ internal fun AuthScaffold(
     title: String? = null,
     back: (() -> Unit)? = null,
     brand: Boolean = false,
+    plain: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (plain) {
+        KitSurface(Modifier.fillMaxSize(), color = Kit.colors.bg, contentColor = Kit.colors.onBg) {
+            KitPageColumn {
+                if (title != null) KitTopBar(title, back, brand = brand)
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = Kit.sizes.page)
+                        .padding(top = KitSpacing.lg, bottom = KitSpacing.xl),
+                    verticalArrangement = Arrangement.spacedBy(KitSpacing.lg),
+                    content = content,
+                )
+            }
+        }
+        return
+    }
     AuthBackdrop {
         Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
             if (title != null) KitTopBar(title, back, brand = brand)
@@ -94,6 +115,32 @@ internal fun AuthScaffold(
                 content = content,
             )
         }
+    }
+}
+
+@Composable
+internal fun AuthBrandRow(modifier: Modifier = Modifier) {
+    val colors = Kit.colors
+    Row(
+        modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KitSpacing.md),
+    ) {
+        Box(
+            Modifier
+                .size(48.dp)
+                .background(colors.soft, CircleShape)
+                .border(Kit.sizes.border, colors.outline.copy(alpha = 0.50f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_fishpi_logo),
+                contentDescription = null,
+                tint = Color.Unspecified,
+                modifier = Modifier.size(30.dp),
+            )
+        }
+        Text("摸鱼派", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.text)
     }
 }
 

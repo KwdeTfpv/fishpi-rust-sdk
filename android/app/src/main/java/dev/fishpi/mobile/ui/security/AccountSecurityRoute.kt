@@ -39,7 +39,9 @@ import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitSwitchRow
 import dev.fishpi.mobile.ui.kit.KitTextAction
-import dev.fishpi.mobile.ui.preferences.PrefGroup
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
+import dev.fishpi.mobile.ui.preferences.PrefSection
 import dev.fishpi.mobile.ui.preferences.PreferencePage
 import java.text.DateFormat
 import java.util.Date
@@ -94,7 +96,7 @@ private fun SecurityOverview(
 ) {
     PreferencePage("账号与安全", onBack) {
         item {
-            PrefGroup("登录邮箱") {
+            PrefSection("登录邮箱") {
                 KitActionRow(
                     KitIcons.AlternateEmail,
                     "更换绑定邮箱",
@@ -105,7 +107,7 @@ private fun SecurityOverview(
             }
         }
         item {
-            PrefGroup("登录密码") {
+            PrefSection("登录密码") {
                 KitActionRow(
                     KitIcons.Edit,
                     "修改登录密码",
@@ -116,9 +118,9 @@ private fun SecurityOverview(
             }
         }
         item {
-            PrefGroup("两步验证") {
+            PrefSection("两步验证") {
                 KitSwitchRow(
-                    KitIcons.Settings,
+                    Icons.Rounded.Lock,
                     "两步验证",
                     state.mfaEnabled == true,
                     { checked -> open(if (checked) "enable" else "disable") },
@@ -133,7 +135,7 @@ private fun SecurityOverview(
             }
         }
         item {
-            PrefGroup("登录设备") {
+            PrefSection("登录设备") {
                 DeviceSection(state, remove, reloadDevices)
             }
         }
@@ -170,7 +172,7 @@ private fun DeviceRow(device: SecurityDevice, revoking: Boolean, remove: () -> U
         KitIconTile(
             icon = if (device.current) KitIcons.AccountCircle else KitIcons.Globe,
             tint = if (device.current) Kit.colors.success else Kit.colors.accent,
-            size = 38.dp,
+            size = 40.dp,
             shape = RoundedCornerShape(12.dp),
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

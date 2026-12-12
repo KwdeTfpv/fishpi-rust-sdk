@@ -14,12 +14,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -89,34 +95,26 @@ internal fun SettingsRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, on
         }
     }
     PreferencePage("设置", onBack) {
-        item { SettingsSection("账号") {
+        item { PrefSection("账号") {
             KitActionRow(KitIcons.AccountCircle, "账号管理", "已保存 ${bindings.savedAccounts.size} 个账号", { onNavigate(Destination.Accounts) })
             KitActionRow(Icons.Rounded.Lock, "账号与安全", "邮箱、密码、登录设备与两步验证", { onNavigate(Destination.AccountSecurity) })
-            KitActionRow(KitIcons.QrCodeScanner, "授权其他设备登录", "生成登录码，让另一台设备登录 App", { onNavigate(Destination.WebAuth) }, showDivider = false)
+            KitActionRow(KitIcons.QrCodeScanner, "授权其他设备登录", "生成登录码，让另一台设备登录 App", { onNavigate(Destination.WebAuth) })
+            KitActionRow(KitIcons.Logout, "退出登录", "退出后需要重新登录", { logout = true }, danger = true, showDivider = false)
         } }
-        item { SettingsSection("聊天与通知") {
+        item { PrefSection("聊天与通知") {
             KitActionRow(KitIcons.FilterList, "聊天过滤", "用户、关键词、前缀和正则表达式", { filters = true })
             KitSwitchRow(KitIcons.Image, "显示聊天头像", chat.showAvatars, { bindings.onSaveChatFilters(chat.copy(showAvatars = it)) })
             KitSwitchRow(Icons.AutoMirrored.Rounded.KeyboardReturn, "按回车发送", chat.sendOnEnter, { bindings.onSaveChatFilters(chat.copy(sendOnEnter = it)) })
             KitActionRow(Icons.Rounded.SwapHoriz, "滑动消息引用", swipeDetail(chat.swipeQuote, triggerDp), openSwipe)
             KitActionRow(KitIcons.Notifications, "通知设置", null, { onNavigate(Destination.NoticePreferences) }, showDivider = false)
         } }
-        item { SettingsSection("外观与扩展") {
+        item { PrefSection("外观与扩展") {
             KitActionRow(KitIcons.Palette, "应用主题与壁纸", bindings.themeOptions.firstOrNull { it.key == bindings.themeKey }?.label ?: "布局设计", { onNavigate(Destination.Skins) })
             KitActionRow(KitIcons.Extension, "插件管理", null, { onNavigate(Destination.Plugins) }, showDivider = false)
         } }
-        item { SettingsSection("应用") {
-            KitActionRow(KitIcons.Info, "关于 APP", "版本 ${BuildConfig.VERSION_NAME} · 更新与鸣谢", { onNavigate(Destination.About) })
-            KitActionRow(KitIcons.Logout, "退出登录", "退出后需要重新登录", { logout = true }, danger = true, showDivider = false)
+        item { PrefSection("应用") {
+            KitActionRow(KitIcons.Info, "关于 APP", "版本 ${BuildConfig.VERSION_NAME} · 更新与鸣谢", { onNavigate(Destination.About) }, showDivider = false)
         } }
-    }
-}
-
-@Composable
-private fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
-        Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Kit.colors.muted)
-        content()
     }
 }
 
@@ -170,14 +168,14 @@ internal fun AboutRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, onNav
                 KitChip(channel.label, record.channel == channel, { store.saveUpdateChannel(channel) })
             } }
             Text("最近检查：${stamp(record.checked, record.result, "尚未检查")}"); Text("最近下载：${stamp(record.downloaded, record.downloadResult, "尚未下载")}")
-            PrefLink("安装未知应用", if (allowed) "已允许 · 打开系统设置" else "未允许 · 打开系统设置") { launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }
+            KitActionRow(Icons.Rounded.Settings, "安装未知应用", if (allowed) "已允许 · 打开系统设置" else "未允许 · 打开系统设置", { launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }, showDivider = false)
             KitButton("检查更新", bindings.onCheckUpdate)
-            PrefLink("发布页", "GitHub Releases") { web("$repository/releases") }
-            PrefLink("更新日志") { web("$repository/blob/main/android/CHANGELOG.md") }
+            KitActionRow(Icons.AutoMirrored.Rounded.OpenInNew, "发布页", "GitHub Releases", { web("$repository/releases") }, showDivider = false)
+            KitActionRow(Icons.Rounded.Description, "更新日志", null, { web("$repository/blob/main/android/CHANGELOG.md") }, showDivider = false)
         } }
-        item { PrefGroup("开源项目") { PrefLink("源代码", "KwdeTfpv / fishpi-rust-sdk") { web(repository) }; PrefLink("许可证", "MIT License · 查看与复制") { license = true } } }
-        item { PrefGroup("鸣谢 · 7 位伙伴") { credits.forEach { (name, id, role) -> PrefLink(name, role) { onNavigate(Destination.User(id)) } } } }
-        item { PrefGroup("相关项目") { PrefLink("FishPi / 摸鱼派社区", "fishpi.cn") { web("https://fishpi.cn") }; PrefLink("插件开发文档", "FishPi Rust SDK") { web("https://kwdetfpv.github.io/fishpi-rust-sdk/") } } }
+        item { PrefGroup("开源项目") { KitActionRow(Icons.Rounded.Code, "源代码", "KwdeTfpv / fishpi-rust-sdk", { web(repository) }, showDivider = false); KitActionRow(Icons.AutoMirrored.Rounded.Article, "许可证", "MIT License · 查看与复制", { license = true }, showDivider = false) } }
+        item { PrefGroup("鸣谢 · 7 位伙伴") { credits.forEach { (name, id, role) -> KitActionRow(KitIcons.PersonOutline, name, role, { onNavigate(Destination.User(id)) }, showDivider = false) } } }
+        item { PrefGroup("相关项目") { KitActionRow(Icons.Rounded.Public, "FishPi / 摸鱼派社区", "fishpi.cn", { web("https://fishpi.cn") }, showDivider = false); KitActionRow(Icons.AutoMirrored.Rounded.MenuBook, "插件开发文档", "FishPi Rust SDK", { web("https://kwdetfpv.github.io/fishpi-rust-sdk/") }, showDivider = false) } }
     }
 }
 

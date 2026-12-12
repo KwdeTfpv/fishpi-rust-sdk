@@ -26,6 +26,19 @@ import dev.fishpi.mobile.compat.notice.DeliveryPreferences
 import dev.fishpi.mobile.realtime.KeepAliveStatus
 import dev.fishpi.mobile.realtime.RealtimeNotifier
 import dev.fishpi.mobile.ui.kit.*
+import dev.fishpi.mobile.ui.preferences.PrefSection
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryFull
+import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Mail
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.launch
 
 @Composable
@@ -70,12 +83,11 @@ internal fun NoticePreferencesRoute(onBack: () -> Unit) {
         Column(Modifier.fillMaxSize()) {
             KitTopBar("通知设置", onBack)
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Kit.sizes.page), verticalArrangement = Arrangement.spacedBy(Kit.sizes.section)) {
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                    Heading("接收提醒")
-                    Toggle("聊天室提及", "有人提及或引用我", prefs.chatMentions) { save(prefs.copy(chatMentions = it)) }
-                    Toggle("私信", "收到私信消息时提醒", prefs.privateMessages) { save(prefs.copy(privateMessages = it)) }
-                    Toggle("社区通知", "回复、关注、积分与系统消息", prefs.notices) { save(prefs.copy(notices = it)) }
-                    Toggle("仅匹配关键词", "额外提醒命中关键词的聊天室消息", prefs.chatKeywordsOnly) { save(prefs.copy(chatKeywordsOnly = it)) }
+                PrefSection("接收提醒") {
+                    Toggle(Icons.Rounded.ChatBubbleOutline, "聊天室提及", "有人提及或引用我", prefs.chatMentions) { save(prefs.copy(chatMentions = it)) }
+                    Toggle(Icons.Rounded.Mail, "私信", "收到私信消息时提醒", prefs.privateMessages) { save(prefs.copy(privateMessages = it)) }
+                    Toggle(Icons.Rounded.Notifications, "社区通知", "回复、关注、积分与系统消息", prefs.notices) { save(prefs.copy(notices = it)) }
+                    Toggle(Icons.Rounded.Tag, "仅匹配关键词", "额外提醒命中关键词的聊天室消息", prefs.chatKeywordsOnly) { save(prefs.copy(chatKeywordsOnly = it)) }
                     if (prefs.chatKeywordsOnly) {
                         prefs.chatKeywords.forEach { word -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(word, Modifier.weight(1f)); KitTextAction("移除", { save(prefs.copy(chatKeywords = prefs.chatKeywords - word)) }, compact = true)
@@ -100,9 +112,8 @@ internal fun NoticePreferencesRoute(onBack: () -> Unit) {
                         }, enabled = newWord.isNotBlank(), prominent = false)
                     }
                 }
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                    Heading("后台在线")
-                    Toggle("保持后台在线", "关闭后，离开应用不保证实时接收", prefs.keepAlive) { if (it) enableKeepAlive() else save(prefs.copy(keepAlive = false)) }
+                PrefSection("后台在线") {
+                    Toggle(Icons.Rounded.BatteryFull, "保持后台在线", "关闭后，离开应用不保证实时接收", prefs.keepAlive) { if (it) enableKeepAlive() else save(prefs.copy(keepAlive = false)) }
                     Text("保活服务：" + when (service) {
                         KeepAliveStatus.Stopped -> "已停止"
                         KeepAliveStatus.Starting -> "正在启动"
@@ -111,15 +122,14 @@ internal fun NoticePreferencesRoute(onBack: () -> Unit) {
                         KeepAliveStatus.NoSession -> "未登录"
                         KeepAliveStatus.Error -> "启动失败，请检查权限和渠道"
                     }, style = MaterialTheme.typography.bodyMedium)
-                    Action("电池优化", if (system.exempt) "当前已豁免" else "当前未豁免，系统可能暂停后台服务") { if (!platform.battery(system.exempt)) say("此设备无法打开电池优化设置") }
+                    Action(Icons.Rounded.BatterySaver, "电池优化", if (system.exempt) "当前已豁免" else "当前未豁免，系统可能暂停后台服务") { if (!platform.battery(system.exempt)) say("此设备无法打开电池优化设置") }
                 }
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                    Heading("系统通知")
-                    Action("应用通知", if (system.enabled && system.permitted) "已允许 · 管理系统设置" else "已关闭 · 打开系统设置") { openSettings() }
+                PrefSection("系统通知") {
+                    Action(Icons.Rounded.NotificationsActive, "应用通知", if (system.enabled && system.permitted) "已允许 · 管理系统设置" else "已关闭 · 打开系统设置") { openSettings() }
                     if (!system.permitted && Build.VERSION.SDK_INT >= 33) KitButton("申请通知权限", { requestKeepAlive = false; permission.launch(Manifest.permission.POST_NOTIFICATIONS) }, prominent = false)
-                    system.channels.forEach { channel -> Action(channel.label, if (channel.enabled) "渠道已开启" else "渠道已关闭") { openSettings(channel.id) } }
-                    Action("测试社区通知", "发送到本机，以实际系统通知为准") { if (platform.test()) say("测试通知已发送") else say("未能发送，请检查系统权限与社区通知渠道") }
-                    Action("修复通知渠道", "重新注册默认渠道，系统可能保留你修改过的设置") { repair = true }
+                    system.channels.forEach { channel -> Action(Icons.Rounded.NotificationsNone, channel.label, if (channel.enabled) "渠道已开启" else "渠道已关闭") { openSettings(channel.id) } }
+                    Action(Icons.AutoMirrored.Rounded.Send, "测试社区通知", "发送到本机，以实际系统通知为准") { if (platform.test()) say("测试通知已发送") else say("未能发送，请检查系统权限与社区通知渠道") }
+                    Action(Icons.Rounded.Refresh, "修复通知渠道", "重新注册默认渠道，系统可能保留你修改过的设置") { repair = true }
                 }
             }
         }
@@ -132,15 +142,12 @@ internal fun NoticePreferencesRoute(onBack: () -> Unit) {
 }
 
 @Composable
-private fun Heading(label: String) { KitSectionHeader(label) }
-
-@Composable
-private fun Toggle(title: String, subtitle: String, checked: Boolean, change: (Boolean) -> Unit) {
-    KitSwitchRow(null, title, checked, change, detail = subtitle)
+private fun Toggle(icon: ImageVector, title: String, subtitle: String, checked: Boolean, change: (Boolean) -> Unit) {
+    KitSwitchRow(icon, title, checked, change, detail = subtitle)
 }
 
 @Composable
-private fun Action(title: String, subtitle: String, click: () -> Unit) {
-    KitActionRow(null, title, subtitle, click)
+private fun Action(icon: ImageVector, title: String, subtitle: String, click: () -> Unit) {
+    KitActionRow(icon, title, subtitle, click)
 }
 

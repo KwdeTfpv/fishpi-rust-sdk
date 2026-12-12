@@ -107,7 +107,10 @@ internal class RoomRows(
                 lp.setMargins(0, 0, 0, 0)
                 avatar.layoutParams = lp
             }
-            val available = (host?.width ?: 0) - gutter * 2
+            val rowWidth = host?.width?.takeIf { it > 0 }
+                ?: root.width.takeIf { it > 0 }
+                ?: root.resources.displayMetrics.widthPixels
+            val available = (rowWidth - gutter * 2).coerceAtLeast(0)
             val column = row.bubble.parent as LinearLayout
             val cp = column.layoutParams as LinearLayout.LayoutParams
             val gap = if (avatar.parent === row) dp(8 - ChatAppearanceSupport.RoomAvatarSlotRingDp) else 0
@@ -129,7 +132,9 @@ internal class RoomRows(
                 bubble.elevation = d
             } else bubble.elevation = 0f
             val fraction = when (layout) { HomeLayout.A -> .76f; HomeLayout.B -> .86f; HomeLayout.C -> .82f }
-            val budget = (available * fraction).toInt() - dp(24)
+            val budget = ((available * fraction).toInt() - dp(24))
+                .coerceAtMost(available - dp(80))
+                .coerceAtLeast(0)
             for (j in 0 until bubble.content.childCount) {
                 when (val body = bubble.content.getChildAt(j)) {
                     is NativeArticleLinkCard -> body.widthBudget = budget.coerceAtLeast(0)

@@ -3,31 +3,40 @@ package dev.fishpi.mobile.ui.auth
 import dev.fishpi.mobile.ui.kit.KitIcons
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.SubcomposeAsyncImage
 import dev.fishpi.mobile.rememberFishPiImageLoader
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.fishpi.mobile.BuildConfig
+import dev.fishpi.mobile.R
 import dev.fishpi.mobile.domain.session.AccountChoice
 import dev.fishpi.mobile.domain.session.Identity
 import dev.fishpi.mobile.ui.kit.*
+import dev.fishpi.mobile.ui.preferences.PrefSection
 
 internal val LocalIdentity = staticCompositionLocalOf<Identity> { error("缺少账号上下文") }
 
@@ -110,23 +119,21 @@ private fun AccountAvatar(row: AccountChoice) {
 @Composable
 private fun SavedAccounts(manage: Boolean, onRemove: (AccountChoice) -> Unit) {
     val identity = LocalIdentity.current
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
         KitSectionHeader("本机保存的账号")
         if (identity.choices.isEmpty()) Text("尚无已保存账号", color = Kit.colors.muted)
-        else AuthSheet(padding = PaddingValues(horizontal = KitSpacing.md, vertical = KitSpacing.xs), spacing = 0.dp) {
-            identity.choices.forEachIndexed { index, row ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = KitSpacing.xs), horizontalArrangement = Arrangement.spacedBy(KitSpacing.md), verticalAlignment = Alignment.CenterVertically) {
-                    AccountAvatar(row)
-                    Column(Modifier.weight(1f)) {
-                        Text(row.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                        if (row.handle.isNotBlank()) Text("@${row.handle}", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
-                    }
-                    if (row.current) KitBadge("当前", tint = Kit.colors.link)
-                    else KitTextAction("登录", { identity.choose(row) }, enabled = !identity.busy, compact = true)
-                    if (manage && !row.current) KitTextAction("移除", { onRemove(row) }, enabled = !identity.busy, compact = true)
+        else identity.choices.forEachIndexed { index, row ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = KitSpacing.xs), horizontalArrangement = Arrangement.spacedBy(KitSpacing.md), verticalAlignment = Alignment.CenterVertically) {
+                AccountAvatar(row)
+                Column(Modifier.weight(1f)) {
+                    Text(row.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    if (row.handle.isNotBlank()) Text("@${row.handle}", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
                 }
-                if (index != identity.choices.lastIndex) KitHairline(startIndent = 56.dp)
+                if (row.current) KitBadge("当前", tint = Kit.colors.link)
+                else KitTextAction("登录", { identity.choose(row) }, enabled = !identity.busy, compact = true)
+                if (manage && !row.current) KitTextAction("移除", { onRemove(row) }, enabled = !identity.busy, compact = true)
             }
+            if (index != identity.choices.lastIndex) KitHairline(startIndent = 56.dp)
         }
     }
 }
@@ -150,27 +157,54 @@ internal fun LoginRoute() {
     val back: (() -> Unit)? = if (identity.adding) ({ identity.endAdd() }) else null
     when (pane) {
         "register" -> RegisterRoute(toLogin) { name -> initialName = name; pane = "login"; completed = true }
-        "scan" -> LoginScanRoute(toLogin)
+        "scan" -> LoginScanRoute { if (identity.adding) identity.endAdd() else pane = "login" }
         else -> {
             BackHandler(back != null) { back?.invoke() }
-            AuthScaffold(title = if (identity.adding) "添加账号" else null, back = back) {
-                Spacer(Modifier.height(if (identity.adding) KitSpacing.md else 36.dp))
-                AuthHeroLogo(Modifier.align(Alignment.CenterHorizontally))
-                if (completed) AuthNotice("注册成功，请使用新账号登录。", false)
-                AuthNotice(identity.error, true)
-                AuthNotice(identity.notice, false)
-                AuthSheet {
-                    CredentialFields(initialName, "登录", identity::login)
-                    if (identity.canRetryStartup) KitButton("重试已保存凭据", identity::retryStartup, Modifier.fillMaxWidth(), !identity.busy, false)
-                    KitHairline()
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        KitTextAction("扫码登录本机", { identity.clearMessage(); pane = "scan" }, enabled = !identity.busy)
-                        Spacer(Modifier.width(KitSpacing.sm))
-                        KitTextAction("注册账号", { identity.clearMessage(); completed = false; pane = "register" }, enabled = !identity.busy)
+            AuthBackdrop {
+                Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+                    if (identity.adding) KitTopBar("添加账号", back)
+                    Row(
+                        Modifier.fillMaxWidth().height(56.dp).padding(horizontal = Kit.sizes.page),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        KitIconAction(KitIcons.QrCodeScanner, "扫码登录本机", { identity.clearMessage(); pane = "scan" }, enabled = !identity.busy, tint = Kit.colors.muted)
+                        KitIconAction(KitIcons.PersonAdd, "注册账号", { identity.clearMessage(); completed = false; pane = "register" }, enabled = !identity.busy, tint = Kit.colors.muted)
+                    }
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                            .padding(horizontal = Kit.sizes.page).padding(bottom = KitSpacing.xl),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Spacer(Modifier.height(36.dp))
+                        Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+                            Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Kit.colors.accent.copy(alpha = 0.18f), Color.Transparent)), CircleShape))
+                            Box(
+                                Modifier.size(68.dp).background(Kit.colors.soft.copy(alpha = 0.65f), CircleShape)
+                                    .border(Kit.sizes.border, Kit.colors.outline.copy(alpha = 0.50f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(painterResource(R.drawable.ic_fishpi_logo), contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(38.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(KitSpacing.md))
+                        Text("摸鱼派", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(32.dp))
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
+                            if (completed) AuthNotice("注册成功，请使用新账号登录。", false)
+                            AuthNotice(identity.error, true)
+                            AuthNotice(identity.notice, false)
+                            CredentialFields(initialName, "登录", identity::login)
+                            if (identity.canRetryStartup) KitButton("重试已保存凭据", identity::retryStartup, Modifier.fillMaxWidth(), !identity.busy, false)
+                        }
+                        if (identity.choices.isNotEmpty()) {
+                            Spacer(Modifier.height(KitSpacing.xl))
+                            SavedAccounts(true) { removing = it }
+                        }
+                        Spacer(Modifier.height(KitSpacing.xl))
+                        Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
                     }
                 }
-                if (identity.choices.isNotEmpty()) SavedAccounts(true) { removing = it }
-                Text("v${BuildConfig.VERSION_NAME}", Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
             }
             RemovePrompt(removing, { removing = null }, identity::remove)
         }
@@ -184,15 +218,41 @@ internal fun AccountRoute(onBack: () -> Unit) {
     val close: () -> Unit = { if (!identity.busy) onBack() }
     BackHandler(onBack = close)
     IdentityFrame("账号管理", close, identity.busy) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-            IdentityHeading("当前账号", identity.ownerName, "@${identity.ownerHandle}")
-            StatusText(identity.error); StatusText(identity.notice, false)
+        StatusText(identity.error); StatusText(identity.notice, false)
+        if (identity.choices.isNotEmpty()) {
+            PrefSection("本机账号") {
+                identity.choices.forEachIndexed { index, row ->
+                    AccountManageRow(row) { removing = it }
+                    if (index != identity.choices.lastIndex) KitHairline(startIndent = 56.dp)
+                }
+            }
         }
-        SavedAccounts(true) { removing = it }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+        PrefSection("账号操作") {
             KitActionRow(KitIcons.PersonAdd, "添加账号", "登录另一个账号并保留当前账号", identity::beginAdd, enabled = !identity.busy, showDivider = false)
         }
     }
     RemovePrompt(removing, { removing = null }, identity::remove)
+}
+
+@Composable
+private fun AccountManageRow(row: AccountChoice, remove: (AccountChoice) -> Unit) {
+    val identity = LocalIdentity.current
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KitSpacing.md),
+    ) {
+        AccountAvatar(row)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(row.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            if (row.handle.isNotBlank()) Text("@${row.handle}", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+        }
+        if (row.current) {
+            KitBadge("当前", tint = Kit.colors.accent)
+        } else {
+            KitTextAction("登录", { identity.choose(row) }, enabled = !identity.busy, compact = true)
+            KitTextAction("移除", { remove(row) }, enabled = !identity.busy, compact = true)
+        }
+    }
 }
 
