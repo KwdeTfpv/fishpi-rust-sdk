@@ -1,7 +1,7 @@
 mod changes;
 pub use changes::{
     ArticleCreation, ArticleEdit, ArticleFields, ChapterNumber, CreatedArticle, EditedArticle,
-    PinReceipt, RemovedArticle,
+    PinReceipt, RemovedArticle, TaskAcceptance,
 };
 
 use super::Content;

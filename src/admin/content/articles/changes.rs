@@ -158,6 +158,17 @@ pub struct RemovedArticle {
     pub replayed: bool,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskAcceptance {
+    pub task_id: String,
+    pub accepted: bool,
+    pub triggered_at: Option<i64>,
+    pub replayed: bool,
+    pub status_url: Option<String>,
+    pub status: Option<String>,
+}
+
 impl Articles<'_> {
     pub async fn create(
         &self,
@@ -249,6 +260,42 @@ impl Articles<'_> {
             return Err(Error::Protocol("article was not unpinned"));
         }
         Ok(receipt)
+    }
+    pub async fn reindex_all(&self, key: &IdempotencyKey) -> Result<TaskAcceptance, Error> {
+        let receipt: TaskAcceptance = self
+            .0
+            .api_write(
+                Method::POST,
+                &["admin", "articles", "reindex"],
+                key,
+                &super::super::Empty {},
+            )
+            .await?;
+        checked(
+            receipt,
+            |r| r.accepted && !r.task_id.is_empty(),
+            "unexpected article reindex acceptance",
+        )
+    }
+    pub async fn reindex_article(
+        &self,
+        id: &str,
+        key: &IdempotencyKey,
+    ) -> Result<TaskAcceptance, Error> {
+        let receipt: TaskAcceptance = self
+            .0
+            .api_write(
+                Method::POST,
+                &["admin", "articles", id, "reindex"],
+                key,
+                &super::super::Empty {},
+            )
+            .await?;
+        checked(
+            receipt,
+            |r| r.accepted && !r.task_id.is_empty(),
+            "unexpected article reindex acceptance",
+        )
     }
 }
 impl PinReceipt {
