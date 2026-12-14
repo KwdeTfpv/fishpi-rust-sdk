@@ -19,7 +19,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
@@ -31,7 +34,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.fishpi.mobile.ui.kit.Kit
-import dev.fishpi.mobile.ui.kit.KitHairline
 import dev.fishpi.mobile.ui.kit.KitSpacing
 
 internal enum class RoomTray { None, Tools, Emoji }
@@ -47,6 +49,8 @@ internal fun RoomComposer(
     modifier: Modifier = Modifier,
 ) {
     val colors = Kit.colors
+    val darkChrome = colors.bg.luminance() < 0.35f
+    val dockSurface = if (darkChrome) lerp(colors.surface, Color.White, 0.055f) else colors.surface
     var field by remember(resetKey) { mutableStateOf(TextFieldValue(input, TextRange(input.length))) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -80,9 +84,8 @@ internal fun RoomComposer(
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val trayLimit = panelHeight.coerceAtMost(maxHeight * 0.62f)
         val extrasLimit = maxHeight * if (tray == RoomTray.None) 0.36f else 0.22f
-        Column(Modifier.fillMaxWidth().background(colors.surface)) {
+        Column(Modifier.fillMaxWidth().background(dockSurface)) {
             Column(Modifier.fillMaxWidth()) {
-                KitHairline()
                 Column(Modifier.fillMaxWidth().heightIn(max = extrasLimit).verticalScroll(rememberScrollState())) { extras() }
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = KitSpacing.top)

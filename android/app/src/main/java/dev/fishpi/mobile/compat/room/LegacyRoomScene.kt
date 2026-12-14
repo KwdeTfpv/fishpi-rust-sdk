@@ -774,14 +774,14 @@ internal fun LegacyRoomScene(
                 .padding(bottom = extraBottom)
                 .consumeWindowInsets(consumedInsets)
                 .padding(
-                    start = 10.dp,
-                    end = 10.dp,
-                    bottom = 10.dp,
+                    start = 8.dp,
+                    end = 8.dp,
+                    bottom = 8.dp,
                 ),
         ) {
             Box(
                 modifier = Modifier.fillMaxWidth()
-                    .shadow(elevation = 12.dp, shape = composerShape)
+                    .shadow(elevation = 6.dp, shape = composerShape)
                     .clip(composerShape),
             ) {
                 ChatComposerDock(
