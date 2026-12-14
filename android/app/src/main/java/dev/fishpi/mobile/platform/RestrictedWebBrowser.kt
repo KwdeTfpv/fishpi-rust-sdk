@@ -57,6 +57,11 @@ internal enum class BrowserProblem(val retryable: Boolean) {
 
 private val FishPiCookieHosts = listOf("fishpi.cn", "new.fishpi.cn")
 
+private fun isFishPiBrowserHost(host: String?): Boolean {
+    val name = host?.lowercase().orEmpty()
+    return name == "fishpi.cn" || name.endsWith(".fishpi.cn")
+}
+
 internal data class BrowserViewState(
     val address: String?,
     val loading: Boolean,
@@ -74,6 +79,7 @@ internal class RestrictedWebBrowser(
     private var pending: String? = null
     private var state = BrowserViewState(initialUrl, loading = initialUrl != null)
     private var resumed = false
+    private var scriptAllowed: Boolean? = null
 
     fun attach(container: FrameLayout) {
         frame = container
@@ -148,8 +154,19 @@ internal class RestrictedWebBrowser(
         }
         pending = target
         publish(BrowserViewState(current ?: target, loading = true))
+        applySitePolicy(view, target)
         installCookies()
         view.loadUrl(target)
+    }
+
+    private fun applySitePolicy(view: WebView, url: String) {
+        val allowed = isFishPiBrowserHost(url.toHttpUrlOrNull()?.host)
+        if (scriptAllowed == allowed) return
+        scriptAllowed = allowed
+        view.settings.apply {
+            domStorageEnabled = allowed
+            javaScriptEnabled = allowed
+        }
     }
 
     private fun installCookies() {
@@ -174,6 +191,7 @@ internal class RestrictedWebBrowser(
     private fun remove(view: WebView, rendererGone: Boolean) {
         if (view !== webView) return
         webView = null
+        scriptAllowed = null
         frame?.removeView(view)
         if (!rendererGone) view.stopLoading()
         view.destroy()
@@ -253,6 +271,7 @@ internal class RestrictedWebBrowser(
                 return
             }
             pending = address
+            applySitePolicy(view, address)
             publish(BrowserViewState(current ?: address, loading = true))
         }
 
