@@ -7,10 +7,15 @@ import dev.fishpi.mobile.ui.bottomBarContentPadding
 import dev.fishpi.mobile.ui.content.RichContent
 import dev.fishpi.mobile.ui.kit.KitIcons
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -39,6 +44,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.fishpi.mobile.domain.notice.*
 import dev.fishpi.mobile.ui.kit.*
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 @Composable
@@ -120,7 +126,12 @@ internal fun NoticeCenterRoute(controller: NoticeController, onBack: () -> Unit,
                     }
                 }
                 itemsIndexed(state.rows, key = { _, row -> row.id.ifBlank { "row-${row.at}-${row.title}" } }) { index, row ->
-                    NoticeRow(row, showDivider = index < state.rows.lastIndex) { controller.openDetail(row) }
+                    NoticeRow(
+                        row,
+                        showDivider = index < state.rows.lastIndex,
+                        onOpen = { controller.openDetail(row) },
+                        onPrefetch = { controller.prefetchDetail(row) },
+                    )
                 }
             }
         }
@@ -211,16 +222,25 @@ private fun NoticeFilters(
 }
 
 @Composable
-private fun NoticeRow(item: CommunityNotice, showDivider: Boolean, onOpen: () -> Unit) {
+private fun NoticeRow(item: CommunityNotice, showDivider: Boolean, onOpen: () -> Unit, onPrefetch: () -> Unit) {
     val tint = noticeTint(item.group)
     val fill = if (item.unread) Kit.colors.soft else Color.Transparent
+    val press = remember { MutableInteractionSource() }
+    LaunchedEffect(press) {
+        press.interactions.collect { if (it is PressInteraction.Press) onPrefetch() }
+    }
 
     Column {
         Row(
             Modifier
                 .fillMaxWidth()
                 .background(fill)
-                .clickable(role = Role.Button, onClick = onOpen)
+                .clickable(
+                    interactionSource = press,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onOpen,
+                )
                 .padding(horizontal = KitSpacing.md, vertical = KitSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(KitSpacing.md),
@@ -306,6 +326,7 @@ private fun NoticeDetail(
     onPoints: () -> Unit,
 ) {
     val item = state.notice ?: state.summary ?: return
+    val reducedMotion = rememberReducedMotion()
     val uriHandler = LocalUriHandler.current
     var openError by remember(item.id) { mutableStateOf<String?>(null) }
     val target = remember(item) { noticeTarget(item) }
@@ -317,7 +338,9 @@ private fun NoticeDetail(
             modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
         ) {
             Column(
-                Modifier.verticalScroll(rememberScrollState()),
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .animateContentSize(animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220)),
                 verticalArrangement = Arrangement.spacedBy(KitSpacing.md),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
@@ -341,9 +364,6 @@ private fun NoticeDetail(
                     fontWeight = FontWeight.SemiBold,
                     color = Kit.colors.text,
                 )
-                if (state.loading) {
-                    KitSkeletonList(rows = 2, avatar = false)
-                }
                 val commentBody = item.comment?.let { it.contentHtml.ifBlank { it.content } }.orEmpty()
                 val descriptionText = item.descriptionHtml.plainNoticeText()
                 val titleText = item.title.trim()
@@ -352,6 +372,11 @@ private fun NoticeDetail(
                     descriptionText != item.article?.title?.trim().orEmpty()
                 val showPlainDetail = item.detail.isNotBlank() && !showDescription && commentBody.isBlank() &&
                     item.detail.trim() != titleText
+                if (state.loading && commentBody.isBlank() && !showDescription && !showPlainDetail &&
+                    item.actor == null && item.article == null
+                ) {
+                    KitInlineLoading("正在加载详情…")
+                }
                 if (showDescription) {
                     RichContent(item.descriptionHtml, onOpenUser = {}, onOpenLink = openWeb)
                 } else if (showPlainDetail) {

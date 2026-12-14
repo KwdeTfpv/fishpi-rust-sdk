@@ -46,7 +46,6 @@ import dev.fishpi.mobile.domain.command.CommandKeyStore
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitBadge
 import dev.fishpi.mobile.ui.kit.KitButton
-import dev.fishpi.mobile.ui.kit.KitCard
 import dev.fishpi.mobile.ui.kit.KitConfirmDialog
 import dev.fishpi.mobile.ui.kit.KitDialog
 import dev.fishpi.mobile.ui.kit.KitDropdownItem

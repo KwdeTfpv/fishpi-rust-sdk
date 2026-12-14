@@ -1,6 +1,8 @@
 package dev.fishpi.mobile.ui.admin
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,10 +12,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,34 +31,42 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import dev.fishpi.mobile.data.AdminAccount
 import dev.fishpi.mobile.data.AdminCapabilities
 import dev.fishpi.mobile.data.AdminDashboard
 import dev.fishpi.mobile.data.AdminReport
 import dev.fishpi.mobile.domain.command.CommandKeyStore
+import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitActionRow
 import dev.fishpi.mobile.ui.kit.KitBadge
 import dev.fishpi.mobile.ui.kit.KitButton
-import dev.fishpi.mobile.ui.kit.KitCard
 import dev.fishpi.mobile.ui.kit.KitConfirmDialog
 import dev.fishpi.mobile.ui.kit.KitDropdownItem
 import dev.fishpi.mobile.ui.kit.KitDropdownMenu
 import dev.fishpi.mobile.ui.kit.KitEmpty
 import dev.fishpi.mobile.ui.kit.KitErrorCard
+import dev.fishpi.mobile.ui.kit.KitHairline
 import dev.fishpi.mobile.ui.kit.KitIconAction
 import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.kit.KitInlineLoading
 import dev.fishpi.mobile.ui.kit.KitPageCrossfade
-import dev.fishpi.mobile.ui.kit.KitSectionHeader
 import dev.fishpi.mobile.ui.kit.KitSpacing
-import dev.fishpi.mobile.ui.kit.KitStatPill
 import dev.fishpi.mobile.ui.kit.KitTabRow
 import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.kit.KitTopBar
+import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
+import dev.fishpi.mobile.ui.preferences.PrefSection
+import dev.fishpi.mobile.utils.MarkdownMediaType
+import dev.fishpi.mobile.utils.extractImageTokens
+import dev.fishpi.mobile.utils.toPlainMessageText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -137,22 +149,17 @@ private fun AdminHome(
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(Kit.sizes.page),
-                verticalArrangement = Arrangement.spacedBy(Kit.sizes.item),
+                verticalArrangement = Arrangement.spacedBy(KitSpacing.lg),
             ) {
                 error?.let { message ->
                     item(key = "error") { KitErrorCard("管理数据读取失败", message, onRetry = retry) }
                 }
                 dashboard?.let { data ->
                     item(key = "overview") {
-                        KitCard {
-                            KitSectionHeader("概览")
-                            Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                                KitStatPill("待处理举报", data.pendingReports?.toString() ?: "—", Modifier.weight(1f))
-                                KitStatPill(
-                                    "待审实名",
-                                    data.pendingIdentityApplications?.toString() ?: "—",
-                                    Modifier.weight(1f),
-                                )
+                        PrefSection("概览") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.xl)) {
+                                StatBlock(data.pendingReports?.toString() ?: "—", "待处理举报")
+                                StatBlock(data.pendingIdentityApplications?.toString() ?: "—", "待审实名")
                             }
                             data.communityStats?.let { stats ->
                                 Text(
@@ -165,23 +172,20 @@ private fun AdminHome(
                     }
                 }
                 item(key = "tools") {
-                    KitCard {
-                        KitSectionHeader("工具")
+                    PrefSection("工具") {
                         KitActionRow(KitIcons.Inbox, "举报中心", "处理与忽略用户举报", openReports)
                         KitActionRow(KitIcons.WarningAmber, "IP 防火墙", "临时开关、批量封禁与解封", openIps, showDivider = false)
                     }
                 }
                 item(key = "content") {
-                    KitCard {
-                        KitSectionHeader("内容治理")
+                    PrefSection("内容治理") {
                         AdminSections.forEachIndexed { index, it ->
                             KitActionRow(it.icon, it.title, it.detail, { openContent(it.key) }, showDivider = index != AdminSections.lastIndex)
                         }
                     }
                 }
                 item(key = "permissions") {
-                    KitCard {
-                        KitSectionHeader("我的权限")
+                    PrefSection("我的权限") {
                         val data = capabilities
                         if (data == null) {
                             Text("未能读取权限", style = MaterialTheme.typography.bodyMedium, color = Kit.colors.muted)
@@ -207,6 +211,14 @@ private fun AdminHome(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StatBlock(value: String, label: String) {
+    Column {
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = Kit.colors.text)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted, maxLines = 1)
     }
 }
 
@@ -320,7 +332,6 @@ private fun AdminReports(
                         end = Kit.sizes.page,
                         bottom = KitSpacing.xl,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(Kit.sizes.item),
                 ) {
                     error?.let { message ->
                         item(key = "error") { KitErrorCard("举报读取失败", message, onRetry = { reload++ }) }
@@ -331,7 +342,7 @@ private fun AdminReports(
                         }
                     }
                     items(rows, key = { it.id }) { report ->
-                        ReportCard(report) { handled -> confirm = report to handled }
+                        ReportItem(report) { handled -> confirm = report to handled }
                     }
                     if (more) {
                         item(key = "more") {
@@ -364,8 +375,19 @@ private fun AdminReports(
 }
 
 @Composable
-private fun ReportCard(report: AdminReport, onResolve: (Boolean) -> Unit) {
-    KitCard {
+private fun ReportItem(report: AdminReport, onResolve: (Boolean) -> Unit) {
+    val images = remember(report.target.title, report.target.snippet) {
+        (report.target.title.orEmpty() + "\n" + report.target.snippet.orEmpty())
+            .extractImageTokens()
+            .filter { it.type == MarkdownMediaType.Image }
+            .map { it.url }
+            .distinct()
+    }
+    val media = LocalMediaOverlay.current
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = KitSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(KitSpacing.xs),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 report.reporterNickname?.takeIf(String::isNotBlank) ?: report.reporterName,
@@ -386,10 +408,10 @@ private fun ReportCard(report: AdminReport, onResolve: (Boolean) -> Unit) {
         }
         Text(
             "${report.targetTypeLabel} · ${report.reasonLabel}",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelSmall,
             color = Kit.colors.muted,
         )
-        report.target.title?.takeIf(String::isNotBlank)?.let { title ->
+        report.target.title?.toPlainMessageText()?.takeIf(String::isNotBlank)?.let { title ->
             Text(
                 title,
                 style = MaterialTheme.typography.bodyMedium,
@@ -398,7 +420,7 @@ private fun ReportCard(report: AdminReport, onResolve: (Boolean) -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        report.target.snippet?.takeIf(String::isNotBlank)?.let { snippet ->
+        report.target.snippet?.toPlainMessageText()?.takeIf(String::isNotBlank)?.let { snippet ->
             Text(
                 snippet,
                 style = MaterialTheme.typography.bodySmall,
@@ -406,6 +428,38 @@ private fun ReportCard(report: AdminReport, onResolve: (Boolean) -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+        if (images.isNotEmpty()) {
+            val loader = rememberFishPiImageLoader()
+            Row(
+                Modifier.fillMaxWidth().padding(top = KitSpacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                images.take(4).forEachIndexed { index, url ->
+                    Box(
+                        Modifier.size(72.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Kit.colors.raised)
+                            .clickable { media.open(images, index) },
+                    ) {
+                        AsyncImage(
+                            model = url,
+                            imageLoader = loader,
+                            contentDescription = "举报内容图片 ${index + 1}",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
+                if (images.size > 4) {
+                    Text(
+                        "+${images.size - 4}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Kit.colors.muted,
+                    )
+                }
+            }
         }
         report.memo.takeIf(String::isNotBlank)?.let { memo ->
             Text(
@@ -416,7 +470,7 @@ private fun ReportCard(report: AdminReport, onResolve: (Boolean) -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 clock(report.createdAt),
                 style = MaterialTheme.typography.labelSmall,
@@ -430,6 +484,7 @@ private fun ReportCard(report: AdminReport, onResolve: (Boolean) -> Unit) {
             }
         }
     }
+    KitHairline(Modifier.fillMaxWidth())
 }
 
 private fun clock(millis: Long): String {

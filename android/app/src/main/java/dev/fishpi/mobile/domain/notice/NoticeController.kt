@@ -141,6 +141,8 @@ internal class NoticeController(private val owner: Long) {
     private var listJob: Job? = null
     private var moreJob: Job? = null
     private var detailJob: Job? = null
+    private val prefetched = LinkedHashMap<String, CommunityNotice>()
+    private val prefetching = mutableSetOf<String>()
     private var active = false
     private var center = false
 
@@ -159,6 +161,7 @@ internal class NoticeController(private val owner: Long) {
                 if (snapshot.version != version) {
                     version = snapshot.version
                     val groups = groupUnread(snapshot.categories)
+                    val grew = snapshot.unread > mutable.value.unread
                     mutable.update {
                         it.copy(
                             unread = snapshot.unread,
@@ -167,7 +170,7 @@ internal class NoticeController(private val owner: Long) {
                             groupUnread = groups,
                         )
                     }
-                    if (center && !mutable.value.loading && active) loadFirstPage()
+                    if (grew && center && !mutable.value.loading && active) loadFirstPage()
                 }
                 if (stream.error != null && !stream.refreshing && active) {
                     mutable.update { it.copy(countError = stream.error) }
@@ -268,9 +271,14 @@ internal class NoticeController(private val owner: Long) {
             )
             return
         }
-        detailFlow.value = NoticeDetailState(summary = summary, notice = summary, loading = true)
         val id = summary.id
+        val cached = prefetched.remove(id)
+        detailFlow.value = NoticeDetailState(summary = summary, notice = cached ?: summary, loading = cached == null)
         if (summary.unread) readQuietly(id)
+        if (cached != null) {
+            mutable.update { state -> state.copy(rows = state.rows.map { row -> if (row.id == id) cached else row }) }
+            return
+        }
         detailJob = scope.launch {
             try {
                 val row = withContext(Dispatchers.IO) { accountData(NoticeNative.detail(owner, id)) }
@@ -293,6 +301,26 @@ internal class NoticeController(private val owner: Long) {
         }
     }
 
+    fun prefetchDetail(summary: CommunityNotice) {
+        val id = summary.id
+        if (id.isBlank() || id in prefetched || !prefetching.add(id)) return
+        scope.launch {
+            try {
+                val row = withContext(Dispatchers.IO) { accountData(NoticeNative.detail(owner, id)) }
+                val notice = row.toCommunityNotice()
+                if (notice.id.isNotBlank()) {
+                    prefetched[id] = notice
+                    while (prefetched.size > 4) prefetched.remove(prefetched.keys.first())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            } finally {
+                prefetching.remove(id)
+            }
+        }
+    }
+
     private fun readQuietly(id: String) {
         scope.launch {
             try {
@@ -301,7 +329,13 @@ internal class NoticeController(private val owner: Long) {
                 }
                 mutable.update { state ->
                     state.copy(
-                        rows = state.rows.map { row -> if (row.id == id) row.copy(unread = false) else row },
+                        rows = state.rows.mapNotNull { row ->
+                            when {
+                                row.id != id -> row
+                                state.status == NoticeStatus.Unread -> null
+                                else -> row.copy(unread = false)
+                            }
+                        },
                         unread = (state.unread - changed).coerceAtLeast(0),
                     )
                 }

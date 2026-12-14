@@ -29,7 +29,6 @@ import dev.fishpi.mobile.data.AdminIpSummary
 import dev.fishpi.mobile.domain.command.CommandKeyStore
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitButton
-import dev.fishpi.mobile.ui.kit.KitCard
 import dev.fishpi.mobile.ui.kit.KitCheckRow
 import dev.fishpi.mobile.ui.kit.KitConfirmDialog
 import dev.fishpi.mobile.ui.kit.KitDialog
@@ -38,11 +37,11 @@ import dev.fishpi.mobile.ui.kit.KitIconAction
 import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.kit.KitInlineLoading
 import dev.fishpi.mobile.ui.kit.KitPageCrossfade
-import dev.fishpi.mobile.ui.kit.KitSectionHeader
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.kit.KitTextField
 import dev.fishpi.mobile.ui.kit.KitTopBar
+import dev.fishpi.mobile.ui.preferences.PrefSection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -169,8 +168,7 @@ internal fun AdminIps(account: AdminAccount, keys: CommandKeyStore, onBack: () -
                     }
                     summary?.let { state ->
                         item(key = "switches") {
-                            KitCard {
-                                KitSectionHeader("临时开关")
+                            PrefSection("临时开关") {
                                 KitCheckRow(
                                     checked = state.firewallEnabled,
                                     onCheckedChange = { toggle(0, it) },
@@ -201,8 +199,7 @@ internal fun AdminIps(account: AdminAccount, keys: CommandKeyStore, onBack: () -
                             }
                         }
                         item(key = "addresses") {
-                            KitCard {
-                                KitSectionHeader("批量封禁 / 解封")
+                            PrefSection("批量封禁 / 解封") {
                                 KitTextField(
                                     addresses,
                                     { addresses = it },

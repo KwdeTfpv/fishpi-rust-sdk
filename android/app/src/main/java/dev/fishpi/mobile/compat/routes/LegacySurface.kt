@@ -68,6 +68,7 @@ internal fun LegacySurface(
 
 @Composable
 private fun LegacyViewer(request: MediaOverlayRequest, dismiss: () -> Unit) {
+    BackHandler(onBack = dismiss)
     val view = LocalView.current
     DisposableEffect(view) {
         val activity = generateSequence(view.context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
