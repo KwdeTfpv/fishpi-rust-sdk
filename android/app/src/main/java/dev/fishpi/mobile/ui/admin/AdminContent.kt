@@ -1,5 +1,7 @@
 package dev.fishpi.mobile.ui.admin
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +48,7 @@ import dev.fishpi.mobile.domain.command.CommandKeyStore
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitBadge
 import dev.fishpi.mobile.ui.kit.KitButton
+import dev.fishpi.mobile.ui.kit.KitCheckRow
 import dev.fishpi.mobile.ui.kit.KitConfirmDialog
 import dev.fishpi.mobile.ui.kit.KitDialog
 import dev.fishpi.mobile.ui.kit.KitDropdownItem
@@ -60,10 +63,12 @@ import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.kit.KitTextField
 import dev.fishpi.mobile.ui.kit.KitTopBar
 import dev.fishpi.mobile.ui.kit.KitIcons
+import dev.fishpi.mobile.ui.preferences.PrefSection
 import dev.fishpi.mobile.ui.shell.HomeLayout
 import dev.fishpi.mobile.ui.shell.LocalHomeLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -89,6 +94,11 @@ internal val AdminSections = listOf(
 
 private val ArticleStatusLabels = listOf("全部", "正常", "屏蔽", "锁定")
 private val ArticleStatusValues = listOf(-1, 0, 1, 2)
+private val ArticleKindLabels = listOf("全部", "普通", "讨论", "同城广播", "思绪", "问答", "长文")
+private val ArticleKindValues = listOf(-1, 0, 1, 2, 3, 5, 6)
+private val ArticleEditorKindLabels = listOf("普通", "讨论", "同城广播", "思绪", "问答", "长文")
+private val ArticleEditorKindValues = listOf(0, 1, 2, 3, 5, 6)
+private val StatementLabels = listOf("无声明", "版权声明")
 private val ModerationLabels = listOf("全部", "正常", "屏蔽")
 private val ModerationValues = listOf(-1, 0, 1)
 private val RepeaterKinds = listOf("joke", "kfc", "fish")
@@ -133,6 +143,9 @@ private fun AdminListPage(
     statusLabels: List<String>? = null,
     statusIndex: Int = 0,
     onStatus: (Int) -> Unit = {},
+    typeLabels: List<String>? = null,
+    typeIndex: Int = 0,
+    onType: (Int) -> Unit = {},
     loading: Boolean,
     error: String?,
     retry: () -> Unit,
@@ -145,6 +158,7 @@ private fun AdminListPage(
     onAction: (() -> Unit)? = null,
     secondaryLabel: String? = null,
     onSecondary: (() -> Unit)? = null,
+    notice: String? = null,
     content: LazyListScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -168,8 +182,15 @@ private fun AdminListPage(
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (statusLabels != null) StatusMenu(statusLabels, statusIndex, onStatus)
+                if (typeLabels != null) {
+                    Spacer(Modifier.width(KitSpacing.sm))
+                    StatusMenu(typeLabels, typeIndex, onType)
+                }
                 Spacer(Modifier.weight(1f))
                 Text("$count 条", style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
+            }
+            notice?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = Kit.colors.link)
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -259,6 +280,7 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
     val scope = rememberCoroutineScope()
     var keyword by remember { mutableStateOf("") }
     var status by remember { mutableIntStateOf(0) }
+    var kind by remember { mutableIntStateOf(0) }
     var rows by remember { mutableStateOf<List<AdminArticle>>(emptyList()) }
     var page by remember { mutableStateOf(1L) }
     var more by remember { mutableStateOf(false) }
@@ -268,15 +290,18 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
     var reload by remember { mutableIntStateOf(0) }
     var detailId by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<AdminArticle?>(null) }
-    var editing by remember { mutableStateOf<AdminArticle?>(null) }
+    var editingId by remember { mutableStateOf<String?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var reindexTarget by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf<AdminArticle?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(status, reload) {
+    LaunchedEffect(status, kind, reload) {
         loading = true
         error = null
         try {
-            val result = account.articles(keyword.trim(), ArticleStatusValues[status], -1, 1)
+            val result = account.articles(keyword.trim(), ArticleStatusValues[status], ArticleKindValues[kind], 1)
             rows = result.rows
             page = result.page
             more = result.more
@@ -313,7 +338,7 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
         loadingMore = true
         scope.launch {
             try {
-                val result = account.articles(keyword.trim(), ArticleStatusValues[status], -1, (page + 1).toInt())
+                val result = account.articles(keyword.trim(), ArticleStatusValues[status], ArticleKindValues[kind], (page + 1).toInt())
                 rows = rows + result.rows
                 page = result.page
                 more = result.more
@@ -365,7 +390,28 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
         }
     }
 
-    AdminListPage(
+    fun reindex(id: String) {
+        val parts = listOf("article", "reindex", id.ifEmpty { "all" })
+        val key = keys.key(parts)
+        scope.launch {
+            try {
+                val task = account.articleReindex(key, id)
+                keys.clear(parts, key)
+                notice = if (task == null) {
+                    "服务端未受理索引重建"
+                } else {
+                    "索引重建已提交（任务 ${task.taskId}），稍后生效"
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                error = failure.message ?: "索引重建提交失败"
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        AdminListPage(
         title = "帖子管理",
         onBack = onBack,
         keyword = keyword,
@@ -374,6 +420,9 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
         statusLabels = ArticleStatusLabels,
         statusIndex = status,
         onStatus = { status = it },
+        typeLabels = ArticleKindLabels,
+        typeIndex = kind,
+        onType = { kind = it },
         loading = loading,
         error = error,
         retry = { reload++ },
@@ -382,6 +431,11 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
         onLoadMore = ::loadMore,
         emptyText = "暂无帖子",
         count = rows.size,
+        notice = notice,
+        actionLabel = "新增",
+        onAction = { creating = true },
+        secondaryLabel = "全站索引",
+        onSecondary = { reindexTarget = "" },
     ) {
         items(rows, key = { it.id }) { article ->
             AdminRowCard(
@@ -391,7 +445,7 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
                 badge = article.statusLabel,
                 actions = {
                     KitTextAction("详情", { detailId = article.id }, compact = true)
-                    KitTextAction("编辑", { editing = article }, compact = true)
+                    KitTextAction("编辑", { editingId = article.id }, compact = true)
                     KitTextAction(if (article.stick > 0) "取消置顶" else "置顶", { pin(article, article.stick <= 0) }, compact = true)
                     KitTextAction(if (busy == article.id) "处理中…" else "删除", { confirmDelete = article }, compact = true)
                 },
@@ -407,49 +461,11 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
                 detailId = null
             },
             onEdit = {
-                editing = article
+                editingId = article.id
                 detail = null
                 detailId = null
             },
-        )
-    }
-
-    editing?.let { article ->
-        ArticleEditDialog(
-            article = article,
-            onDismiss = { editing = null },
-            onSave = { title, content, statusIndex, perfect, pushOrder, tags ->
-                val parts = listOf("article", "edit", article.id)
-                val key = keys.key(parts)
-                busy = article.id
-                scope.launch {
-                    try {
-                        account.articleEdit(
-                            key = key,
-                            id = article.id,
-                            title = title,
-                            content = content,
-                            status = ArticleStatusValues[statusIndex],
-                            perfect = if (perfect) 1 else 0,
-                            pushOrder = pushOrder,
-                            kind = -1,
-                            tags = tags,
-                            showInList = -1,
-                            commentable = -1,
-                            rewardPoint = "",
-                        )
-                        keys.clear(parts, key)
-                        editing = null
-                        reload++
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (failure: Exception) {
-                        error = failure.message ?: "保存失败"
-                    } finally {
-                        busy = null
-                    }
-                }
-            },
+            onReindex = { reindexTarget = article.id },
         )
     }
 
@@ -464,6 +480,50 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
                 remove(article)
             },
         )
+    }
+    reindexTarget?.let { target ->
+        KitConfirmDialog(
+            title = if (target.isEmpty()) "重建全站索引" else "重建此帖索引",
+            text = if (target.isEmpty()) {
+                "将提交全站文章索引重建任务，完成前搜索结果可能不完整。"
+            } else {
+                "将提交该帖的索引重建任务。"
+            },
+            confirmLabel = "提交",
+            onDismissRequest = { reindexTarget = null },
+            onConfirm = {
+                val id = target
+                reindexTarget = null
+                reindex(id)
+            },
+        )
+    }
+        editingId?.let { id ->
+            AdminArticleEditorPage(
+                account = account,
+                keys = keys,
+                articleId = id,
+                onBack = { editingId = null },
+                onSaved = {
+                    editingId = null
+                    notice = "已保存帖子"
+                    reload++
+                },
+            )
+        }
+        if (creating) {
+            AdminArticleEditorPage(
+                account = account,
+                keys = keys,
+                articleId = null,
+                onBack = { creating = false },
+                onSaved = {
+                    creating = false
+                    notice = "已新增帖子"
+                    reload++
+                },
+            )
+        }
     }
 }
 
@@ -1382,67 +1442,367 @@ private fun AdminReservedWords(account: AdminAccount, keys: CommandKeyStore, onB
 }
 
 @Composable
-private fun AdminArticleDetailDialog(article: AdminArticle, onDismiss: () -> Unit, onEdit: () -> Unit) {
+private fun AdminArticleDetailDialog(
+    article: AdminArticle,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onReindex: () -> Unit,
+) {
     KitDialog(
         onDismissRequest = onDismiss,
         title = "帖子详情",
         dismissLabel = "关闭",
         actions = {
             KitTextAction("编辑", onEdit, compact = true)
+            KitTextAction("重建索引", onReindex, compact = true)
         },
     ) {
-        Column(Modifier.heightIn(max = DialogMaxHeight).verticalScroll(rememberScrollState())) {
+        Column(
+            Modifier.heightIn(max = DialogMaxHeight).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(KitSpacing.sm),
+        ) {
             Text(article.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Kit.colors.text)
             Text(
                 "${article.authorName} · ${article.statusLabel} · ${article.typeLabel} · ${stamp(article.createdTime)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = Kit.colors.muted,
             )
-            Spacer(Modifier.width(KitSpacing.sm))
+            InfoRow("标签", article.tags.ifBlank { "—" })
+            InfoRow("列表显示", if (article.showInList == 1) "显示" else "隐藏")
+            InfoRow("允许评论", if (article.commentable) "是" else "否")
+            InfoRow("打赏积分", article.rewardPoint.toString())
+            InfoRow("悬赏积分", article.qnaOfferPoint.toString())
+            InfoRow("声明", StatementLabels.getOrElse(article.statement) { "—" })
+            if (article.columns.isNotEmpty()) {
+                InfoRow("专栏", article.columns.joinToString("、") { it.title.ifBlank { it.id } })
+            }
+            KitHairline()
             Text(article.content, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.text)
             article.rewardContent?.takeIf(String::isNotBlank)?.let {
-                Spacer(Modifier.width(KitSpacing.sm))
+                KitHairline()
                 Text("打赏内容：$it", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+            }
+            if (article.recentOperations.isNotEmpty()) {
+                Text("最近操作 ${article.recentOperations.size} 条", style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
             }
         }
     }
 }
 
 @Composable
-private fun ArticleEditDialog(
-    article: AdminArticle,
-    onDismiss: () -> Unit,
-    onSave: (String, String, Int, Boolean, String, String) -> Unit,
-) {
-    var title by remember { mutableStateOf(article.title) }
-    var content by remember { mutableStateOf(article.content) }
-    var status by remember { mutableIntStateOf(ArticleStatusValues.indexOf(article.status).coerceAtLeast(0)) }
-    var perfect by remember { mutableStateOf(article.perfect == 1) }
-    var pushOrder by remember { mutableStateOf(if (article.stick > 0) article.stick.toString() else "") }
-    var tags by remember { mutableStateOf(article.tags) }
+private fun InfoRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted, modifier = Modifier.width(72.dp))
+        Text(value, style = MaterialTheme.typography.bodySmall, color = Kit.colors.text)
+    }
+}
 
-    KitDialog(
-        onDismissRequest = onDismiss,
-        title = "编辑帖子",
-        confirmLabel = "保存",
-        onConfirm = { onSave(title, content, status, perfect, pushOrder, tags) },
-    ) {
-        Column(Modifier.heightIn(max = DialogMaxHeight).verticalScroll(rememberScrollState())) {
-            KitTextField(title, { title = it }, label = "标题")
-            KitTextField(content, { content = it }, label = "正文", singleLine = false, minLines = 6)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("状态", style = MaterialTheme.typography.labelMedium, color = Kit.colors.muted)
-                Spacer(Modifier.width(KitSpacing.sm))
-                StatusMenu(ArticleStatusLabels.drop(1), status - 1, { status = it + 1 })
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("精选", style = MaterialTheme.typography.labelMedium, color = Kit.colors.muted)
-                Spacer(Modifier.width(KitSpacing.sm))
-                KitTextAction(if (perfect) "已开启" else "未开启", { perfect = !perfect }, compact = true)
-            }
-            KitTextField(pushOrder, { pushOrder = it }, label = "推送顺序")
-            KitTextField(tags, { tags = it }, label = "标签")
+@Composable
+private fun AdminArticleEditorPage(
+    account: AdminAccount,
+    keys: CommandKeyStore,
+    articleId: String?,
+    onBack: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val creating = articleId == null
+    var loading by remember { mutableStateOf(!creating) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var authorName by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    var tags by remember { mutableStateOf("") }
+    var statusIndex by remember { mutableIntStateOf(0) }
+    var kindIndex by remember { mutableIntStateOf(0) }
+    var perfect by remember { mutableStateOf(false) }
+    var pushOrder by remember { mutableStateOf("") }
+    var showInList by remember { mutableStateOf(true) }
+    var commentable by remember { mutableStateOf(true) }
+    var rewardPoint by remember { mutableStateOf("0") }
+    var qnaOfferPoint by remember { mutableStateOf("0") }
+    var statementIndex by remember { mutableIntStateOf(0) }
+    var rewardContent by remember { mutableStateOf("") }
+    var columnId by remember { mutableStateOf("") }
+    var columnTitle by remember { mutableStateOf("") }
+    var columnCoverUrl by remember { mutableStateOf("") }
+    var chapterNo by remember { mutableStateOf("") }
+    var viewCount by remember { mutableStateOf("") }
+    var goodCount by remember { mutableStateOf("") }
+    var badCount by remember { mutableStateOf("") }
+    var collectCount by remember { mutableStateOf("") }
+    var watchCount by remember { mutableStateOf("") }
+
+    LaunchedEffect(articleId, attempt) {
+        val id = articleId
+        if (id == null) {
+            loading = false
+            return@LaunchedEffect
         }
+        loading = true
+        loadError = null
+        try {
+            val detail = account.articleDetail(id)
+            authorName = detail.authorName
+            title = detail.title
+            content = detail.content
+            tags = detail.tags
+            statusIndex = (ArticleStatusValues.indexOf(detail.status) - 1)
+                .coerceIn(0, ArticleStatusValues.lastIndex - 1)
+            kindIndex = ArticleEditorKindValues.indexOf(detail.type).coerceAtLeast(0)
+            perfect = detail.perfect == 1
+            showInList = detail.showInList == 1
+            commentable = detail.commentable
+            rewardPoint = detail.rewardPoint.toString()
+            qnaOfferPoint = detail.qnaOfferPoint.toString()
+            statementIndex = detail.statement.coerceIn(0, 1)
+            rewardContent = detail.rewardContent.orEmpty()
+            detail.columns.firstOrNull()?.let { column ->
+                columnId = column.id
+                columnTitle = column.title
+                columnCoverUrl = column.coverUrl.orEmpty()
+            }
+            viewCount = detail.viewCount.toString()
+            goodCount = detail.goodCount.toString()
+            badCount = detail.badCount.toString()
+            collectCount = detail.collectCount.toString()
+            watchCount = detail.watchCount.toString()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            loadError = failure.message ?: "帖子详情读取失败"
+        } finally {
+            loading = false
+        }
+    }
+
+    fun save() {
+        if (saving) return
+        val currentId = articleId
+        val isCreate = currentId == null
+        if (title.isBlank() || content.isBlank()) {
+            saveError = "标题和正文不能为空"
+            return
+        }
+        if (isCreate && authorName.isBlank()) {
+            saveError = "新增帖子需要作者用户名"
+            return
+        }
+        val payload = JSONObject()
+        payload.put("title", title.trim())
+        payload.put("content", content)
+        payload.put("kind", ArticleEditorKindValues[kindIndex])
+        payload.put("tags", tags.trim())
+        payload.put("statement", statementIndex)
+        payload.put("showInList", if (showInList) 1 else 0)
+        payload.put("commentable", if (commentable) 1 else 0)
+        payload.put("rewardPoint", rewardPoint.trim().ifBlank { "0" })
+        payload.put("qnaOfferPoint", qnaOfferPoint.trim().ifBlank { "0" })
+        if (isCreate) payload.put("userName", authorName.trim())
+        if (rewardContent.isNotBlank()) payload.put("rewardContent", rewardContent)
+        if (pushOrder.isNotBlank()) payload.put("pushOrder", pushOrder.trim())
+        if (columnId.isNotBlank()) payload.put("columnId", columnId.trim())
+        if (columnTitle.isNotBlank()) payload.put("columnTitle", columnTitle.trim())
+        if (columnCoverUrl.isNotBlank()) payload.put("columnCoverUrl", columnCoverUrl.trim())
+        if (chapterNo.isNotBlank()) payload.put("chapterNo", chapterNo.trim())
+        if (!isCreate) {
+            payload.put("status", ArticleStatusValues.drop(1)[statusIndex])
+            payload.put("perfect", if (perfect) 1 else 0)
+            listOf(
+                "viewCount" to viewCount,
+                "goodCount" to goodCount,
+                "badCount" to badCount,
+                "collectCount" to collectCount,
+                "watchCount" to watchCount,
+            ).forEach { (name, text) ->
+                text.trim().toLongOrNull()?.let { payload.put(name, it) }
+            }
+        }
+        val parts = if (isCreate) listOf("article", "add") else listOf("article", "edit", currentId.orEmpty())
+        val key = keys.key(parts)
+        saving = true
+        saveError = null
+        scope.launch {
+            try {
+                if (isCreate) {
+                    account.articleAdd(key, payload.toString())
+                } else {
+                    account.articleEdit(key, currentId.orEmpty(), payload.toString())
+                }
+                keys.clear(parts, key)
+                saving = false
+                onSaved()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                saveError = failure.message ?: "保存失败"
+                saving = false
+            }
+        }
+    }
+
+    val canSave = !saving && title.isNotBlank() && content.isNotBlank() &&
+        (!creating || authorName.isNotBlank())
+    BackHandler(enabled = !saving) { onBack() }
+    Column(Modifier.fillMaxSize().background(Kit.colors.bg).statusBarsPadding()) {
+        KitTopBar(
+            if (creating) "新增帖子" else "编辑帖子",
+            onBack = { if (!saving) onBack() },
+            actions = {
+                KitTextAction(
+                    if (saving) "保存中…" else "保存",
+                    ::save,
+                    enabled = canSave,
+                    compact = true,
+                )
+            },
+        )
+        when {
+            loading -> Column(Modifier.fillMaxWidth().padding(Kit.sizes.page)) {
+                KitInlineLoading("正在读取帖子…")
+            }
+            loadError != null -> Column(
+                Modifier.fillMaxWidth().padding(Kit.sizes.page),
+                verticalArrangement = Arrangement.spacedBy(KitSpacing.sm),
+            ) {
+                Text("没有读到帖子内容", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Kit.colors.text)
+                Text(loadError.orEmpty(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                KitTextAction("重试", { attempt++ }, compact = true)
+                KitTextAction("返回", onBack, compact = true)
+            }
+            else -> Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                    .padding(horizontal = Kit.sizes.page)
+                    .padding(top = KitSpacing.md, bottom = KitSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(KitSpacing.xl),
+            ) {
+                PrefSection(if (creating) "新帖" else "正文") {
+                    if (creating) {
+                        KitTextField(
+                            authorName,
+                            { authorName = it },
+                            label = "作者用户名",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        InfoRow("作者", authorName.ifBlank { "—" })
+                    }
+                    KitTextField(title, { title = it }, label = "标题", modifier = Modifier.fillMaxWidth())
+                    KitTextField(
+                        content,
+                        { content = it },
+                        label = "正文（Markdown）",
+                        singleLine = false,
+                        minLines = 12,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                PrefSection("发布设置") {
+                    if (!creating) {
+                        EditorChoiceRow("状态", ArticleStatusLabels.drop(1), statusIndex) { statusIndex = it }
+                    }
+                    EditorChoiceRow("类型", ArticleEditorKindLabels, kindIndex) { kindIndex = it }
+                    if (!creating) KitCheckRow(perfect, { perfect = it }, "精选")
+                    KitCheckRow(showInList, { showInList = it }, "显示在列表")
+                    KitCheckRow(commentable, { commentable = it }, "允许评论")
+                    KitTextField(tags, { tags = it }, label = "标签（逗号分隔）", modifier = Modifier.fillMaxWidth())
+                    EditorChoiceRow("声明", StatementLabels, statementIndex) { statementIndex = it }
+                    if (!creating) {
+                        KitTextField(
+                            pushOrder,
+                            { pushOrder = it.filter { c -> c.isDigit() || c == '-' }.take(12) },
+                            label = "推送排序（可空）",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                PrefSection("打赏与悬赏") {
+                    KitTextField(
+                        rewardPoint,
+                        { rewardPoint = it.filter(Char::isDigit).take(9) },
+                        label = "打赏积分",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    KitTextField(
+                        qnaOfferPoint,
+                        { qnaOfferPoint = it.filter(Char::isDigit).take(9) },
+                        label = "悬赏积分（问答）",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    KitTextField(
+                        rewardContent,
+                        { rewardContent = it },
+                        label = "打赏内容（可空）",
+                        singleLine = false,
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                PrefSection("专栏章节") {
+                    KitTextField(columnId, { columnId = it }, label = "专栏 ID（可空）", modifier = Modifier.fillMaxWidth())
+                    KitTextField(columnTitle, { columnTitle = it }, label = "专栏标题（可空）", modifier = Modifier.fillMaxWidth())
+                    KitTextField(columnCoverUrl, { columnCoverUrl = it }, label = "专栏封面 URL（可空）", modifier = Modifier.fillMaxWidth())
+                    KitTextField(
+                        chapterNo,
+                        { chapterNo = it.filter(Char::isDigit).take(6) },
+                        label = "章节号 1-100000（可空）",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (!creating) {
+                    PrefSection("计数修正") {
+                        CountField("浏览量", viewCount) { viewCount = it }
+                        CountField("点赞数", goodCount) { goodCount = it }
+                        CountField("点踩数", badCount) { badCount = it }
+                        CountField("收藏数", collectCount) { collectCount = it }
+                        CountField("观看数", watchCount) { watchCount = it }
+                    }
+                }
+                Text(
+                    if (creating) {
+                        "留空的可选字段按服务端默认值处理；计数与状态由服务端决定。"
+                    } else {
+                        "留空的字段不会改动；置顶值不通过这里修改。"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Kit.colors.muted,
+                )
+                saveError?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                KitButton(
+                    if (saving) "保存中…" else "保存",
+                    ::save,
+                    Modifier.fillMaxWidth(),
+                    canSave,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorChoiceRow(label: String, options: List<String>, index: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = KitSpacing.touch), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.text)
+        Spacer(Modifier.weight(1f))
+        StatusMenu(options, index, onSelect)
+    }
+}
+
+@Composable
+private fun CountField(label: String, value: String, onChange: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = KitSpacing.touch), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.text, modifier = Modifier.weight(1f))
+        KitTextField(
+            value,
+            { onChange(it.filter(Char::isDigit).take(9)) },
+            modifier = Modifier.width(120.dp),
+            placeholder = "不改",
+        )
     }
 }
 

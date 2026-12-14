@@ -6,7 +6,8 @@ use fishpi_sdk::{
         content::{
             ModerationStatus,
             articles::{
-                ArticleEdit, ArticleFields, ArticleFilter, ArticleKind, ArticleStatus,
+                ArticleCreation, ArticleEdit, ArticleFields, ArticleFilter, ArticleKind,
+                ArticleStatus, ChapterNumber,
             },
             breezemoons::{BreezemoonEdit, BreezemoonFilter},
             comments::{CommentEdit, CommentFilter, CommentVisibility},
@@ -577,25 +578,6 @@ fn number_arg(raw: &str) -> NativeResult<Option<u64>> {
         .map_err(|_| NativeError::invalid("数值无效"))
 }
 
-fn signed_arg(raw: &str) -> NativeResult<Option<i64>> {
-    let value = raw.trim();
-    if value.is_empty() {
-        return Ok(None);
-    }
-    value
-        .parse()
-        .map(Some)
-        .map_err(|_| NativeError::invalid("数值无效"))
-}
-
-fn toggle_arg(value: jint) -> NativeResult<Option<u8>> {
-    match value {
-        -1 => Ok(None),
-        0 | 1 => Ok(Some(value as u8)),
-        _ => Err(NativeError::invalid("开关取值无效")),
-    }
-}
-
 fn article_kind_arg(value: jint) -> NativeResult<Option<ArticleKind>> {
     match value {
         -1 => Ok(None),
@@ -617,6 +599,70 @@ fn article_status_arg(value: jint) -> NativeResult<Option<ArticleStatus>> {
         2 => Ok(Some(ArticleStatus::Locked)),
         _ => Err(NativeError::invalid("帖子状态无效")),
     }
+}
+
+fn json_text(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+fn json_i64(value: &Value, key: &str) -> NativeResult<Option<i64>> {
+    match value.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(number) => number
+            .as_i64()
+            .map(Some)
+            .ok_or(NativeError::invalid("文章数值参数无效")),
+    }
+}
+
+fn json_u64(value: &Value, key: &str) -> NativeResult<Option<u64>> {
+    match value.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(number) => number
+            .as_u64()
+            .map(Some)
+            .ok_or(NativeError::invalid("文章数值参数无效")),
+    }
+}
+
+fn article_toggle_arg(value: Option<i64>) -> NativeResult<Option<u8>> {
+    match value {
+        None | Some(-1) => Ok(None),
+        Some(0) => Ok(Some(0)),
+        Some(1) => Ok(Some(1)),
+        _ => Err(NativeError::invalid("文章开关参数无效")),
+    }
+}
+
+fn article_fields_from_json(value: &Value) -> NativeResult<ArticleFields> {
+    let kind = json_i64(value, "kind")?
+        .map(|raw| i32::try_from(raw).map_err(|_| NativeError::invalid("帖子分类无效")))
+        .transpose()?;
+    let commentable = match json_i64(value, "commentable")? {
+        None | Some(-1) => None,
+        Some(0) => Some(false),
+        Some(1) => Some(true),
+        _ => return Err(NativeError::invalid("可评论取值无效")),
+    };
+    Ok(ArticleFields {
+        article_reward_content: json_text(value, "rewardContent"),
+        article_tags: json_text(value, "tags"),
+        article_type: kind.map(article_kind_arg).transpose()?.flatten(),
+        article_reward_point: json_u64(value, "rewardPoint")?,
+        article_qna_offer_point: json_u64(value, "qnaOfferPoint")?,
+        article_show_in_list: article_toggle_arg(json_i64(value, "showInList")?)?,
+        article_statement: article_toggle_arg(json_i64(value, "statement")?)?,
+        article_commentable: commentable,
+        column_id: json_text(value, "columnId"),
+        column_title: json_text(value, "columnTitle"),
+        column_cover_url: json_text(value, "columnCoverUrl"),
+        chapter_no: json_text(value, "chapterNo").map(ChapterNumber::Text),
+    })
 }
 
 fn moderation_arg(value: jint) -> NativeResult<Option<ModerationStatus>> {
@@ -758,34 +804,58 @@ call_session!(Java_dev_fishpi_mobile_data_AdminNative_articleDetail, _e, owner, 
     Ok(value)
 });
 
-call_session!(Java_dev_fishpi_mobile_data_AdminNative_articleEdit, e, owner, s, key: jstr, id: str, title: jstr, content: jstr, status: int, perfect: int, push_order: str, kind: int, tags: jstr, show_in_list: int, commentable: int, reward_point: jstr => {
+call_session!(Java_dev_fishpi_mobile_data_AdminNative_articleEdit, e, owner, s, key: jstr, id: str, payload: jstr => {
     let key = IdempotencyKey::new(&text(e, &key)?)?;
-    let title = non_empty(&text(e, &title)?);
-    let content = non_empty(&text(e, &content)?);
-    let tags = non_empty(&text(e, &tags)?);
+    let payload: Value = serde_json::from_str(&text(e, &payload)?)
+        .map_err(|_| NativeError::invalid("文章参数格式无效"))?;
+    let status = json_i64(&payload, "status")?
+        .map(|raw| i32::try_from(raw).map_err(|_| NativeError::invalid("帖子状态无效")))
+        .transpose()?;
+    let push_order = match json_text(&payload, "pushOrder") {
+        None => None,
+        Some(text) => Some(
+            text.parse::<i64>()
+                .map_err(|_| NativeError::invalid("推送排序无效"))?,
+        ),
+    };
     let edit = ArticleEdit {
-        article_title: title,
-        article_content: content,
-        article_status: article_status_arg(status)?,
-        article_perfect: toggle_arg(perfect)?.map(|v| v),
-        article_push_order: signed_arg(&push_order)?,
-        fields: ArticleFields {
-            article_tags: tags,
-            article_type: article_kind_arg(kind)?,
-            article_show_in_list: toggle_arg(show_in_list)?,
-            article_commentable: match commentable {
-                -1 => None,
-                0 => Some(false),
-                1 => Some(true),
-                _ => return Err(NativeError::invalid("可评论取值无效")),
-            },
-            article_reward_point: number_arg(&text(e, &reward_point)?)?,
-            ..Default::default()
-        },
-        ..Default::default()
+        article_title: json_text(&payload, "title"),
+        article_content: json_text(&payload, "content"),
+        article_status: status.map(article_status_arg).transpose()?.flatten(),
+        article_perfect: article_toggle_arg(json_i64(&payload, "perfect")?)?,
+        article_push_order: push_order,
+        article_view_count: json_u64(&payload, "viewCount")?,
+        article_good_cnt: json_u64(&payload, "goodCount")?,
+        article_bad_cnt: json_u64(&payload, "badCount")?,
+        article_collect_cnt: json_u64(&payload, "collectCount")?,
+        article_watch_cnt: json_u64(&payload, "watchCount")?,
+        fields: article_fields_from_json(&payload)?,
     };
     let r = s.administration().content().articles().edit(&id, &key, &edit).await?;
     Ok(json!({ "id": r.article_id, "updatedAt": r.updated_at, "replayed": r.replayed }))
+});
+
+call_session!(Java_dev_fishpi_mobile_data_AdminNative_articleAdd, e, owner, s, key: jstr, payload: jstr => {
+    let key = IdempotencyKey::new(&text(e, &key)?)?;
+    let payload: Value = serde_json::from_str(&text(e, &payload)?)
+        .map_err(|_| NativeError::invalid("文章参数格式无效"))?;
+    let creation = ArticleCreation {
+        user_name: json_text(&payload, "userName")
+            .ok_or_else(|| NativeError::invalid("缺少作者用户名"))?,
+        article_title: json_text(&payload, "title")
+            .ok_or_else(|| NativeError::invalid("缺少帖子标题"))?,
+        article_content: json_text(&payload, "content")
+            .ok_or_else(|| NativeError::invalid("缺少帖子正文"))?,
+        time: None,
+        fields: article_fields_from_json(&payload)?,
+    };
+    let r = s.administration().content().articles().create(&key, &creation).await?;
+    Ok(json!({
+        "id": r.article_id,
+        "permalink": r.article_permalink,
+        "createdAt": r.created_at,
+        "replayed": r.replayed,
+    }))
 });
 
 call_session!(Java_dev_fishpi_mobile_data_AdminNative_articleRemove, e, owner, s, key: jstr, id: str => {
@@ -799,6 +869,25 @@ call_session!(Java_dev_fishpi_mobile_data_AdminNative_articlePin, e, owner, s, k
     let articles = s.administration().content().articles();
     let r = if pin != 0 { articles.pin_permanently(&id, &key).await? } else { articles.unpin(&id, &key).await? };
     Ok(json!({ "id": r.article_id, "stick": r.article_stick, "updatedAt": r.updated_at }))
+});
+
+call_session!(Java_dev_fishpi_mobile_data_AdminNative_articleReindex, e, owner, s, key: jstr, id: str => {
+    let key = IdempotencyKey::new(&text(e, &key)?)?;
+    let article_id = id.trim().to_owned();
+    let articles = s.administration().content().articles();
+    let r = if article_id.is_empty() {
+        articles.reindex_all(&key).await?
+    } else {
+        articles.reindex_article(&article_id, &key).await?
+    };
+    Ok(json!({
+        "taskId": r.task_id,
+        "accepted": r.accepted,
+        "triggeredAt": r.triggered_at,
+        "replayed": r.replayed,
+        "statusUrl": r.status_url,
+        "status": r.status,
+    }))
 });
 
 call_session!(Java_dev_fishpi_mobile_data_AdminNative_comments, e, owner, s, keyword: jstr, status: int, article_id: str, p: int => {

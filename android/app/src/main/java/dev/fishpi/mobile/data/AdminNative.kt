@@ -70,21 +70,9 @@ internal object AdminNative {
     external fun removeReservedWord(owner: Long, key: String, word: String): String
     external fun articles(owner: Long, keyword: String, status: Int, kind: Int, page: Int): String
     external fun articleDetail(owner: Long, id: String): String
-    external fun articleEdit(
-        owner: Long,
-        key: String,
-        id: String,
-        title: String,
-        content: String,
-        status: Int,
-        perfect: Int,
-        pushOrder: String,
-        kind: Int,
-        tags: String,
-        showInList: Int,
-        commentable: Int,
-        rewardPoint: String,
-    ): String
+    external fun articleEdit(owner: Long, key: String, id: String, payload: String): String
+    external fun articleAdd(owner: Long, key: String, payload: String): String
+    external fun articleReindex(owner: Long, key: String, id: String): String
     external fun articleRemove(owner: Long, key: String, id: String): String
     external fun articlePin(owner: Long, key: String, id: String, pin: Boolean): String
     external fun comments(owner: Long, keyword: String, status: Int, articleId: String, page: Int): String
@@ -323,7 +311,25 @@ internal data class AdminArticle(
     val statement: Int = 0,
     val rewardPoint: Long = 0,
     val qnaOfferPoint: Long = 0,
+    val columns: List<AdminColumn> = emptyList(),
     val recentOperations: List<AdminOperation> = emptyList(),
+)
+
+internal data class AdminColumn(
+    val id: String,
+    val title: String,
+    val coverUrl: String?,
+    val articleCount: Long,
+    val order: Int,
+)
+
+internal data class AdminTaskAcceptance(
+    val taskId: String,
+    val accepted: Boolean,
+    val triggeredAt: Long?,
+    val replayed: Boolean,
+    val statusUrl: String?,
+    val status: String?,
 )
 
 internal data class AdminArticlePage(val rows: List<AdminArticle>, val page: Long, val more: Boolean)
@@ -521,6 +527,19 @@ private fun JSONObject.adminArticle(): AdminArticle = AdminArticle(
     statement = optInt("statement"),
     rewardPoint = optLong("rewardPoint"),
     qnaOfferPoint = optLong("qnaOfferPoint"),
+    columns = optJSONArray("columns")?.let { array ->
+        (0 until array.length()).mapNotNull { index ->
+            array.optJSONObject(index)?.let { column ->
+                AdminColumn(
+                    id = column.optString("id"),
+                    title = column.optString("title"),
+                    coverUrl = column.textOrNull("coverUrl"),
+                    articleCount = column.optLong("articleCount"),
+                    order = column.optInt("order"),
+                )
+            }
+        }
+    }.orEmpty(),
     recentOperations = operations(),
 )
 
@@ -884,25 +903,28 @@ internal class AdminAccount(private val handle: Long) {
         accountData(AdminNative.articleDetail(handle, id)).adminArticle()
     }
 
-    suspend fun articleEdit(
-        key: String,
-        id: String,
-        title: String,
-        content: String,
-        status: Int,
-        perfect: Int,
-        pushOrder: String,
-        kind: Int,
-        tags: String,
-        showInList: Int,
-        commentable: Int,
-        rewardPoint: String,
-    ): Boolean = withContext(Dispatchers.IO) {
-        accountData(
-            AdminNative.articleEdit(
-                handle, key, id, title, content, status, perfect, pushOrder, kind, tags, showInList, commentable, rewardPoint,
-            ),
-        ).optLong("updatedAt") > 0
+    suspend fun articleEdit(key: String, id: String, payload: String): Boolean = withContext(Dispatchers.IO) {
+        accountData(AdminNative.articleEdit(handle, key, id, payload)).optLong("updatedAt") > 0
+    }
+
+    suspend fun articleAdd(key: String, payload: String): Boolean = withContext(Dispatchers.IO) {
+        accountData(AdminNative.articleAdd(handle, key, payload)).optString("id").isNotBlank()
+    }
+
+    suspend fun articleReindex(key: String, id: String): AdminTaskAcceptance? = withContext(Dispatchers.IO) {
+        val data = accountData(AdminNative.articleReindex(handle, key, id))
+        if (!data.optBoolean("accepted")) {
+            null
+        } else {
+            AdminTaskAcceptance(
+                taskId = data.optString("taskId"),
+                accepted = true,
+                triggeredAt = if (data.isNull("triggeredAt")) null else data.optLong("triggeredAt"),
+                replayed = data.optBoolean("replayed"),
+                statusUrl = data.textOrNull("statusUrl"),
+                status = data.textOrNull("status"),
+            )
+        }
     }
 
     suspend fun articleRemove(key: String, id: String): Boolean = withContext(Dispatchers.IO) {
