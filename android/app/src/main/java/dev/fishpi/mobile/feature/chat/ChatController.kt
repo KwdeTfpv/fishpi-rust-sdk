@@ -57,6 +57,7 @@ internal class ChatController(
     private val userId: String,
     private val currentUsername: String,
     private val selfAvatarUrl: String,
+    private val canRevokeOthers: Boolean = false,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : UiController<ChatState, ChatAction> {
     private val rawMessages = MutableStateFlow<List<ChatRoomMessage>>(emptyList())
@@ -963,7 +964,7 @@ internal class ChatController(
     }
 
     private fun revokeMessage(message: ChatRoomMessage) {
-        if (message.authorId != userId || !message.oId.all(Char::isDigit) || message.unavailable || message.contentKind == ChatContentKind.RedPacket) return
+        if ((message.authorId != userId && !canRevokeOthers) || !message.oId.all(Char::isDigit) || message.unavailable || message.contentKind == ChatContentKind.RedPacket) return
         writes.start("撤回消息", RoomMessagesNative::withdraw, roomBody("id" to message.oId)) { receipt ->
             if (receipt != null) {
                 if (receipt.getBoolean("removed")) timeline.remove(receipt.getString("id")) else refreshHistory()
