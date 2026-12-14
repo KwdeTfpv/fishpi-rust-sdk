@@ -134,7 +134,8 @@ object RealtimeNotifier {
         body: String,
         target: RealtimeNavTarget,
         category: MessageCategory,
-    ): Boolean = notify(context, id, title, body, target, category, RealtimeConnectionManager.currentSource())
+        whenMillis: Long = System.currentTimeMillis(),
+    ): Boolean = notify(context, id, title, body, target, category, RealtimeConnectionManager.currentSource(), whenMillis)
 
     @Synchronized
     internal fun notify(
@@ -145,6 +146,7 @@ object RealtimeNotifier {
         target: RealtimeNavTarget,
         category: MessageCategory,
         source: RealtimeSource?,
+        whenMillis: Long = System.currentTimeMillis(),
     ): Boolean {
         if (source != null && !accepts(source)) return false
         if (source?.session?.username.isNullOrBlank() && target != RealtimeNavTarget.Notice) return false
@@ -155,6 +157,8 @@ object RealtimeNotifier {
             return false
         }
         val notification = NotificationCompat.Builder(context, category.channelId)
+            .setWhen(whenMillis.takeIf { it > 0 } ?: System.currentTimeMillis())
+            .setShowWhen(true)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

@@ -142,6 +142,7 @@ class RealtimeNotificationDispatcher(
             body = row.description.toNotificationText().take(120).ifBlank { "新未读通知" },
             target = RealtimeNavTarget.Notice,
             category = RealtimeNotifier.MessageCategory.System,
+            whenMillis = row.createdAt,
         )
     }
 
