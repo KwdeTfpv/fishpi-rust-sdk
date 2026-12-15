@@ -92,7 +92,7 @@ internal class AccountRepository private constructor(private val context: Contex
                 }
             }
         } catch (error: AccountFailure) {
-            if (error.kind == "expired" || error.code == "identity_mismatch") vault.forgetActive(entry.slotId)
+            if (error.code == "identity_mismatch") vault.forgetActive(entry.slotId)
             throw error
         }
     }
