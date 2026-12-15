@@ -59,15 +59,10 @@ impl Login {
         }
     }
     fn can_retain(&self, error: &Error) -> bool {
-        match self {
-            Self::Website(_) => matches!(error.status(), Some(403 | 429 | 503)),
-            Self::Delegated(_) => {
-                error.code() != Some("invalid_grant")
-                    && (error.code() == Some("invalid_scope")
-                        || (error.code().is_some()
-                            && matches!(error.status(), Some(403 | 429 | 503))))
-            }
+        if error.status() == Some(401) {
+            return false;
         }
+        !matches!(error.code(), Some("invalid_grant" | "invalid_token"))
     }
 }
 
@@ -219,7 +214,10 @@ impl Session {
         slot: &mut Option<Credentials>,
         scope: Option<&str>,
     ) -> Result<Arc<Access>, Error> {
-        let mut current = self.withdraw(slot)?;
+        let mut current = match slot.take() {
+            Some(current) => current,
+            None => return Err(Error::SessionExpired),
+        };
         let attempt = match &mut current.login {
             Login::Website(login) => login.rotate(&self.http).await,
             Login::Delegated(login) => login.rotate(&self.http, scope).await,
@@ -227,19 +225,20 @@ impl Session {
         let access = match attempt {
             Ok(access) => access,
             Err(e) if current.login.can_retain(&e) => {
-                Slot::exchange(self.store.as_ref(), None, current.record.as_deref())?;
                 *slot = Some(current);
                 return Err(e);
             }
             Err(e) => return Err(e),
         };
-        current.access = Some(access.clone());
-        current.record = self
+        let previous = current.record.take();
+        let next = self
             .store
             .as_ref()
             .map(|_| current.login.encode(&self.http))
             .transpose()?;
-        Slot::exchange(self.store.as_ref(), None, current.record.as_deref())?;
+        Slot::exchange(self.store.as_ref(), previous.as_deref(), next.as_deref())?;
+        current.access = Some(access.clone());
+        current.record = next;
         self.scope.send_replace(current.login.scope().into());
         *slot = Some(current);
         Ok(access)
