@@ -5,11 +5,18 @@ internal data class PluginHeader(
     val scenes: List<String>, val permissions: List<String>,
 ) {
     fun checkCapabilities() {
-        val unknown = permissions - PluginCatalog.permissions.keys
-        require(unknown.isEmpty()) { "版本不兼容：不支持权限 ${unknown.joinToString()}" }
-        require(scenes.all { it == "article" || it == "chatRoom" }) { "版本不兼容：仅支持文章或公开聊天室场景" }
+        require(scenes.all { it in SUPPORTED_SCENES }) { "版本不兼容：仅支持文章、聊天室、私聊或全局场景" }
     }
-    fun supports(scene: String) = (scene == "article" || scene == "chatRoom") && (scenes.isEmpty() || scene in scenes)
+    fun isGlobal() = "global" in scenes
+    fun supports(scene: String?): Boolean {
+        if (isGlobal()) return true
+        if (scene == null || scene !in SCENE_NAMES) return false
+        return scenes.isEmpty() || scene in scenes
+    }
+    companion object {
+        val SCENE_NAMES = setOf("article", "chatRoom", "privateChat")
+        val SUPPORTED_SCENES = SCENE_NAMES + "global"
+    }
 }
 
 internal object PluginHeaderParser {

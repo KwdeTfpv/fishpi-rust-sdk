@@ -14,11 +14,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
 internal data class LibraryFile(val name: String, val code: String, val title: String)
-internal data class LibraryEntry(val file: String, val title: String, val author: String, val version: String, val scenes: List<String>, val origin: String, val enabled: Boolean, val readable: Boolean, val status: String, val errors: List<String>, val calls: List<String>, val lastEvent: Long)
-internal class Consent(internal val grant: PluginGrant) {
-    val file = grant.file
-    val permissions = grant.permissions.map { PluginCatalog.permissions.getValue(it) }
-}
+internal data class LibraryEntry(val file: String, val title: String, val author: String, val version: String, val scenes: List<String>, val origin: String, val enabled: Boolean, val readable: Boolean, val status: String, val errors: List<String>, val calls: List<String>, val lastEvent: Long, val permissionLabels: List<String>)
 
 internal class PluginLibrary(private val context: Context, private val handle: Long) {
     private val engine = PluginManager.get()
@@ -27,8 +23,8 @@ internal class PluginLibrary(private val context: Context, private val handle: L
         engine.pluginInfos(handle).sortedBy { it.name.lowercase() }.map { info ->
             val state = engine.runtimeState(handle, info.fileName)
             val origin = when (info.source) { PluginSource.Store -> "扩展集市"; PluginSource.Local -> "本地文件"; PluginSource.Unknown -> "未知来源" }
-            val status = when (state.status) { PluginStatus.Error -> "运行出错"; PluginStatus.Disabled -> if (info.enabled) "已授权，等待进入适用场景" else "未启用"; PluginStatus.Loading -> "启动中"; PluginStatus.Stopped -> "已停止"; PluginStatus.Running -> "运行中" }
-            LibraryEntry(info.fileName, info.name, info.author, info.version, info.scenes, origin, info.enabled, info.readable, if (info.readable) status else "文件损坏或缺少元信息", state.errors.toList(), state.recentCalls.map { "${it.method} · ${it.durationMs} ms · ${if (it.ok) "成功" else (it.error ?: "失败")}" }, state.lastEventAt)
+            val status = when (state.status) { PluginStatus.Error -> "运行出错"; PluginStatus.Disabled -> if (info.enabled) "已启用，等待进入适用场景" else "未启用"; PluginStatus.Loading -> "启动中"; PluginStatus.Stopped -> "已停止"; PluginStatus.Running -> "运行中" }
+            LibraryEntry(info.fileName, info.name, info.author, info.version, info.scenes, origin, info.enabled, info.readable, if (info.readable) status else "文件损坏或缺少元信息", state.errors.toList(), state.recentCalls.map { "${it.method} · ${it.durationMs} ms · ${if (it.ok) "成功" else (it.error ?: "失败")}" }, state.lastEventAt, info.permissions.map { PluginCatalog.permissions[it] ?: it })
         }
     }
 
@@ -52,8 +48,7 @@ internal class PluginLibrary(private val context: Context, private val handle: L
 
     suspend fun install(name: String, code: String) = engine.install(handle, name, code, PluginSource.Local)
     suspend fun source(name: String) = withContext(Dispatchers.IO) { engine.source(handle, name) }
-    suspend fun consent(name: String): Consent = withContext(Dispatchers.IO) { Consent(engine.consent(handle, name)) }
-    fun enable(granted: Consent) = engine.approve(granted.grant)
+    fun enable(name: String) = engine.enable(handle, name)
     fun disable(name: String) = engine.disable(handle, name)
     fun remove(name: String) = engine.uninstall(handle, name)
     fun preferences(name: String) = engine.settings(handle, name).mapValues { LibrarySetting.from(it.value) }.toSortedMap()

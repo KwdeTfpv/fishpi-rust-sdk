@@ -36,7 +36,6 @@ internal fun LibraryPage(library: PluginLibrary, onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     var readError by remember { mutableStateOf<String?>(null) }
-    var grant by remember { mutableStateOf<Consent?>(null) }
     var uninstall by remember { mutableStateOf<LibraryEntry?>(null) }
     var repair by rememberSaveable { mutableStateOf<String?>(null) }
     var candidate by remember { mutableStateOf<LibraryFile?>(null) }
@@ -79,7 +78,7 @@ internal fun LibraryPage(library: PluginLibrary, onBack: () -> Unit) {
                 when {
                     page == "list" -> LazyColumn(state = listState, contentPadding = PaddingValues(Kit.sizes.page), verticalArrangement = Arrangement.spacedBy(Kit.sizes.item)) {
                         item { KitButton("从文件导入插件", { pick(null) }, enabled = !busy) }
-                        if (!loading && readError == null && rows.isEmpty()) item { KitEmpty("尚未安装插件", "选择插件文件以查看名称和来源。导入不会自动启用。") }
+                        if (!loading && readError == null && rows.isEmpty()) item { KitEmpty("尚未安装插件", "选择插件文件以查看名称和来源。导入后自动启用。") }
                         items(rows, key = { it.file }) { row ->
                             KitActionRow(KitIcons.Extension, row.title, listOf(row.file, row.status).joinToString(" · "), onClick = { selected = row.file; page = "detail"; result = null }, enabled = !busy)
                         }
@@ -92,14 +91,15 @@ internal fun LibraryPage(library: PluginLibrary, onBack: () -> Unit) {
                             Text(listOf(entry.version.takeIf(String::isNotBlank)?.let { "v$it" }, entry.author.ifBlank { null }, entry.origin).filterNotNull().joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
                             Text(entry.file, style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
                             Text("状态：${entry.status}")
-                            if (entry.scenes.isNotEmpty()) Text("生效场景：${entry.scenes.joinToString("、")}")
+                            if (entry.scenes.isNotEmpty()) Text("生效场景：${entry.scenes.joinToString("、") { mapOf("article" to "文章", "chatRoom" to "聊天室", "privateChat" to "私聊", "global" to "全局")[it] ?: it }}")
+                            if (entry.permissionLabels.isNotEmpty()) Text("声明权限（仅作说明）：${entry.permissionLabels.joinToString("、")}")
                             if (entry.enabled) KitButton("停用插件", { runAction { library.disable(entry.file); result = "已停用 ${entry.title}" } }, enabled = !busy)
-                            else KitButton("启用插件", { runAction { grant = library.consent(entry.file) } }, enabled = !busy && entry.readable)
+                            else KitButton("启用插件", { runAction { library.enable(entry.file); result = "已启用 ${entry.title}" } }, enabled = !busy && entry.readable)
                         }
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
                             KitActionRow(KitIcons.Code, "查看源码", "阅读、预览或编辑，不会执行代码", onClick = { page = "source" }, enabled = !busy)
                             KitActionRow(KitIcons.Settings, "插件设置", "查看和编辑此插件的存储项", onClick = { page = "settings" }, enabled = !busy)
-                            KitActionRow(KitIcons.Refresh, "重新导入", "替换此文件并停用，保留设置", onClick = { pick(entry.file) }, enabled = !busy)
+                            KitActionRow(KitIcons.Refresh, "重新导入", "替换此文件并启用，保留设置", onClick = { pick(entry.file) }, enabled = !busy)
                             KitActionRow(KitIcons.Delete, "卸载插件", "移除文件和该插件的入口", onClick = { uninstall = entry }, enabled = !busy, danger = true, showDivider = false)
                         }
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
@@ -117,14 +117,11 @@ internal fun LibraryPage(library: PluginLibrary, onBack: () -> Unit) {
     candidate?.let { file ->
         val target = repair ?: file.name
         val replacing = repair != null || rows.any { it.file == target }
-        Confirm(if (replacing) "替换现有插件？" else "导入插件？", "${file.title}\n$target\n${if (replacing) "原文件将被覆盖。" else ""}导入后保持停用，启用前请审阅源码。", if (replacing) "替换" else "导入", { candidate = null; repair = null }) {
+        Confirm(if (replacing) "替换现有插件？" else "导入插件？", "${file.title}\n$target\n${if (replacing) "原文件将被覆盖。" else ""}导入后自动启用，可在插件管理中停用。", if (replacing) "替换" else "导入", { candidate = null; repair = null }) {
             candidate = null; repair = null
-            runAction { library.install(target, file.code); selected = target; page = "detail"; result = "已导入，插件尚未启用" }
+            runAction { library.install(target, file.code); selected = target; page = "detail"; result = "已导入并启用" }
         }
     }
-    grant?.let { consent -> Confirm("允许此插件运行？", "${consent.file}\n插件可以处理当前账号的消息并调用客户端接口，请只运行信任的代码。声明权限：${consent.permissions.joinToString("、").ifBlank { "未声明" }}。", "信任并启用", { grant = null }) {
-        grant = null; runAction { library.enable(consent); result = "插件已启用" }
-    } }
     uninstall?.let { row -> Confirm("卸载 ${row.title}？", "${row.file} 将从本机移除，菜单和工具栏入口会同时消失。", "卸载", { uninstall = null }) {
         uninstall = null; runAction { library.remove(row.file); selected = null; page = "list"; result = "已卸载 ${row.title}" }
     } }

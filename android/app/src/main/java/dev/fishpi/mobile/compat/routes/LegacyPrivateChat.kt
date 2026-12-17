@@ -8,6 +8,7 @@ import dev.fishpi.mobile.AppSession
 import dev.fishpi.mobile.compat.privatechat.PrivateConversation
 import dev.fishpi.mobile.domain.privatechat.PrivateInbox
 import dev.fishpi.mobile.domain.privatechat.peerKey
+import dev.fishpi.mobile.plugin.PluginManager
 import dev.fishpi.mobile.ui.privatechat.PrivateSessions
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -35,6 +36,14 @@ internal fun LegacyPrivateRoute(peer: String?, session: AppSession, active: Bool
     val owner = LocalPrivateOwner.current
     val target = peer?.trim()?.takeIf { it.isNotEmpty() }
     val visible = active && owner.foreground
+    val context = LocalContext.current
+    val plugins = remember(session.handle) { PluginManager.init(context.applicationContext) }
+    var token by remember(plugins, visible, session.handle) { mutableStateOf<PluginManager.SceneToken?>(null) }
+    DisposableEffect(plugins, visible, session.handle) {
+        val next = if (visible) plugins.acquireSceneToken(session.handle).also { plugins.setSceneFor(it, "privateChat") } else null
+        token = next
+        onDispose { if (next != null) plugins.releaseSceneToken(next); if (token === next) token = null }
+    }
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
         if (target == null) {
             val state by owner.inbox.state.collectAsState()

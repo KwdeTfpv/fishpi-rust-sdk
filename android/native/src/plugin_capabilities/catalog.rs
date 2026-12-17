@@ -116,6 +116,7 @@ pub(crate) const CAPABILITIES: &[Capability] = &[
     Capability { name: "purchaseAppearanceItem", permission: "points.write", route: Route::Host },
     Capability { name: "storage.get", permission: "", route: Route::Host },
     Capability { name: "storage.set", permission: "", route: Route::Host },
+    Capability { name: "storage.remove", permission: "", route: Route::Host },
     Capability { name: "systemMessage", permission: "", route: Route::Host },
     Capability { name: "toolbar.clear", permission: "", route: Route::Host },
     Capability { name: "toolbar.register", permission: "", route: Route::Host },

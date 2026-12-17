@@ -42,7 +42,7 @@ internal fun problem(message: String, code: String = "capability_denied") =
     JSONObject().put("ok", false).put("code", code).put("error", message)
 
 internal fun JSONObject.only(vararg allowed: String) {
-    require(keys().asSequence().all { it in allowed }) { "请求包含未授权的参数" }
+    require(keys().asSequence().all { it in allowed }) { "请求包含不支持的参数" }
 }
 
 internal fun professionRead(handle: Long, method: String, args: JSONObject): JSONObject {

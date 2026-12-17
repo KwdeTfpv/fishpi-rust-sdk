@@ -228,7 +228,6 @@ internal class ChatController(
             is ChatAction.RevokeMessage -> revokeMessage(action.message)
             is ChatAction.ReactToMessage -> reactToMessage(action.message, action.reaction)
             is ChatAction.RepeatMessage -> repeatMessage(action.message)
-            is ChatAction.NotifyPluginMessage -> notifyPluginMessage(action.message, action.eventType)
             ChatAction.ToggleEmoji -> toggleEmoji()
             ChatAction.OpenEmojiPanel -> openEmojiPanel()
             ChatAction.CloseEmojiPanel -> closeEmojiPanel()
@@ -289,12 +288,6 @@ internal class ChatController(
         pluginManager.emitMenuAction(token, action.pluginId, action.id, action.scene, row.toPluginJson("menuAction"))
     }
 
-    private fun notifyPluginMessage(message: ChatRoomMessage, eventType: String) {
-        val token = sceneToken ?: return
-        val row = rawMessages.value.firstOrNull { it.oId == message.oId && !it.unavailable && !currentFilters.blocksChatMessage(it) } ?: return
-        pluginManager.notifyRoomMessage(token, row.toPluginJson(eventType))
-    }
-
     fun connectRealtime(
         shouldBlockMessage: (ChatRoomMessage) -> Boolean,
         isRoomVisible: () -> Boolean,
@@ -330,9 +323,8 @@ internal class ChatController(
                 val visible = newer && !m.unavailable && config.isRoomVisible() && !config.shouldBlockMessage(m)
                 if (visible && !config.shouldFollowBottom().not() && (m.authorId == userId || config.shouldFollowBottom())) followMessageId = m.oId
                 timeline.event(m, event.created)
-                if (visible) {
-                    if (!config.shouldFollowBottom() && m.authorId != userId) _state.update { it.copy(unreadNewMessages = it.unreadNewMessages + 1) }
-                    sceneToken?.let { pluginManager.notifyRoomMessage(it, m.toPluginJson(if (m.redPacket != null) "redPacket" else "msg")) }
+                if (visible && !config.shouldFollowBottom() && m.authorId != userId) {
+                    _state.update { it.copy(unreadNewMessages = it.unreadNewMessages + 1) }
                 }
             }
             is ChatRoomEvent.Revoke -> timeline.remove(event.messageId)

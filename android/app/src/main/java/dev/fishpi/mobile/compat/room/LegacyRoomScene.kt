@@ -103,7 +103,6 @@ import dev.fishpi.mobile.ui.components.fishPiChatWallpaper
 import dev.fishpi.mobile.ui.media.rememberChatAttachmentPicker
 import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
 import dev.fishpi.mobile.ui.content.ContentLinkPage
-import dev.fishpi.mobile.data.ChatContentKind
 import dev.fishpi.mobile.data.ChatMediaKind
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.data.ChatFilterConfig
@@ -280,22 +279,6 @@ internal fun LegacyRoomScene(
     LaunchedEffect(pluginToolbarGroups) {
         if (expandedPluginId != null && pluginToolbarGroups.none { it.pluginId == expandedPluginId }) {
             expandedPluginId = null
-        }
-    }
-    var lastPluginMessage by remember(bridge) { mutableStateOf<String?>(null) }
-    LaunchedEffect(bridge, messages.lastOrNull()?.oId) {
-        val tail = messages.lastOrNull()?.oId ?: return@LaunchedEffect
-        val previous = lastPluginMessage
-        lastPluginMessage = tail
-        if (previous == null) return@LaunchedEffect
-        var index = messages.lastIndex
-        while (index >= 0 && messages[index].oId != previous) index--
-        if (index < 0) return@LaunchedEffect
-        for (i in index + 1..messages.lastIndex) {
-            val msg = messages[i]
-            if (chatFilters.blocksChatMessage(msg)) continue
-            val eventType = when { msg.redPacket != null -> "redPacket"; msg.contentKind == ChatContentKind.System -> "system"; else -> "msg" }
-            dispatch(ChatAction.NotifyPluginMessage(msg, eventType))
         }
     }
 

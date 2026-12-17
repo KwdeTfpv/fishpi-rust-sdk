@@ -44,20 +44,19 @@ internal class PluginFiles(private val context: Context) {
         val header = requireNotNull(PluginHeaderParser.parse(src)) { "缺少插件元信息" }
         return PluginCode(name, src, header, revision(name, src))
     }
-    @Synchronized fun approved(owner: PluginAccount, scene: String): List<PluginCode> = grants(owner).all.keys.sorted().mapNotNull { name ->
+    @Synchronized fun approved(owner: PluginAccount, scene: String?): List<PluginCode> = grants(owner).all.keys.sorted().mapNotNull { name ->
         runCatching { code(name) }.getOrNull()?.takeIf { it.revision == grants(owner).getString(name, null) && it.header.supports(scene) }
     }
     @Synchronized fun stillGranted(owner: PluginAccount, name: String, revision: String) = grants(owner).getString(name, null) == revision
     @Synchronized fun approve(grant: PluginGrant) {
         val code = code(grant.file)
-        require(code.revision == grant.revision && code.header.permissions == grant.permissions) { "文件已更改，请重新确认" }
+        require(code.revision == grant.revision && code.header.permissions == grant.permissions) { "文件已更改，请重新启用" }
         code.header.checkCapabilities()
         val prefs = grants(grant.owner)
         val stale = prefs.all.filter { (name, value) -> runCatching { code(name).revision }.getOrNull() != value }.keys
         val edit = prefs.edit()
         stale.forEach(edit::remove)
-        require(prefs.contains(grant.file) || prefs.all.size - stale.size < 8) { "每个账号最多启用 8 个插件" }
-        check(edit.putString(grant.file, grant.revision).commit()) { "授权未能保存" }
+        check(edit.putString(grant.file, grant.revision).commit()) { "启用状态未能保存" }
     }
     @Synchronized fun disable(owner: PluginAccount, name: String) {
         check(grants(owner).edit().remove(name).commit()) { "未能保存停用状态" }
@@ -66,7 +65,6 @@ internal class PluginFiles(private val context: Context) {
         require(script.toByteArray().size <= LIMIT && PluginHeaderParser.parse(script) != null) { "文件超过 2 MB 或缺少插件元信息" }
         if (!dir.exists()) check(dir.mkdirs()) { "无法创建插件目录" }
         val target = file(name)
-        require(target.exists() || names().size < 128) { "插件文件数量已达上限" }
         val tmp = File.createTempFile(".install-", ".tmp", dir)
         try {
             tmp.writeText(script)
@@ -85,7 +83,7 @@ internal class PluginFiles(private val context: Context) {
         val source = when (index.getString("store:$name", null)) {
             null -> PluginSource.Unknown; "" -> PluginSource.Local; c.revision.substringAfter(':') -> PluginSource.Store; else -> PluginSource.Unknown
         }
-        PluginInfo(h.name, h.version, h.author, h.scenes, name, owner != null && stillGranted(owner, name, c.revision), source)
+        PluginInfo(h.name, h.version, h.author, h.scenes, name, owner != null && stillGranted(owner, name, c.revision), source, true, h.permissions)
     }.getOrElse { PluginInfo(name, "", "", emptyList(), name, false, readable = false) } }
     fun settings(owner: PluginAccount, name: String, revision: String): Map<String, String> = values(owner, name, revision).all.mapValues { it.value.toString() }
     @Synchronized fun set(owner: PluginAccount, name: String, revision: String, key: String, value: String?) {

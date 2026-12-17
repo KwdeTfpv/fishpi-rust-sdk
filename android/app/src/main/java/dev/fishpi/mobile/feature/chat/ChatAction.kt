@@ -32,8 +32,6 @@ sealed interface ChatAction {
     data class ReactToMessage(val message: ChatRoomMessage, val reaction: String) : ChatAction
     data class RepeatMessage(val message: ChatRoomMessage) : ChatAction
 
-    data class NotifyPluginMessage(val message: ChatRoomMessage, val eventType: String) : ChatAction
-
     data object ToggleEmoji : ChatAction
     data object OpenEmojiPanel : ChatAction
     data object CloseEmojiPanel : ChatAction

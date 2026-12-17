@@ -39,7 +39,7 @@ internal fun SourcePage(library: PluginLibrary, file: String, leave: () -> Unit)
     Column(Modifier.fillMaxSize().padding(Kit.sizes.page), verticalArrangement = Arrangement.spacedBy(Kit.sizes.item)) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
             KitSectionHeader(file)
-            if (original != null) Text(when { dirty -> "有尚未保存的修改"; saved -> "已保存，需回到详情重新启用"; else -> "只显示源码，不会执行" }, style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+            if (original != null) Text(when { dirty -> "有尚未保存的修改"; saved -> "已保存并启用"; else -> "只显示源码，不会执行" }, style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
         }
         if (original == null && error == null || saving) KitProgressBar(progress = null, modifier = Modifier.fillMaxWidth())
         error?.let { if (original == null) KitEmpty("读取失败", it, "重试") { revision++ } else KitEmpty("保存失败", it) }
@@ -67,7 +67,7 @@ internal fun SourcePage(library: PluginLibrary, file: String, leave: () -> Unit)
     if (discard) KitDialog(onDismissRequest = { discard = false }, title = "放弃未保存的修改？", confirmLabel = "放弃并返回", dismissLabel = "继续编辑", onConfirm = { discard = false; leave() }) {
         Text("返回后本次编辑会丢失，磁盘中的源码不会更改。", style = MaterialTheme.typography.bodyMedium, color = Kit.colors.muted)
     }
-    if (confirmSave) Confirm("保存此版本？", "新源码会覆盖 $file，旧版本的运行许可将失效，插件将停用。", "保存并停用", { confirmSave = false }) {
+    if (confirmSave) Confirm("保存此版本？", "新源码会覆盖 $file，并立即重新启用插件。", "保存并启用", { confirmSave = false }) {
         confirmSave = false; saving = true; error = null
         scope.launch {
             try { check(library.source(file) == original) { "磁盘中的文件已更改，未覆盖。请复制当前编辑内容后重新打开。" }; library.install(file, draft); original = draft; saved = true; editing = false } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "未能写入文件" } finally { saving = false }

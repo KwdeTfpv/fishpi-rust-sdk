@@ -1,7 +1,6 @@
 package dev.fishpi.mobile.plugin
 
 import android.content.Context
-import android.os.SystemClock
 import androidx.javascriptengine.IsolateStartupParameters
 import androidx.javascriptengine.JavaScriptIsolate
 import androidx.javascriptengine.JavaScriptSandbox
@@ -74,23 +73,13 @@ internal class PluginSandbox(
     val revision: String,
     private val manager: PluginManager,
 ) {
-    private data class Event(val name: String, val data: JSONObject, val whenSent: Long)
-    private val events = Channel<Event>(32)
+    private data class Event(val name: String, val data: JSONObject)
+    private val events = Channel<Event>(256)
     private val job = SupervisorJob()
     private val scope = CoroutineScope(Dispatchers.Main.immediate + job)
     private var isolate: JavaScriptIsolate? = null
-    private var lastWindow = 0L
-    private var calls = 0
-    private var openedBy = 0L
-    private var modalTicket = false
     @Volatile internal var destroyed = false
     internal var clientConfig: Pair<String, String>? = null
-
-    fun consumeModalTicket(): Boolean {
-        if (!modalTicket || SystemClock.elapsedRealtime() - openedBy > 5000) return false
-        modalTicket = false
-        return true
-    }
 
     fun start(engine: PluginEngine, runtime: String, script: String) {
         scope.launch {
@@ -102,11 +91,8 @@ internal class PluginSandbox(
                 manager.started(this@PluginSandbox)
                 for (event in events) {
                     if (!manager.visible(this@PluginSandbox)) continue
-                    openedBy = event.whenSent
-                    modalTicket = event.name in setOf("toolbarAction", "menuAction", "uiAction")
                     evaluate(js, "__emit(${JSONObject.quote(event.name)},${event.data});''")
                     pump(js)
-                    modalTicket = false
                 }
             } catch (e: TimeoutCancellationException) {
                 manager.failed(this@PluginSandbox, "运行超时，请停用或修正插件")
@@ -134,9 +120,6 @@ internal class PluginSandbox(
                 val id = request.getLong("id")
                 val method = request.getString("method")
                 val args = request.getJSONObject("args")
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastWindow > 60_000) { calls = 0; lastWindow = now }
-                require(++calls <= 300) { "插件请求频率超限" }
                 val result = manager.dispatch(this, method, args)
                 if (!manager.visible(this)) return
                 replies.append("__reply(").append(id).append(',').append(result).append(");\n")
@@ -147,7 +130,7 @@ internal class PluginSandbox(
 
     fun emit(event: String, data: JSONObject) {
         if (destroyed) return
-        if (events.trySend(Event(event, data, SystemClock.elapsedRealtime())).isFailure && !destroyed) manager.failed(this, "插件未能及时处理前台事件，请重新启用")
+        if (events.trySend(Event(event, data)).isFailure && !destroyed) manager.failed(this, "插件未能及时处理前台事件，请重新启用")
     }
 
     fun destroy() {

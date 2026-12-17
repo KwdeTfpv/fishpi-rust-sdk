@@ -12,7 +12,11 @@ import dev.fishpi.mobile.AppSession
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.data.AppearancePurchaseJournal
 import dev.fishpi.mobile.data.AppearanceRepository
+import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.data.MemberProfiles
+import dev.fishpi.mobile.data.StreamConversation
+import dev.fishpi.mobile.realtime.ChatRoomEvent
+import dev.fishpi.mobile.realtime.RealtimeConnectionManager
 import dev.fishpi.mobile.data.PurchaseOutcome
 import dev.fishpi.mobile.data.TransferJournal
 import dev.fishpi.mobile.data.TransferOrder
@@ -24,14 +28,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
-data class PluginInfo(val name: String, val version: String, val author: String, val scenes: List<String>, val fileName: String, val enabled: Boolean, val source: PluginSource = PluginSource.Unknown, val readable: Boolean = true)
+data class PluginInfo(val name: String, val version: String, val author: String, val scenes: List<String>, val fileName: String, val enabled: Boolean, val source: PluginSource = PluginSource.Unknown, val readable: Boolean = true, val permissions: List<String> = emptyList())
 enum class PluginSource { Store, Local, Unknown }
 data class PluginToolbarAction(val pluginId: String, val entryId: String, val id: String, val label: String, val subtitle: String = "", val enabled: Boolean = true)
 data class PluginToolbarEntry(val pluginId: String, val id: String, val title: String, val actions: List<PluginToolbarAction>)
@@ -54,7 +60,11 @@ class PluginManager private constructor(private val context: Context) {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val files = PluginFiles(context)
-    private val runtime by lazy { context.assets.open("plugin-runtime.js").bufferedReader().use { it.readText() } }
+    private val runtime by lazy {
+        listOf("plugin-runtime.js", "plugin-sdk.js").joinToString("\n") { name ->
+            context.assets.open(name).bufferedReader().use { it.readText() }
+        }
+    }
     private val docs = PluginUiController.get()
     @Volatile private var account: PluginAccount? = null
     private val stack = linkedMapOf<SceneToken, String>()
@@ -62,13 +72,16 @@ class PluginManager private constructor(private val context: Context) {
     private var foreground = ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
     private var generation = 0L
     private var loader: Job? = null
+    private var chatEventsJob: Job? = null
+    private var privateEventsJob: Job? = null
+    private var privateRows: Map<String, String>? = null
     private val active = mutableMapOf<String, PluginSandbox>()
     private val states = ConcurrentHashMap<String, PluginRuntimeState>()
     private val engine = PluginEngine(context)
-    private val seen = linkedSetOf<String>()
     var toolbarEntries by mutableStateOf(emptyList<PluginToolbarEntry>()); private set
     var menuActions by mutableStateOf(emptyList<PluginMenuAction>()); private set
     private val scene get() = stack[current].orEmpty()
+    private fun sceneOrNull(): String? = current?.let { stack[it] }
 
     init {
         docs.setActionHandler { id, action, fields ->
@@ -87,18 +100,47 @@ class PluginManager private constructor(private val context: Context) {
         require(handle > 0 && slotId.isNotBlank())
         if (account == PluginAccount(handle, slotId)) return
         account?.let { unbindAccount(it.handle) }; account = PluginAccount(handle, slotId)
+        bindRealtime(handle)
+        reload()
     }
     fun unbindAccount(handle: Long) {
         if (account?.handle != handle) return
+        chatEventsJob?.cancel(); chatEventsJob = null
+        privateEventsJob?.cancel(); privateEventsJob = null
+        privateRows = null
         account = null
         stack.keys.forEach { it.released = true; it.systemMessage = null }
-        stack.clear(); current = null; reload(); states.clear(); seen.clear()
+        stack.clear(); current = null; reload(); states.clear()
     }
+    private fun bindRealtime(handle: Long) {
+        chatEventsJob?.cancel(); privateEventsJob?.cancel()
+        privateRows = null
+        chatEventsJob = scope.launch {
+            RealtimeConnectionManager.chatEvents(handle).collect { event -> broadcastChatEvent(event) }
+        }
+        privateEventsJob = scope.launch {
+            RealtimeConnectionManager.conversationsState(handle).collect { state ->
+                val rows = state.snapshot?.rows ?: return@collect
+                val previous = privateRows
+                privateRows = rows.associate { it.peerId to it.lastId }
+                if (previous == null) return@collect
+                val lastSeen = previous.values.maxOfOrNull { decimalKey(it) }
+                for (row in rows) {
+                    if (!row.available || !row.messageAvailable || row.fromMe) continue
+                    val old = previous[row.peerId]
+                    val newer = if (old != null) decimalKey(row.lastId) > decimalKey(old)
+                        else lastSeen == null || decimalKey(row.lastId) > lastSeen
+                    if (newer) broadcastPrivateMessage(row)
+                }
+            }
+        }
+    }
+    private fun decimalKey(id: String) = id.padStart(20, '0')
     internal fun bound(handle: Long) = checkNotNull(account?.takeIf { it.handle == handle }) { "插件账号已切换或退出" }
     fun acquireSceneToken(handle: Long) = SceneToken(bound(handle))
     fun setSceneFor(token: SceneToken, scene: String) {
         if (token.released || account !== token.owner) return
-        require(scene == "article" || scene == "chatRoom")
+        require(scene in PluginHeader.SCENE_NAMES)
         val previous = stack.remove(token)
         stack[token] = scene
         if (current === token && previous != scene) reload() else setTop()
@@ -121,28 +163,43 @@ class PluginManager private constructor(private val context: Context) {
     private fun reload() {
         val stamp = ++generation
         loader?.cancel()
-        active.keys.toList().forEach { name -> stop(name); states[name] = PluginRuntimeState(status = PluginStatus.Stopped) }
-        engine.close()
-        val owner = account ?: return
-        val token = current ?: return
-        if (!foreground) return
-        val inScene = scene
+        val owner = account
+        if (!foreground || owner == null) {
+            stopAll()
+            engine.close()
+            return
+        }
+        val inScene = sceneOrNull()
         loader = scope.launch {
             val codes = withContext(Dispatchers.IO) { files.approved(owner, inScene) }
-            if (codes.isEmpty() || stamp != generation) return@launch
-            val js = try { withContext(Dispatchers.IO) { runtime } } catch (error: java.io.IOException) {
-                if (stamp == generation) codes.forEach { states[it.file] = PluginRuntimeState(status = PluginStatus.Error, errors = listOf("无法载入插件引擎资源")) }
+            if (stamp != generation || account !== owner) return@launch
+            val desired = codes.associateBy { it.file }
+            active.keys.toList().forEach { name ->
+                val running = active[name]
+                val next = desired[name]
+                if (next == null || running == null || running.revision != next.revision || running.header != next.header) {
+                    stop(name)
+                    states[name] = if (next == null) PluginRuntimeState(status = PluginStatus.Stopped) else getState(name).copy(status = PluginStatus.Stopped)
+                }
+            }
+            if (desired.isEmpty()) { engine.close(); return@launch }
+            val runtime = try { withContext(Dispatchers.IO) { runtime } } catch (error: java.io.IOException) {
+                if (stamp == generation) codes.forEach { code -> if (active[code.file] == null) states[code.file] = PluginRuntimeState(status = PluginStatus.Error, errors = listOf("无法载入插件引擎资源")) }
                 return@launch
             }
-            if (stamp != generation || current !== token || account !== owner) return@launch
+            if (stamp != generation || account !== owner) return@launch
             codes.forEach { code ->
                 if (stamp != generation || account !== owner) return@launch
+                if (active[code.file] != null) return@forEach
                 if (!files.stillGranted(owner, code.file, code.revision)) return@forEach
                 val sb = PluginSandbox(code.file, code.header, owner, code.revision, this@PluginManager)
                 states[code.file] = getState(code.file).copy(status = PluginStatus.Loading)
-                active[code.file] = sb; sb.start(engine, js, code.script)
+                active[code.file] = sb; sb.start(engine, runtime, code.script)
             }
         }
+    }
+    private fun stopAll() {
+        active.keys.toList().forEach { name -> stop(name); states[name] = PluginRuntimeState(status = PluginStatus.Stopped) }
     }
     internal fun started(sb: PluginSandbox) { if (visible(sb)) states[sb.fileName] = getState(sb.fileName).copy(status = PluginStatus.Running) }
     internal fun failed(sb: PluginSandbox, reason: String) {
@@ -150,7 +207,7 @@ class PluginManager private constructor(private val context: Context) {
         val state = getState(sb.fileName)
         stop(sb.fileName); states[sb.fileName] = state.copy(status = PluginStatus.Error, lastEventAt = System.currentTimeMillis(), errors = (state.errors + reason).takeLast(16))
     }
-    internal fun visible(sb: PluginSandbox) = foreground && account === sb.owner && current?.released == false && active[sb.fileName] === sb && sb.header.supports(scene) && files.stillGranted(sb.owner, sb.fileName, sb.revision)
+    internal fun visible(sb: PluginSandbox) = foreground && account === sb.owner && current?.released != true && active[sb.fileName] === sb && sb.header.supports(sceneOrNull()) && files.stillGranted(sb.owner, sb.fileName, sb.revision)
     private fun front(token: SceneToken) = foreground && current === token && account === token.owner && !token.released
     private fun getState(name: String) = states[name] ?: PluginRuntimeState()
     internal fun runtimeState(handle: Long, name: String): PluginRuntimeState {
@@ -163,7 +220,7 @@ class PluginManager private constructor(private val context: Context) {
         if (!front(token) || toolbarEntries.none { it.pluginId == pluginId && it.id == entryId && it.actions.any { a -> a.id == actionId && a.enabled } }) return
         val sb = active[pluginId]?.takeIf(::visible) ?: return
         val data = JSONObject().put("entryId", entryId).put("actionId", actionId)
-        if (context != null && scene == "article" && "article.visible.read" in sb.header.permissions) {
+        if (context != null && scene == "article") {
             data.put("context", JSONObject().apply { for (k in listOf("id", "title", "author", "markdown")) put(k, context.optString(k).take(if (k == "markdown") 32768 else 256)) })
         }
         sb.emit("toolbarAction", data)
@@ -173,21 +230,84 @@ class PluginManager private constructor(private val context: Context) {
         if (!id.matches(Regex("[0-9]{1,32}")) || message.optBoolean("revoked") || message.optString("contentKind") != "markdown") return null
         return JSONObject().apply { for (k in listOf("oId", "userName", "userNickname", "content", "contentKind", "time")) put(k, message.optString(k).take(if (k == "content") 8192 else 128)) }
     }
-    fun notifyRoomMessage(token: SceneToken, message: JSONObject) {
-        if (!front(token) || scene != "chatRoom" || message.optString("eventType") != "msg") return
-        val data = publicMessage(message) ?: return
-        if (!seen.add(data.getString("oId"))) return
-        if (seen.size > 2048) seen.remove(seen.first())
-        active.values.toList().filter { visible(it) && "room.message.read" in it.header.permissions }.forEach { it.emit("message", data) }
+    private fun broadcast(event: String, data: JSONObject) {
+        active.values.toList().filter(::visible).forEach { it.emit(event, data) }
+    }
+    private fun messageJson(message: ChatRoomMessage) = JSONObject().apply {
+        put("oId", message.oId)
+        put("userName", message.userName.take(128))
+        put("userNickname", message.userNickname.take(128))
+        put("userAvatarURL", message.userAvatarURL.take(512))
+        put("content", message.content.take(8192))
+        put("contentKind", message.contentKind.wire)
+        put("time", message.time)
+        put("authorId", message.authorId.take(64))
+        message.redPacket?.let { packet ->
+            put("redPacket", JSONObject().apply {
+                put("type", packet.type); put("typeName", packet.typeName); put("money", packet.money)
+                put("count", packet.count); put("got", packet.got); put("message", packet.message.take(200))
+                put("finished", packet.finished)
+            })
+        }
+    }
+    private fun broadcastChatEvent(event: ChatRoomEvent) {
+        broadcast("chatEvent", when (event) {
+            is ChatRoomEvent.Message -> JSONObject().put("type", "message").put("message", messageJson(event.message))
+            is ChatRoomEvent.Revoke -> JSONObject().put("type", "revoke").put("messageId", event.messageId)
+            is ChatRoomEvent.Reaction -> JSONObject().apply {
+                put("type", "reaction")
+                put("messageId", event.update.messageId)
+                put("actorReaction", event.update.actorReaction.take(64))
+                put("actorUserId", event.update.actorUserId.take(64))
+                put("unavailable", event.unavailable)
+                put("reactions", JSONArray().apply {
+                    event.update.summary.forEach { item ->
+                        put(JSONObject().apply {
+                            put("value", item.value.take(64)); put("emoji", item.emoji.take(64))
+                            put("count", item.count); put("selected", item.selected)
+                        })
+                    }
+                })
+            }
+            is ChatRoomEvent.RedPacketStatus -> JSONObject().apply {
+                put("type", "redPacket"); put("id", event.id); put("messageId", event.update.messageId)
+                put("count", event.update.count); put("got", event.update.got); put("whoGive", event.update.whoGive.take(128))
+                put("actor", event.actor.take(128)); put("actorId", event.actorId.take(64)); put("createdAt", event.createdAt)
+            }
+            is ChatRoomEvent.Barrage -> JSONObject().put("type", "barrage").put("message", messageJson(event.message))
+            is ChatRoomEvent.Presence -> JSONObject().apply {
+                put("type", "presence"); put("id", event.id); put("text", event.text.take(200))
+                put("username", event.username.take(128)); put("avatarUrl", event.avatarUrl?.take(512).orEmpty())
+                put("joined", event.joined); put("createdAt", event.createdAt)
+                put("mountId", event.mountId.orEmpty()); put("mountVersion", event.mountVersion ?: 0L)
+            }
+            is ChatRoomEvent.DiscussChanged -> JSONObject().put("type", "discuss").put("topic", event.topic.take(2000)).put("revision", event.revision)
+        })
+        if (event is ChatRoomEvent.Message && event.created && !event.message.unavailable) {
+            broadcast("chatMessage", messageJson(event.message))
+        }
+    }
+    private fun broadcastPrivateMessage(row: StreamConversation) {
+        if (!row.available || !row.messageAvailable || row.fromMe) return
+        broadcast("privateMessage", JSONObject().apply {
+            put("peerId", row.peerId)
+            put("userName", row.userName.take(128))
+            put("nickname", row.nickname.take(128))
+            put("avatar", row.avatar.take(512))
+            put("messageId", row.lastId)
+            put("preview", row.preview.take(2048))
+            put("sentAt", row.sentAt)
+            put("unread", row.unread)
+        })
     }
     fun emitMenuAction(token: SceneToken, pluginId: String, actionId: String, scene: String, message: JSONObject) {
         if (!front(token) || this.scene != "chatRoom" || scene != this.scene || menuActions.none { it.pluginId == pluginId && it.id == actionId && it.enabled }) return
         val sb = active[pluginId]?.takeIf(::visible) ?: return
         val data = publicMessage(message) ?: return
-        if ("room.message.read" in sb.header.permissions) sb.emit("menuAction", JSONObject().put("scene", scene).put("actionId", actionId).put("message", data))
+        sb.emit("menuAction", JSONObject().put("scene", scene).put("actionId", actionId).put("message", data))
     }
     internal suspend fun dispatch(sb: PluginSandbox, method: String, a: JSONObject): JSONObject {
-        if (!visible(sb)) return problem("插件授权已失效")
+        if (!visible(sb)) return problem("插件已停用")
         val id = sb.fileName
         val start = SystemClock.elapsedRealtime()
         val result = try {
@@ -195,30 +315,34 @@ class PluginManager private constructor(private val context: Context) {
             when {
                 capability == null -> problem("此版本未开放该插件调用：${method.take(80)}")
                 capability.route == "profession" -> {
-                    check(capability.permission.isEmpty() || capability.permission in sb.header.permissions) { "未获授权：${capability.permission}" }
                     withContext(Dispatchers.IO) { professionRead(sb.owner.handle, method, a) }
                 }
                 capability.route != "host" -> {
-                    check(sb.authorized(capability.permission)) { "未获授权：${capability.permission}" }
                     val payload = sb.clientConfig?.let { config ->
                         if (method == "sendChatRoomMessage") JSONObject(a.toString()).put("client", config.first).put("version", config.second) else a
                     } ?: a
                     withContext(Dispatchers.IO) { capabilityRead(sb.owner.handle, method, payload) }
                 }
                 else -> {
-                    check(sb.authorized(capability.permission)) { "未获授权：${capability.permission}" }
                     when (method) {
                     "storage.get" -> { a.only("key"); ok().put("value", files.settings(sb.owner, id, sb.revision)[a.getString("key")] ?: JSONObject.NULL) }
                     "storage.set" -> { a.only("key", "value"); files.set(sb.owner, id, sb.revision, a.getString("key"), a.getString("value")); ok() }
+                    "storage.remove" -> { a.only("key"); files.set(sb.owner, id, sb.revision, a.getString("key"), null); ok() }
                     "systemMessage" -> { a.only("text"); checkNotNull(current?.systemMessage) { "当前没有聊天室" }("[插件 $id] ${a.getString("text").take(512)}"); ok() }
                     "app.notify" -> { a.only("text", "message", "title", "type", "durationMs"); FishPiNotifier.show("[插件 $id] " + listOf(a.optString("title"), a.optString("text", a.optString("message"))).filter(String::isNotBlank).joinToString("：").take(512)); ok() }
                     "toolbar.register" -> registerToolbar(id, a)
                     "toolbar.clear", "toolbar.unregister" -> { toolbarEntries = toolbarEntries.filterNot { it.pluginId == id && (method == "toolbar.clear" || it.id == a.optString("id")) }; ok() }
-                    "menu.register" -> { check("room.message.read" in sb.header.permissions && scene == "chatRoom" && a.optString("scene", scene) == scene) { "公开消息菜单未获授权" }
-                        val item = PluginMenuAction(id, a.label("id"), scene, a.label("label"), a.optBoolean("enabled", true)); val rest = menuActions.filterNot { it.pluginId == id && it.id == item.id }
-                        require(rest.count { it.pluginId == id } < 8) { "菜单项过多" }; menuActions = rest + item; ok() }
+                    "menu.register" -> {
+                        val target = a.optString("scene", "chatRoom")
+                        check(target == "chatRoom") { "公开消息菜单仅支持聊天室" }
+                        if (!sb.header.isGlobal()) check(scene == "chatRoom") { "公开消息菜单仅支持进入聊天室后注册" }
+                        val item = PluginMenuAction(id, a.label("id"), target, a.label("label"), a.optBoolean("enabled", true))
+                        val rest = menuActions.filterNot { it.pluginId == id && it.id == item.id }
+                        menuActions = rest + item
+                        ok()
+                    }
                     "menu.clear", "menu.unregister" -> { menuActions = menuActions.filterNot { it.pluginId == id && (method == "menu.clear" || it.id == a.optString("id")) }; ok() }
-                    "ui.open" -> { check(sb.consumeModalTicket()) { "打开页面需要本插件新的前台点击" }; docs.open(id, a) }
+                    "ui.open" -> docs.open(id, a)
                     "ui.update" -> docs.update(id, a); "ui.clear" -> docs.clear(id); "ui.close" -> docs.close(id)
                     "ui.streamPush" -> docs.streamPush(id, a); "ui.streamEnd" -> docs.streamEnd(id, a)
                     "ui.copy" -> { a.only("text"); copyText(a.getString("text").take(8192)) }
@@ -235,7 +359,7 @@ class PluginManager private constructor(private val context: Context) {
                 }
             }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { problem(e.message?.take(200) ?: "插件请求无效") }
-        if (!visible(sb)) return problem("插件授权已失效")
+        if (!visible(sb)) return problem("插件已停用")
         val state = getState(id)
         val record = CallRecord(method.take(80), SystemClock.elapsedRealtime() - start, result.optBoolean("ok"), result.optString("error").takeIf { it.isNotBlank() })
         states[id] = state.copy(recentCalls = (state.recentCalls + record).takeLast(12), lastEventAt = System.currentTimeMillis())
@@ -272,10 +396,6 @@ class PluginManager private constructor(private val context: Context) {
         val stream = activeStreams[streamId] ?: return
         if (stream.call === call) activeStreams.remove(streamId, stream)
     }
-
-    private fun PluginSandbox.authorized(required: String) =
-        required.isEmpty() || required in header.permissions ||
-            (header.permissions.isEmpty() && required != "points.write")
 
     private fun copyText(text: String): JSONObject {
         FishPiNotifier.success("已复制")
@@ -454,18 +574,20 @@ class PluginManager private constructor(private val context: Context) {
     private fun ok() = JSONObject().put("ok", true)
     private fun JSONObject.label(key: String) = getString(key).trim().also { require(it.length in 1..80) { "无效的插件入口名称" } }
     private fun registerToolbar(id: String, a: JSONObject): JSONObject {
-        val entry = a.label("id"); val actions = a.getJSONArray("actions"); require(actions.length() in 1..16) { "工具操作数量无效" }
+        val entry = a.label("id"); val actions = a.getJSONArray("actions"); require(actions.length() >= 1) { "工具操作数量无效" }
         val list = (0 until actions.length()).map { i -> actions.getJSONObject(i).let { PluginToolbarAction(id, entry, it.label("id"), it.label("label"), it.optString("subtitle").take(100), it.optBoolean("enabled", true)) } }
         require(list.distinctBy { it.id }.size == list.size) { "工具操作 ID 重复" }
-        val rest = toolbarEntries.filterNot { it.pluginId == id && it.id == entry }; require(rest.count { it.pluginId == id } < 8) { "工具入口过多" }
+        val rest = toolbarEntries.filterNot { it.pluginId == id && it.id == entry }
         toolbarEntries = rest + PluginToolbarEntry(id, entry, a.label("title"), list); return ok()
     }
     internal fun pluginInfos(handle: Long): List<PluginInfo> = files.infos(bound(handle))
-    internal fun consent(handle: Long, name: String): PluginGrant {
-        val owner = bound(handle); val code = files.code(name); code.header.checkCapabilities()
-        return PluginGrant(owner, name, code.revision, code.header.permissions)
+    internal fun enable(handle: Long, name: String) {
+        val owner = bound(handle)
+        val code = files.code(name)
+        code.header.checkCapabilities()
+        files.approve(PluginGrant(owner, name, code.revision, code.header.permissions))
+        reload()
     }
-    internal fun approve(grant: PluginGrant) { check(bound(grant.owner.handle) === grant.owner) { "账号已切换" }; files.approve(grant); reload() }
     internal fun disable(handle: Long, name: String) { val owner = bound(handle); files.disable(owner, name); stop(name); states[name] = getState(name).copy(status = PluginStatus.Disabled) }
     internal fun uninstall(handle: Long, name: String) { files.uninstall(bound(handle), name); stop(name); states.remove(name) }
     internal fun source(handle: Long, name: String) = bound(handle).let { files.source(name) }
@@ -473,7 +595,12 @@ class PluginManager private constructor(private val context: Context) {
     internal fun setting(handle: Long, name: String, key: String, value: String?) = files.set(bound(handle), name, files.code(name).revision, key, value)
     internal suspend fun install(handle: Long, name: String, script: String, source: PluginSource) = withContext(Dispatchers.Main.immediate) {
         val owner = bound(handle); stop(name)
-        files.install(owner, name, script, source); states[name] = PluginRuntimeState()
+        files.install(owner, name, script, source)
+        val code = files.code(name)
+        code.header.checkCapabilities()
+        files.approve(PluginGrant(owner, name, code.revision, code.header.permissions))
+        states[name] = PluginRuntimeState()
+        reload()
     }
     internal suspend fun installStore(handle: Long, name: String, code: String) = install(handle, storePluginFileName(name), code, PluginSource.Store)
     fun storePluginFileName(preferredName: String): String {
