@@ -42,7 +42,7 @@ private fun ProfileSurface(b: LegacyRouteBindings, target: String?, layout: Home
         var canAdmin by remember(session.handle, target) { mutableStateOf(false) }
         LaunchedEffect(session.handle, target) {
             if (target == null) {
-                canAdmin = runCatching { adminAccount.capabilities().canEnterConsole }.getOrDefault(false)
+                canAdmin = runCatching { adminAccount.capabilities().canAccessAdmin }.getOrDefault(false)
             }
         }
         val state by controller.state.collectAsState()
