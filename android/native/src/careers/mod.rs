@@ -65,7 +65,7 @@ call_session!(Java_dev_fishpi_mobile_data_CareerNative_detail, e, owner, s, id: 
         return Err(NativeError::protocol("职业编号不一致"));
     }
     Ok(
-        json!({"name":d.definition.display_name,"level":d.level_name,"xp":d.total_experience,"levels":r.levels.into_iter().map(|v|json!({"label":v.display_name,"required":v.required_experience,"description":v.description,"achievement":v.achievement_description,"top":v.top_level})).collect::<Vec<_>>(),"contributions":r.contributions.into_iter().map(|v|json!({"action":v.action_code,"xp":v.experience_sum,"count":v.event_count})).collect::<Vec<_>>() }),
+        json!({"name":d.definition.display_name,"level":d.level_name,"xp":d.total_experience,"levels":r.levels.into_iter().map(|v|json!({"code":v.level_code,"label":v.display_name,"required":v.required_experience,"description":v.description,"achievement":v.achievement_description,"top":v.top_level})).collect::<Vec<_>>(),"contributions":r.contributions.into_iter().map(|v|json!({"action":v.action_code,"xp":v.experience_sum,"count":v.event_count})).collect::<Vec<_>>() }),
     )
 });
 call_session!(Java_dev_fishpi_mobile_data_CareerNative_records, e, owner, s, id: str, p: int => {

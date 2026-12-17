@@ -244,7 +244,7 @@ internal fun PeerProfile(state: ProfileState, target: String, handle: Long, own:
             item {
                 Column(Modifier.fillMaxWidth().padding(horizontal = Kit.sizes.page)) {
                     SectionHeader("职业")
-                    PublicProfession(handle, target)
+                    PublicProfession(handle, target, own)
                 }
             }
         }

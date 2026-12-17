@@ -121,7 +121,7 @@ private fun AccountMarket(b: LegacyRouteBindings, back: () -> Unit) {
                     } else {
                         val name = item.storeName()
                         PluginManager.get().installStore(b.session.handle, name, code)
-                        FishPiNotifier.success("已安装，插件保持停用")
+                        FishPiNotifier.success("已安装并启用")
                         storeRevision++
                     }
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { FishPiNotifier.error(e.message ?: "操作失败") } finally { busyId = null }

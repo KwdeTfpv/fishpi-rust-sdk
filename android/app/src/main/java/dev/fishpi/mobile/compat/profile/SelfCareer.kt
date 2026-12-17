@@ -216,6 +216,7 @@ internal fun CareerPage(model: SelfCareer, active: Boolean, close: () -> Unit) {
 @Composable
 private fun CareerRead(model: SelfCareer, tab: String, id: String) {
     var rows by remember { mutableStateOf(emptyList<CareerRow>()) }
+    var levels by remember { mutableStateOf(emptyMap<String, String>()) }
     var page by remember { mutableIntStateOf(1) }
     var more by remember { mutableStateOf(false) }
     var request by remember { mutableIntStateOf(0) }
@@ -226,6 +227,22 @@ private fun CareerRead(model: SelfCareer, tab: String, id: String) {
         if (id.isBlank()) { rows = emptyList(); more = false; busy = false; return@LaunchedEffect }
         try {
             val r = model.read(tab, id, page)
+            if (tab == "成长记录" && levels.isEmpty()) {
+                levels = try {
+                    val detail = model.read("职业详情", id, 1)
+                    buildMap {
+                        detail.crows("levels").forEach {
+                            val code = it.cfield("code")
+                            val label = it.cfield("label")
+                            if (code.isNotBlank() && label.isNotBlank()) put(code, label)
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyMap()
+                }
+            }
             val fresh = when (tab) {
                 "职业详情" -> buildList {
                     add(CareerRow(listOf(r.cfield("name"), r.cfield("level"), r.experience("xp")).line()))
@@ -241,11 +258,12 @@ private fun CareerRead(model: SelfCareer, tab: String, id: String) {
                     r.crows("contributions").forEach { add(CareerRow(listOf(it.cfield("action"), it.experience("xp")).line())) }
                 }
                 "成长记录" -> r.crows("rows").map { row ->
-                    val levels = listOf(row.cfield("before"), row.cfield("after")).takeIf { parts -> parts.all(String::isNotBlank) }?.let { (before, after) -> "Lv $before → $after" }.orEmpty()
+                    fun level(code: String): String = code.trim().takeIf(String::isNotBlank)?.let { levels[it]?.takeIf(String::isNotBlank) ?: fallbackLevelLabel(it) }.orEmpty()
+                    val transition = levelTransition(level(row.cfield("before")), level(row.cfield("after")))
                     val experience = if (row.has("beforeXp") && row.has("afterXp")) "经验 ${row.optLong("beforeXp")} → ${row.optLong("afterXp")}" else ""
                     CareerRow(
                         listOf(row.cfield("action"), row.experience("delta"), row.optLong("at").takeIf { it > 0 }?.let { DateFormat.getDateTimeInstance().format(Date(it)) }.orEmpty()).line(),
-                        listOf(levels, experience).line(),
+                        listOf(transition, experience).line(),
                     )
                 }
                 else -> r.crows("rows").map { row ->

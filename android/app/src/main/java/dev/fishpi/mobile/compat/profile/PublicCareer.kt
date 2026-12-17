@@ -16,23 +16,30 @@ import dev.fishpi.mobile.ui.components.FishPiAsyncImage
 import dev.fishpi.mobile.ui.kit.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
-internal fun PublicProfession(handle: Long, user: String) {
+internal fun PublicProfession(handle: Long, user: String, own: Boolean) {
     var attempt by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var sections by remember { mutableStateOf(emptyList<Pair<String, List<String>>>()) }
     var primaryIcon by remember { mutableStateOf("") }
     var expanded by remember(sections) { mutableStateOf(false) }
-    LaunchedEffect(handle, user, attempt) {
+    LaunchedEffect(handle, user, own, attempt) {
         loading = true
         error = null
         try {
             val data = withContext(Dispatchers.IO) { accountData(CareerNative.publicProfile(handle, user)) }
-            sections = publicModules(data)
+            val ladders = if (own) withContext(Dispatchers.IO) { ownLadders(handle, data) } else emptyMap()
+            sections = publicModules(data, ladders)
             primaryIcon = data.optJSONObject("primary")?.let { if (it.isNull("icon")) "" else it.optString("icon") }.orEmpty()
         } catch (e: CancellationException) {
             throw e
@@ -119,7 +126,7 @@ internal fun PublicProfession(handle: Long, user: String) {
                         if (expanded && rewards.isNotEmpty()) {
                             KitHairline()
                             Text("等级奖励", style = MaterialTheme.typography.labelMedium, color = Kit.colors.muted, fontWeight = FontWeight.SemiBold)
-                            rewards.forEach { ProfessionLine(it) }
+                            rewards.forEach { ProfessionLine(it, showDetail = true) }
                         }
                         if (hasMore) {
                             KitTextAction(if (expanded) "收起职业档案" else "完整职业档案", { expanded = !expanded }, compact = true)
@@ -153,8 +160,64 @@ private fun ProfessionLine(entry: ProfessionEntry, showDetail: Boolean = false) 
     }
 }
 
-private fun publicModules(data: JSONObject): List<Pair<String, List<String>>> {
-    fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key)
+private fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key)
+
+internal fun fallbackLevelLabel(code: String): String {
+    val value = code.trim()
+    if (value.isEmpty()) return ""
+    val number = Regex("(?i)^(?:stage|level|lv|l)-?(\\d+)$").matchEntire(value)?.groupValues?.getOrNull(1)
+    return if (number != null) "等级 $number" else "等级"
+}
+
+internal fun levelTransition(before: String, after: String): String = when {
+    before.isNotBlank() && after.isNotBlank() -> if (before == after && before == "等级") "等级变更" else "$before → $after"
+    before.isNotBlank() -> before
+    after.isNotBlank() -> after
+    else -> ""
+}
+
+private fun levelKey(professionId: String, code: String) = "$professionId\u0000$code"
+
+private fun publicTime(at: Long): String =
+    if (at > 0) SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(at)) else ""
+
+private suspend fun ownLadders(handle: Long, data: JSONObject): Map<String, Map<String, String>> = coroutineScope {
+    val ids = buildSet {
+        listOf("history", "rewards").forEach { key ->
+            data.optJSONArray(key)?.let { array ->
+                for (index in 0 until array.length()) {
+                    array.optJSONObject(index)?.text("id")?.takeIf(String::isNotBlank)?.let { add(it) }
+                }
+            }
+        }
+    }
+    ids.map { id ->
+        async(Dispatchers.IO) {
+            try {
+                id to accountData(CareerNative.detail(handle, id))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }.awaitAll().mapNotNull { pair ->
+        val (id, detail) = pair ?: return@mapNotNull null
+        val levels = buildMap {
+            detail.optJSONArray("levels")?.let { array ->
+                for (index in 0 until array.length()) {
+                    val level = array.optJSONObject(index) ?: continue
+                    val code = level.text("code")
+                    val label = level.text("label")
+                    if (code.isNotBlank() && label.isNotBlank()) put(code, label)
+                }
+            }
+        }
+        if (levels.isEmpty()) null else id to levels
+    }.toMap()
+}
+
+private fun publicModules(data: JSONObject, ladders: Map<String, Map<String, String>>): List<Pair<String, List<String>>> {
     val professionNames = buildMap {
         fun putProfession(profession: JSONObject?) {
             val id = profession?.text("id").orEmpty()
@@ -165,6 +228,25 @@ private fun publicModules(data: JSONObject): List<Pair<String, List<String>>> {
         data.optJSONArray("professions")?.let { array ->
             for (index in 0 until array.length()) putProfession(array.optJSONObject(index))
         }
+    }
+    val currentLevels = buildMap {
+        fun putLevel(profession: JSONObject?) {
+            val id = profession?.text("id").orEmpty()
+            val code = profession?.text("levelCode").orEmpty()
+            val name = profession?.text("level").orEmpty()
+            if (id.isNotBlank() && code.isNotBlank() && name.isNotBlank()) put(levelKey(id, code), name)
+        }
+        putLevel(data.optJSONObject("primary"))
+        data.optJSONArray("professions")?.let { array ->
+            for (index in 0 until array.length()) putLevel(array.optJSONObject(index))
+        }
+    }
+    fun levelName(id: String, code: String): String {
+        val value = code.trim()
+        if (value.isEmpty()) return ""
+        return ladders[id]?.get(value)?.takeIf(String::isNotBlank)
+            ?: currentLevels[levelKey(id, value)]?.takeIf(String::isNotBlank)
+            ?: fallbackLevelLabel(value)
     }
     fun JSONObject.format(vararg keys: String) = keys.mapNotNull { k ->
         val value = when (k) {
@@ -184,16 +266,42 @@ private fun publicModules(data: JSONObject): List<Pair<String, List<String>>> {
     return buildList {
         data.optJSONObject("primary")?.format("name", "level", "xp")?.takeIf(String::isNotBlank)?.let { add("主职业" to listOf(it)) }
         fun group(key: String, title: String, vararg fields: String) {
-            val a = data.optJSONArray(key) ?: return
-            val entries = (0 until a.length()).mapNotNull { a.optJSONObject(it)?.format(*fields)?.takeIf(String::isNotBlank) }
+            val array = data.optJSONArray(key) ?: return
+            val entries = (0 until array.length()).mapNotNull { array.optJSONObject(it)?.format(*fields)?.takeIf(String::isNotBlank) }
             if (entries.isNotEmpty()) add(title to entries)
         }
         group("professions", "全部职业", "name", "level", "xp")
         group("contributions", "主要贡献", "action", "xp")
         group("stats", "贡献统计", "action", "count", "xp")
         group("activity", "职业动态", "sourceLabel", "delta")
-        group("history", "等级历史", "before", "after")
-        group("rewards", "等级奖励", "code")
+        data.optJSONArray("history")?.let { array ->
+            val entries = (0 until array.length()).mapNotNull { index ->
+                val row = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = row.text("id")
+                val before = levelName(id, row.text("before"))
+                val after = levelName(id, row.text("after"))
+                val change = levelTransition(before, after)
+                if (change.isBlank()) return@mapNotNull null
+                listOf(change, professionNames[id].orEmpty(), publicTime(row.optLong("at")))
+                    .filter(String::isNotBlank)
+                    .joinToString(" · ")
+            }
+            if (entries.isNotEmpty()) add("等级历史" to entries)
+        }
+        data.optJSONArray("rewards")?.let { array ->
+            val entries = (0 until array.length()).mapNotNull { index ->
+                val row = array.optJSONObject(index) ?: return@mapNotNull null
+                val id = row.text("id")
+                val level = levelName(id, row.text("level"))
+                val type = row.text("type").ifBlank { "等级" }
+                val title = listOf(level, "${type}奖励").filter(String::isNotBlank).joinToString(" ")
+                val detail = listOf(professionNames[id].orEmpty(), row.text("status"), publicTime(row.optLong("at")))
+                    .filter(String::isNotBlank)
+                    .joinToString(" · ")
+                listOf(title, detail).filter(String::isNotBlank).joinToString(" · ")
+            }
+            if (entries.isNotEmpty()) add("等级奖励" to entries)
+        }
         group("ranking", "职业排行", "rank", "name", "level")
     }
 }
