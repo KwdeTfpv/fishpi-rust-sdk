@@ -50,7 +50,7 @@ internal fun NoticeAction(unread: Long, open: () -> Unit) {
             KitIcons.Notifications,
             Kit.colors.accent,
             size = 42.dp,
-            shape = RoundedCornerShape(13.dp),
+            shape = RoundedCornerShape(minOf(Kit.sizes.selector, 13.dp)),
             filled = unread > 0,
             contentDescription = null,
             onClick = open,
@@ -74,7 +74,8 @@ private val roots = listOf(
 
 @Composable
 internal fun RootBar(selected: Destination, onSelect: (Destination) -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(minOf(Kit.sizes.selector, 24.dp))
+    val elevation = if (Kit.sizes.selector < 24.dp) 6.dp else 18.dp
     Box(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
@@ -90,7 +91,7 @@ internal fun RootBar(selected: Destination, onSelect: (Destination) -> Unit) {
         }
         val chrome: Modifier = Modifier
             .shadow(
-                18.dp,
+                elevation,
                 shape,
                 clip = false,
                 ambientColor = Color.Black.copy(alpha = 0.16f),

@@ -5,13 +5,16 @@ import dev.fishpi.mobile.ui.kit.KitPageColumn
 import dev.fishpi.mobile.ui.bottomBarContentPadding
 import dev.fishpi.mobile.ui.kit.KitIcons
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -34,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,13 +48,15 @@ import dev.fishpi.mobile.domain.feed.FeedController
 import dev.fishpi.mobile.domain.feed.FeedEntry
 import dev.fishpi.mobile.domain.feed.FeedTimeline
 import dev.fishpi.mobile.ui.kit.Kit
-import dev.fishpi.mobile.ui.kit.KitCard
 import dev.fishpi.mobile.ui.kit.KitEmpty
 import dev.fishpi.mobile.ui.kit.KitIconAction
 import dev.fishpi.mobile.ui.kit.KitSpacing
-import dev.fishpi.mobile.ui.kit.KitProgressBar
 import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.kit.KitTopBar
+import dev.fishpi.mobile.ui.shell.ASectionHeader
+import dev.fishpi.mobile.ui.shell.BSectionHeader
+import dev.fishpi.mobile.ui.shell.HomeLayout
+import dev.fishpi.mobile.ui.shell.LocalHomeLayout
 
 @Composable
 internal fun FeedHomeSection(
@@ -59,22 +65,54 @@ internal fun FeedHomeSection(
     onOpenUser: (String) -> Unit,
 ) {
     val state by controller.timeline.collectAsStateWithLifecycle()
-    Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text(
-                "清风明月",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-            )
-            KitIconAction(KitIcons.KeyboardArrowRight, "查看全部动态", onOpenTimeline)
-        }
-        when {
-            state.entries.isEmpty() -> FeedEmpty(state) { controller.dispatch(FeedAction.Refresh) }
-            else -> {
-                state.refreshError?.let { message ->
-                    FeedRetry(message, "重试刷新") { controller.dispatch(FeedAction.Refresh) }
+    val layout = LocalHomeLayout.current
+    if (layout == HomeLayout.B) {
+        val c = Kit.colors
+        Column(Modifier.fillMaxWidth()) {
+            BSectionHeader("01", "清风明月", "全部动态", onOpenTimeline)
+            when {
+                state.entries.isEmpty() -> Box(Modifier.padding(horizontal = Kit.sizes.page)) {
+                    FeedEmpty(state) { controller.dispatch(FeedAction.Refresh) }
                 }
-                state.entries.take(2).forEach { entry -> FeedCard(entry, onOpenUser) }
+                else -> {
+                    state.refreshError?.let { message ->
+                        Box(Modifier.padding(horizontal = Kit.sizes.page)) {
+                            FeedRetry(message, "重试刷新") { controller.dispatch(FeedAction.Refresh) }
+                        }
+                    }
+                    state.entries.take(2).forEachIndexed { index, entry ->
+                        if (index > 0) {
+                            Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineStrong.copy(alpha = 0.35f)))
+                        }
+                        Box(Modifier.padding(horizontal = Kit.sizes.page)) {
+                            FeedCard(entry, onOpenUser)
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+            if (layout == HomeLayout.A) {
+                ASectionHeader("清风明月", "全部动态", onOpenTimeline)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "清风明月",
+                        style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    KitIconAction(KitIcons.KeyboardArrowRight, "查看全部动态", onOpenTimeline)
+                }
+            }
+            when {
+                state.entries.isEmpty() -> FeedEmpty(state) { controller.dispatch(FeedAction.Refresh) }
+                else -> {
+                    state.refreshError?.let { message ->
+                        FeedRetry(message, "重试刷新") { controller.dispatch(FeedAction.Refresh) }
+                    }
+                    state.entries.take(2).forEach { entry -> FeedCard(entry, onOpenUser) }
+                }
             }
         }
     }
@@ -149,6 +187,8 @@ private fun FeedCard(entry: FeedEntry, onOpenUser: (String) -> Unit) {
 @Composable
 private fun FeedCardContent(entry: FeedEntry, onOpenUser: (String) -> Unit) {
     val author = entry.nickname.ifBlank { entry.author }.ifBlank { "鱼友" }
+    val layout = LocalHomeLayout.current
+    val avatarShape = if (layout == HomeLayout.B) RoundedCornerShape(Kit.sizes.selector) else CircleShape
     Row(
         modifier = Modifier.fillMaxWidth().then(
             if (entry.author.isBlank()) Modifier else Modifier.clickable(
@@ -162,7 +202,7 @@ private fun FeedCardContent(entry: FeedEntry, onOpenUser: (String) -> Unit) {
         FeedImage(
             dev.fishpi.mobile.compat.content.safeWebSource(entry.avatar),
             "${author}的头像",
-            Modifier.size(40.dp).clip(CircleShape),
+            Modifier.size(40.dp).clip(avatarShape),
         )
         Column(Modifier.weight(1f)) {
             Text(
@@ -172,6 +212,7 @@ private fun FeedCardContent(entry: FeedEntry, onOpenUser: (String) -> Unit) {
             Text(
                 entry.timestamp,
                 style = MaterialTheme.typography.bodySmall,
+                fontFamily = if (layout == HomeLayout.B) FontFamily.Monospace else null,
                 color = Kit.colors.muted,
             )
         }

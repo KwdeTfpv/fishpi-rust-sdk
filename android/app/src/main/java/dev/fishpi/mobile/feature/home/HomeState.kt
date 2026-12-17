@@ -3,6 +3,7 @@ package dev.fishpi.mobile.feature.home
 import dev.fishpi.mobile.data.CheckinInfo
 import dev.fishpi.mobile.data.HomeWorkSettings
 import dev.fishpi.mobile.feature.home.model.HomeArticleUiModel
+import dev.fishpi.mobile.feature.home.model.HomeHotCommentUiModel
 import dev.fishpi.mobile.feature.home.model.HomeWorkSettingsDraft
 import dev.fishpi.mobile.feature.home.model.toDraft
 
@@ -22,6 +23,10 @@ internal data class HomeState(
     val isLoadingRecommended: Boolean = false,
     val isLoadingRecommendedMore: Boolean = false,
     val recommendedError: String? = null,
+    val hotComments: List<HomeHotCommentUiModel> = emptyList(),
+    val hotCommentIndex: Int = 0,
+    val isLoadingHotComment: Boolean = false,
+    val hotCommentError: String? = null,
     val homeError: String? = null,
 )
 

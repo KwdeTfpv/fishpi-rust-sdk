@@ -51,6 +51,7 @@ internal fun LegacyHomeSnapshot(
         else -> "晚上好"
     }
     val day = "${now.monthValue} 月 ${now.dayOfMonth} 日 · 星期${"一二三四五六日"[now.dayOfWeek.value - 1]}"
+    val liveness = state.activity?.liveness?.takeIf { it.isFinite() && it >= 0 }
     return HomeSnapshot(
         work = WorkSnapshot(
             greeting = state.displayName.takeIf(String::isNotBlank)?.let { "$greeting，$it" } ?: greeting,
@@ -58,11 +59,15 @@ internal fun LegacyHomeSnapshot(
             status = status,
             hours = "${settings.startTime}–${settings.endTime}",
             progress = progress,
-            activity = state.activity?.liveness?.takeIf { it.isFinite() && it >= 0 }?.let { formatLivenessValue(it) },
+            activity = liveness?.let { formatLivenessValue(it) },
             resting = resting,
+            activityValue = liveness?.toFloat(),
         ),
-        articles = state.recommendedArticles.take(2).map {
-            HomeArticle(it.id, it.title, it.author, it.tags, it.commentCount, it.sticky, it.perfect)
+        articles = state.recommendedArticles.take(3).map {
+            HomeArticle(
+                it.id, it.title, it.author, it.tags, it.commentCount, it.sticky, it.perfect,
+                nickname = it.nickname, avatar = it.avatar, preview = it.preview, views = it.views,
+            )
         },
         loading = state.isLoadingRecommended,
         error = state.recommendedError,

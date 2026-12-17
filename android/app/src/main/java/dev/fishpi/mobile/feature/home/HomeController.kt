@@ -9,6 +9,7 @@ import dev.fishpi.mobile.data.RewardInfo
 import dev.fishpi.mobile.data.SessionStore
 import dev.fishpi.mobile.data.homeFeedError
 import dev.fishpi.mobile.feature.home.mapper.toHomeArticleUiModel
+import dev.fishpi.mobile.feature.home.mapper.toHomeHotCommentUiModel
 import dev.fishpi.mobile.feature.home.model.toDraft
 import java.net.HttpURLConnection
 import java.net.URL
@@ -68,6 +69,7 @@ internal class HomeController(
             is HomeAction.LoadRecommended -> loadRecommendedArticles(page = 1, append = false)
             HomeAction.LoadMoreRecommended -> loadRecommendedArticles(_state.value.recommendedNextPage, append = true)
             HomeAction.LoadQuote -> loadQuote()
+            is HomeAction.LoadHotComment -> loadHotComment(action.advance)
             is HomeAction.UpdateNoticeUnread -> _state.update { it.copy(noticeUnread = action.value) }
             HomeAction.OpenWorkSettings -> _state.update { it.copy(showWorkSettingsDialog = true, workSettingsDraft = it.workSettings.toDraft()) }
             HomeAction.DismissWorkSettings -> _state.update { it.copy(showWorkSettingsDialog = false, workSettingsDraft = it.workSettings.toDraft()) }
@@ -100,7 +102,7 @@ internal class HomeController(
             HomeAction.OpenStore -> emitEffect(HomeEffect.NavigateToStore)
             HomeAction.OpenProfile -> emitEffect(HomeEffect.NavigateToProfile)
             HomeAction.OpenLivenessHelp -> emitEffect(HomeEffect.NavigateToArticleDetail(HomeLivenessHelpArticleId))
-            HomeAction.ClearError -> _state.update { it.copy(homeError = null, recommendedError = null) }
+            HomeAction.ClearError -> _state.update { it.copy(homeError = null, recommendedError = null, hotCommentError = null) }
         }
     }
 
@@ -256,6 +258,38 @@ internal class HomeController(
         scope.launch {
             val quote = fetchHomeQuote()
             _state.update { it.copy(quoteText = quote) }
+        }
+    }
+
+    private fun loadHotComment(advance: Boolean) {
+        val snapshot = _state.value
+        if (snapshot.isLoadingHotComment) return
+        if (advance && snapshot.hotComments.size > 1) {
+            _state.update { it.copy(hotCommentIndex = (it.hotCommentIndex + 1) % it.hotComments.size) }
+            return
+        }
+        if (!advance && snapshot.hotComments.isNotEmpty()) return
+        _state.update { it.copy(isLoadingHotComment = true, hotCommentError = null) }
+        scope.launch {
+            try {
+                val rows = api.hotComment().map { it.toHomeHotCommentUiModel() }
+                _state.update {
+                    it.copy(
+                        hotComments = rows,
+                        hotCommentIndex = if (rows.isEmpty()) 0 else it.hotCommentIndex.coerceIn(0, rows.lastIndex),
+                        isLoadingHotComment = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        hotCommentError = homeFeedError(e, "加载社区热评失败"),
+                        isLoadingHotComment = false,
+                    )
+                }
+            }
         }
     }
 

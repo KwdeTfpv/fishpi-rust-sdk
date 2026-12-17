@@ -1,4 +1,5 @@
 mod activity;
+mod hot_comment;
 mod timeline;
 
 use crate::accounts::{NativeError, NativeResult};
@@ -25,6 +26,9 @@ call_session!(Java_dev_fishpi_mobile_data_HomeFeedNative_recentArticles, _e, han
     let rows = result.list.into_iter().map(|a| json!({
         "id": a.id, "title": a.title, "tags": a.tags, "anonymous": a.anonymous,
         "author": if a.anonymous { String::new() } else { a.author.user_name },
+        "preview": a.preview, "views": a.view_count,
+        "nickname": if a.anonymous { String::new() } else { a.author.user_nickname },
+        "avatar": if a.anonymous { String::new() } else { a.author.user_avatar_url },
         "createdAt": a.created_at, "comments": a.comment_count, "perfect": a.perfect,
         "stickActive": a.stick.map(|v| v.active)
     })).collect();

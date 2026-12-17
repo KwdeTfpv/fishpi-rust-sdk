@@ -19,12 +19,14 @@ internal object HomeFeedNative {
     external fun timeline(handle: Long, page: Int): String
     external fun authorTimeline(handle: Long, name: String, page: Int): String
     external fun publish(handle: Long, key: String, content: String): String
+    external fun hotComment(handle: Long): String
 }
 
 internal data class CheckinInfo(val checkedIn: Boolean, val liveness: Double, val threshold: Long, val streak: Long)
 internal data class RewardInfo(val date: Int, val amount: Long, val claimed: Boolean, val claimable: Boolean)
 internal data class RewardReceipt(val date: Int, val amount: Long, val claimed: Boolean)
-internal data class HomeArticleRow(val id: String, val title: String, val author: String, val anonymous: Boolean, val tags: String, val createdAt: Long, val comments: Long, val pinned: Boolean?, val perfect: Boolean?)
+internal data class HomeArticleRow(val id: String, val title: String, val author: String, val anonymous: Boolean, val tags: String, val preview: String, val nickname: String, val avatar: String, val createdAt: Long, val comments: Long, val views: Long, val pinned: Boolean?, val perfect: Boolean?)
+internal data class HotCommentRow(val articleId: String, val articleTitle: String, val commentId: String, val author: String, val nickname: String, val avatar: String, val content: String, val createdAt: Long, val upCount: Long)
 internal data class MoonRow(val id: String, val authorId: String, val author: String, val nickname: String, val avatar: String, val source: String, val html: String, val createdAt: Long, val updatedAt: Long)
 internal data class HomeFeedPage<T>(val rows: List<T>, val page: Int, val hasMore: Boolean)
 
@@ -45,7 +47,12 @@ internal class HomeFeedAccount(private val handle: Long) {
     }
     suspend fun articles(page: Int) = withContext(Dispatchers.IO) {
         accountData(HomeFeedNative.recentArticles(handle, page)).page { r -> r.run {
-            HomeArticleRow(getString("id"), getString("title"), getString("author"), getBoolean("anonymous"), getString("tags"), getLong("createdAt"), getLong("comments"), flag("stickActive"), flag("perfect"))
+            HomeArticleRow(getString("id"), getString("title"), getString("author"), getBoolean("anonymous"), getString("tags"), getString("preview"), getString("nickname"), getString("avatar"), getLong("createdAt"), getLong("comments"), getLong("views"), flag("stickActive"), flag("perfect"))
+        } }
+    }
+    suspend fun hotComment() = withContext(Dispatchers.IO) {
+        accountData(HomeFeedNative.hotComment(handle)).getJSONArray("rows").mapObjects { r -> r.run {
+            HotCommentRow(getString("articleId"), getString("articleTitle"), getString("commentId"), getString("author"), getString("nickname"), getString("avatar"), getString("content"), getLong("createdAt"), getLong("upCount"))
         } }
     }
     suspend fun timeline(page: Int) = withContext(Dispatchers.IO) { accountData(HomeFeedNative.timeline(handle, page)).page { it.moon() } }
