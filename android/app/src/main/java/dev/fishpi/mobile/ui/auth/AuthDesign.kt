@@ -52,6 +52,7 @@ import dev.fishpi.mobile.R
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.kit.KitPageColumn
+import dev.fishpi.mobile.ui.kit.LocalGlobalWallpaper
 import dev.fishpi.mobile.ui.kit.KitRadius
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitSurface
@@ -62,17 +63,20 @@ import dev.fishpi.mobile.ui.kit.rememberReducedMotion
 @Composable
 internal fun AuthBackdrop(content: @Composable BoxScope.() -> Unit) {
     val colors = Kit.colors
+    val wallpaper = LocalGlobalWallpaper.current
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(colors.bg, lerp(colors.bg, colors.surface, 0.62f)))),
+            .then(if (wallpaper) Modifier else Modifier.background(Brush.verticalGradient(listOf(colors.bg, lerp(colors.bg, colors.surface, 0.62f))))),
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(560.dp)
-                .background(Brush.radialGradient(listOf(colors.accent.copy(alpha = 0.16f), Color.Transparent))),
-        )
+        if (!wallpaper) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(560.dp)
+                    .background(Brush.radialGradient(listOf(colors.accent.copy(alpha = 0.16f), Color.Transparent))),
+            )
+        }
         content()
     }
 }
@@ -86,7 +90,7 @@ internal fun AuthScaffold(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (plain) {
-        KitSurface(Modifier.fillMaxSize(), color = Kit.colors.bg, contentColor = Kit.colors.onBg) {
+        KitSurface(Modifier.fillMaxSize(), color = Kit.pageBackground, contentColor = Kit.colors.onBg) {
             KitPageColumn {
                 if (title != null) KitTopBar(title, back, brand = brand)
                 Column(

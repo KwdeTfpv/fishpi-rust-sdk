@@ -1,6 +1,7 @@
 package dev.fishpi.mobile.apphost
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -19,6 +20,7 @@ import dev.fishpi.mobile.storeThemeKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 internal class AppearanceHost(private val context: Context, private val store: SessionStore) {
     private val assets = SkinAssets(context)
@@ -34,7 +36,10 @@ internal class AppearanceHost(private val context: Context, private val store: S
     val designMode: Boolean get() = design
     val layouts = LayoutBindings(context)
     val roomImage: String? get() = wallpaper.ifBlank { if (design) "" else options.firstOrNull { it.key == skinKey }?.palette?.wallpaperImageUri.orEmpty() }.ifBlank { null }
+    val appImage: String? get() = appWallpaper.ifBlank { null }
     var wallpaper by mutableStateOf(store.getChatWallpaperUri())
+        private set
+    var appWallpaper by mutableStateOf(store.getAppWallpaperUri())
         private set
 
     fun select(next: String) {
@@ -51,8 +56,27 @@ internal class AppearanceHost(private val context: Context, private val store: S
     }
 
     fun changeWallpaper(uri: String) {
+        val previous = wallpaper
         wallpaper = uri
         store.saveChatWallpaperUri(uri)
+        if (previous != uri) removeLocalWallpaper(previous)
+    }
+
+    fun changeAppWallpaper(uri: String) {
+        val previous = appWallpaper
+        appWallpaper = uri
+        store.saveAppWallpaperUri(uri)
+        if (previous != uri) removeLocalWallpaper(previous)
+    }
+
+    private fun removeLocalWallpaper(uri: String) {
+        if (uri.isBlank()) return
+        val parsed = Uri.parse(uri)
+        if (parsed.scheme != "file") return
+        val path = parsed.path ?: return
+        val directory = runCatching { File(context.filesDir, "wallpapers").canonicalFile }.getOrNull() ?: return
+        val file = runCatching { File(path).canonicalFile }.getOrNull() ?: return
+        if (file.parentFile == directory) file.delete()
     }
 
     fun saveEdited(raw: String): Result<String> = runCatching {

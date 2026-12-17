@@ -174,7 +174,7 @@ private fun KitIconTileBody(
 
 @Composable
 internal fun KitBadge(text: String, tint: Color = Kit.colors.accent, filled: Boolean = false, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(minOf(Kit.sizes.selector, 8.dp))
     Box(
         modifier
             .clip(shape)
@@ -198,7 +198,7 @@ internal fun KitStatBadge(icon: ImageVector, text: String, contentLabel: String,
     val described = modifier.semantics { contentDescription = "$contentLabel $text" }
     Row(
         described
-            .clip(RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(minOf(Kit.sizes.selector, 999.dp)))
             .background(Kit.colors.soft)
             .padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -222,7 +222,7 @@ internal fun KitHairline(modifier: Modifier = Modifier, startIndent: Dp = 0.dp, 
 
 @Composable
 internal fun KitStatPill(label: String, value: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(minOf(Kit.sizes.selector, 16.dp))
     Column(
         modifier
             .fishPiPanel(
@@ -264,8 +264,9 @@ internal fun KitPage(
     contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val fill = if (background == Kit.colors.bg) Kit.pageBackground else background
     Box(
-        modifier.fillMaxSize().background(background).safeDrawingPadding(),
+        modifier.fillMaxSize().background(fill).safeDrawingPadding(),
         contentAlignment = contentAlignment,
         content = content,
     )

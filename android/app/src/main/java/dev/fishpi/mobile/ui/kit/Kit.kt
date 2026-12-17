@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -138,9 +137,11 @@ internal data class KitDimensions(
 
 private val LocalKitColors = staticCompositionLocalOf<KitColors> { error("KitTheme is missing") }
 private val LocalKitDimensions = staticCompositionLocalOf<KitDimensions> { error("KitTheme is missing") }
+internal val LocalGlobalWallpaper = staticCompositionLocalOf<Boolean> { false }
 
 internal object Kit {
     val colors: KitColors @Composable @ReadOnlyComposable get() = LocalKitColors.current
+    val pageBackground: Color @Composable @ReadOnlyComposable get() = if (LocalGlobalWallpaper.current) Color.Transparent else LocalKitColors.current.bg
     val sizes: KitDimensions @Composable @ReadOnlyComposable get() = LocalKitDimensions.current
 }
 
@@ -289,11 +290,10 @@ internal fun KitTopBar(
             actions()
         }
     }
-    val c = Kit.colors
     Column(
         Modifier
             .fillMaxWidth()
-            .background(c.bg),
+            .background(Kit.pageBackground),
     ) {
         row()
         KitHairline()
@@ -339,7 +339,7 @@ internal fun KitTextAction(
     modifier: Modifier = Modifier,
 ) {
     val c = Kit.colors
-    val shape = CircleShape
+    val shape = RoundedCornerShape(Kit.sizes.selector)
     val fill = if (enabled) c.soft else c.soft.copy(alpha = 0.35f)
     Box(
         modifier
@@ -389,7 +389,7 @@ internal fun KitSectionHeader(title: String, modifier: Modifier = Modifier, acti
             val count = actionLabel.filter { it.isDigit() }
             Row(
                     Modifier
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(Kit.sizes.selector))
                         .clickable(role = Role.Button, onClickLabel = actionLabel, onClick = onAction)
                         .minimumInteractiveComponentSize()
                         .padding(start = 8.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
@@ -424,7 +424,7 @@ internal fun KitActionRow(
             horizontalArrangement = Arrangement.spacedBy(KitSpacing.md),
         ) {
             if (icon != null) {
-                KitIconTile(icon, tint, size = 40.dp, shape = RoundedCornerShape(12.dp))
+                KitIconTile(icon, tint, size = 40.dp, shape = RoundedCornerShape(minOf(Kit.sizes.selector, 12.dp)))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (danger) tint else Kit.colors.text)
@@ -464,7 +464,7 @@ internal fun KitChip(label: String, selected: Boolean, onClick: () -> Unit, modi
             Modifier
                 .heightIn(min = 30.dp)
                 .fishPiPanel(
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(Kit.sizes.selector),
                     containerColor = fill,
                     borderColor = stroke,
                     borderWidth = Kit.sizes.border,
@@ -503,7 +503,7 @@ internal fun KitSwitchRow(
             horizontalArrangement = Arrangement.spacedBy(KitSpacing.md),
         ) {
             if (icon != null) {
-                KitIconTile(icon, Kit.colors.accent, size = 40.dp, shape = RoundedCornerShape(12.dp))
+                KitIconTile(icon, Kit.colors.accent, size = 40.dp, shape = RoundedCornerShape(minOf(Kit.sizes.selector, 12.dp)))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Kit.colors.text)
@@ -547,7 +547,7 @@ internal fun KitSelectRow(
             horizontalArrangement = Arrangement.spacedBy(KitSpacing.md),
         ) {
             if (icon != null) {
-                KitIconTile(icon, Kit.colors.accent, size = 40.dp, shape = RoundedCornerShape(12.dp))
+                KitIconTile(icon, Kit.colors.accent, size = 40.dp, shape = RoundedCornerShape(minOf(Kit.sizes.selector, 12.dp)))
             }
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = Kit.colors.text)
             Text(value, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.muted, maxLines = 1)
@@ -650,7 +650,7 @@ internal fun KitEmpty(title: String, detail: String? = null, actionLabel: String
 @Composable
 internal fun KitButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, prominent: Boolean = true) {
     val c = Kit.colors
-    val shape = CircleShape
+    val shape = RoundedCornerShape(Kit.sizes.selector)
     val fill = when {
         !enabled -> c.soft.copy(alpha = 0.5f)
         prominent -> c.accent
@@ -697,7 +697,7 @@ internal fun KitTab(selected: Boolean, action: Boolean, onClick: () -> Unit, mod
     val interaction = if (action) Modifier.clickable(interactionSource = pressSource, indication = null, role = Role.Button, onClick = onClick) else
         Modifier.selectable(selected = selected, interactionSource = pressSource, indication = null, role = Role.Tab, onClick = onClick)
     val ink = if (selected) Kit.colors.accent else Kit.colors.muted
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(minOf(Kit.sizes.selector, 16.dp))
     Box(
         modifier.then(interaction).heightIn(min = 62.dp).padding(horizontal = 2.dp),
         contentAlignment = Alignment.Center,

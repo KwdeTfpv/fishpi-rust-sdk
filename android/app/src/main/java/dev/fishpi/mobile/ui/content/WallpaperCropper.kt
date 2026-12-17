@@ -48,13 +48,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 
 private const val CropOutputWidth = 1200
 private const val CropDecodeCap = 2048
 private const val CropMaxZoom = 3f
 
+internal enum class WallpaperTarget(val fileNamePrefix: String, val editorTitle: String) {
+    Room("room-wallpaper", "调整聊天壁纸"),
+    App("app-wallpaper", "调整全局背景"),
+}
+
 @Composable
-internal fun WallpaperCropper(uri: Uri, onCancel: () -> Unit, onApply: (String) -> Unit) {
+internal fun WallpaperCropper(uri: Uri, target: WallpaperTarget, onCancel: () -> Unit, onApply: (String) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var source by remember(uri) { mutableStateOf<Bitmap?>(null) }
@@ -87,14 +93,14 @@ internal fun WallpaperCropper(uri: Uri, onCancel: () -> Unit, onApply: (String) 
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text("取消", Modifier.clickable(onClick = onCancel).padding(vertical = 4.dp), color = Color.White, style = MaterialTheme.typography.titleSmall)
-                Text("调整壁纸", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text(target.editorTitle, color = Color.White, style = MaterialTheme.typography.titleMedium)
                 Text(
                     if (saving) "处理中…" else "应用",
                     Modifier.clickable(enabled = bitmap != null && !saving) {
                         if (bitmap == null || scale <= 0f || frame.width <= 0f || saving) return@clickable
                         saving = true
                         scope.launch {
-                            val path = withContext(Dispatchers.IO) { runCatching { bake(context, bitmap, frame, scale, offset) }.getOrNull() }
+                            val path = withContext(Dispatchers.IO) { runCatching { bake(context, bitmap, frame, scale, offset, target) }.getOrNull() }
                             saving = false
                             if (path == null) failure = "无法生成壁纸" else onApply(path)
                         }
@@ -192,7 +198,7 @@ private fun drawCover(canvas: android.graphics.Canvas, source: Bitmap, width: In
     canvas.drawBitmap(source, null, RectF(left, top, left + drawWidth, top + drawHeight), paint)
 }
 
-private fun bake(context: Context, source: Bitmap, frame: Size, scale: Float, offset: Offset): String {
+private fun bake(context: Context, source: Bitmap, frame: Size, scale: Float, offset: Offset, target: WallpaperTarget): String {
     val width = CropOutputWidth
     val height = maxOf(1, (width * frame.height / frame.width).roundToInt())
     val ratio = width / frame.width
@@ -208,10 +214,10 @@ private fun bake(context: Context, source: Bitmap, frame: Size, scale: Float, of
     val top = (height - drawHeight) / 2f + offset.y * ratio
     canvas.drawBitmap(source, null, RectF(left, top, left + drawWidth, top + drawHeight), smooth)
     val directory = File(context.filesDir, "wallpapers").apply { mkdirs() }
-    val target = File(directory, "room-wallpaper.jpg")
-    target.outputStream().use { output.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+    val outputFile = File(directory, "${target.fileNamePrefix}-${UUID.randomUUID()}.jpg")
+    outputFile.outputStream().use { output.compress(Bitmap.CompressFormat.JPEG, 92, it) }
     output.recycle()
-    return Uri.fromFile(target).toString()
+    return Uri.fromFile(outputFile).toString()
 }
 
 private fun decodeBitmap(context: Context, uri: Uri): Bitmap {

@@ -1647,7 +1647,7 @@ private fun AdminArticleEditorPage(
     val canSave = !saving && title.isNotBlank() && content.isNotBlank() &&
         (!creating || authorName.isNotBlank())
     BackHandler(enabled = !saving) { onBack() }
-    Column(Modifier.fillMaxSize().background(Kit.colors.bg).statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(Kit.pageBackground).statusBarsPadding()) {
         KitTopBar(
             if (creating) "新增帖子" else "编辑帖子",
             onBack = { if (!saving) onBack() },

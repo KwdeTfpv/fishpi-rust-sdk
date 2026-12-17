@@ -138,6 +138,13 @@ class SessionStore(context: Context) {
         prefs.edit().putString(KEY_CHAT_WALLPAPER_URI, uri).apply()
     }
 
+    fun getAppWallpaperUri(): String =
+        prefs.getString(KEY_APP_WALLPAPER_URI, "").orEmpty()
+
+    fun saveAppWallpaperUri(uri: String) {
+        prefs.edit().putString(KEY_APP_WALLPAPER_URI, uri).apply()
+    }
+
     fun getHomeWorkSettings(): HomeWorkSettings {
         val raw = prefs.getString(KEY_HOME_WORK_SETTINGS, "").orEmpty()
         if (raw.isBlank()) {
@@ -253,6 +260,7 @@ class SessionStore(context: Context) {
         const val KEY_THEME_PRESET = "theme_preset"
         const val KEY_IMPORTED_THEMES = "imported_themes"
         const val KEY_CHAT_WALLPAPER_URI = "chat_wallpaper_uri"
+        const val KEY_APP_WALLPAPER_URI = "app_wallpaper_uri"
         const val KEY_HOME_WORK_SETTINGS = "home_work_settings"
         const val KEY_NOTIFICATION_PREFS = "notification_prefs"
         const val KEY_UPDATE_CHANNEL = "update_channel"

@@ -121,7 +121,7 @@ internal fun BagRoute(handle: Long, onBack: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
-            .background(Kit.colors.bg)
+            .background(Kit.pageBackground)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {

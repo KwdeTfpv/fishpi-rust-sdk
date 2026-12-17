@@ -131,7 +131,7 @@ internal fun RelationsRoute(
     Column(
         Modifier
             .fillMaxSize()
-            .background(Kit.colors.bg)
+            .background(Kit.pageBackground)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {

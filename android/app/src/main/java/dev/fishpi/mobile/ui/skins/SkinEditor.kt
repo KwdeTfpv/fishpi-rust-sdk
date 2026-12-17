@@ -221,7 +221,7 @@ private fun HeroCard(name: String, description: String, scheme: FishPiThemeColor
 
 @Composable
 private fun EditorBar(hint: String, actions: @Composable RowScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Kit.colors.bg)) {
+    Column(Modifier.fillMaxWidth().background(Kit.pageBackground)) {
         KitHairline()
         Text(
             hint,

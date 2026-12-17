@@ -1,6 +1,7 @@
 package dev.fishpi.mobile.compat.skins
 
 import dev.fishpi.mobile.ui.content.WallpaperCropper
+import dev.fishpi.mobile.ui.content.WallpaperTarget
 import android.net.Uri
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.ui.kit.KitSkeletonBlock
@@ -65,7 +66,9 @@ internal fun SkinLibraryRoute(appearance: AppearanceHost, onBack: () -> Unit, on
             finally { busy = false }
         }
     }
-    var cropWallpaper by remember { mutableStateOf<Uri?>(null) }
+    var cropSource by remember { mutableStateOf<Uri?>(null) }
+    var cropTarget by remember { mutableStateOf(WallpaperTarget.Room) }
+    var pickTarget by remember { mutableStateOf(WallpaperTarget.Room) }
     val wallpaper = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             busy = true
@@ -77,7 +80,8 @@ internal fun SkinLibraryRoute(appearance: AppearanceHost, onBack: () -> Unit, on
                     require(info.outWidth > 0 && info.outHeight > 0) { "无法读取这张图片，原壁纸未改变" }
                     resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                cropWallpaper = uri
+                cropTarget = pickTarget
+                cropSource = uri
             } catch (cancel: CancellationException) { throw cancel }
             catch (e: Exception) { FishPiNotifier.error(e.message ?: "无法使用该壁纸") }
             finally { busy = false }
@@ -88,11 +92,20 @@ internal fun SkinLibraryRoute(appearance: AppearanceHost, onBack: () -> Unit, on
     if (editing != null) { SkinEditor(editing, copy, appearance::saveEdited) { edit = null }; return }
     val showing = appearance.options.firstOrNull { it.key == preview }
     if (showing != null) { SkinDetails(showing) { preview = null }; return }
-    cropWallpaper?.let { uri ->
-        WallpaperCropper(uri, onCancel = { cropWallpaper = null }) { path ->
-            cropWallpaper = null
-            appearance.changeWallpaper(path)
-            FishPiNotifier.success("已设置聊天室个人壁纸")
+    cropSource?.let { uri ->
+        WallpaperCropper(uri, cropTarget, onCancel = { cropSource = null }) { path ->
+            val target = cropTarget
+            cropSource = null
+            when (target) {
+                WallpaperTarget.Room -> {
+                    appearance.changeWallpaper(path)
+                    FishPiNotifier.success("已设置聊天室个人壁纸")
+                }
+                WallpaperTarget.App -> {
+                    appearance.changeAppWallpaper(path)
+                    FishPiNotifier.success("已设置全局背景")
+                }
+            }
         }
         return
     }
@@ -135,8 +148,10 @@ internal fun SkinLibraryRoute(appearance: AppearanceHost, onBack: () -> Unit, on
                     selected = selected,
                     busy = busy,
                     onRestoreDesign = { appearance.useDesign(); FishPiNotifier.success("已恢复布局设计配色") },
-                    onPickWallpaper = { wallpaper.launch(arrayOf("image/*")) },
+                    onPickWallpaper = { pickTarget = WallpaperTarget.Room; wallpaper.launch(arrayOf("image/*")) },
                     onClearWallpaper = { appearance.changeWallpaper(""); FishPiNotifier.success("已恢复皮肤默认壁纸") },
+                    onPickApp = { pickTarget = WallpaperTarget.App; wallpaper.launch(arrayOf("image/*")) },
+                    onClearApp = { appearance.changeAppWallpaper(""); FishPiNotifier.success("已恢复全局主题背景") },
                 )
             }
             item("intake") {
@@ -197,6 +212,8 @@ private fun CurrentLookCard(
     onRestoreDesign: () -> Unit,
     onPickWallpaper: () -> Unit,
     onClearWallpaper: () -> Unit,
+    onPickApp: () -> Unit,
+    onClearApp: () -> Unit,
 ) {
     val wallpaperLabel = when {
         appearance.wallpaper.isNotBlank() -> "聊天室：使用个人壁纸"
@@ -225,6 +242,17 @@ private fun CurrentLookCard(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SkinPill("选择个人壁纸", onPickWallpaper, enabled = !busy)
                     if (appearance.wallpaper.isNotBlank()) SkinPill("恢复主题壁纸", onClearWallpaper, enabled = !busy)
+                }
+                KitHairline()
+                Text("全局背景", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Kit.colors.muted)
+                Text(
+                    if (appearance.appImage != null) "全局：使用个人背景" else "全局：使用主题背景",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Kit.colors.muted,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SkinPill("选择全局背景", onPickApp, enabled = !busy)
+                    if (appearance.appImage != null) SkinPill("恢复主题背景", onClearApp, enabled = !busy)
                 }
     }
 }

@@ -273,7 +273,8 @@ internal fun AccountHost(
         if (auth != null) {
             auth()
         } else {
-            SceneHost(appearance, entry.destination is Destination.Room) {
+            val backdrop = if (entry.destination is Destination.Room) SceneBackdrop.Room else SceneBackdrop.Global
+            SceneHost(appearance, backdrop) {
                 UpdateHost(store) { checkUpdate ->
                     LegacySurface(
                         owner = entry.key,

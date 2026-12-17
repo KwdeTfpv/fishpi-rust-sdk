@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import dev.fishpi.mobile.FishPiTheme
@@ -20,13 +22,18 @@ import dev.fishpi.mobile.ui.shell.HomeLayout
 import dev.fishpi.mobile.ui.shell.LocalHomeLayout
 import dev.fishpi.mobile.ui.shell.LocalSelectLayout
 
+internal enum class SceneBackdrop { Room, Global }
+
 @Composable
-internal fun SceneHost(appearance: AppearanceHost, room: Boolean, content: @Composable () -> Unit) {
+internal fun SceneHost(appearance: AppearanceHost, backdrop: SceneBackdrop, content: @Composable () -> Unit) {
     val bindings = appearance.layouts
     val c = bindings.layout == HomeLayout.C
+    val room = backdrop == SceneBackdrop.Room
+    val appImage = if (backdrop == SceneBackdrop.Global) appearance.appImage else null
     CompositionLocalProvider(
         LocalHomeLayout provides bindings.layout,
         LocalSelectLayout provides { bindings.choose(next = it) },
+        LocalGlobalWallpaper provides (appImage != null),
     ) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
@@ -39,7 +46,7 @@ internal fun SceneHost(appearance: AppearanceHost, room: Boolean, content: @Comp
                         Modifier
                             .fillMaxWidth()
                             .windowInsetsTopHeight(WindowInsets.statusBars)
-                            .background(Kit.colors.bg),
+                            .background(if (appImage != null) Color.Transparent else Kit.colors.bg),
                     )
                 }
                 if (room) {
@@ -47,6 +54,27 @@ internal fun SceneHost(appearance: AppearanceHost, room: Boolean, content: @Comp
                     appearance.roomImage?.let { image ->
                         AsyncImage(model = image, imageLoader = rememberFishPiImageLoader(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
+                }
+                if (appImage != null) {
+                    AsyncImage(
+                        model = appImage,
+                        imageLoader = rememberFishPiImageLoader(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    val of = Kit.colors.bg
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    of.copy(alpha = 0.62f),
+                                    of.copy(alpha = 0.28f),
+                                    of.copy(alpha = 0.68f),
+                                ),
+                            ),
+                        ),
+                    )
                 }
             }
             content()

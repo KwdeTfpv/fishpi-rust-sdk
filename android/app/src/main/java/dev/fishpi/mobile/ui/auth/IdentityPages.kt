@@ -42,7 +42,7 @@ internal val LocalIdentity = staticCompositionLocalOf<Identity> { error("缺少�
 
 @Composable
 internal fun IdentityFrame(title: String, back: (() -> Unit)?, busy: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    KitSurface(Modifier.fillMaxSize(), color = Kit.colors.bg, contentColor = Kit.colors.onBg) {
+    KitSurface(Modifier.fillMaxSize(), color = Kit.pageBackground, contentColor = Kit.colors.onBg) {
         KitPageColumn {
             if (back != null) KitTopBar(title, back)
             Column(
