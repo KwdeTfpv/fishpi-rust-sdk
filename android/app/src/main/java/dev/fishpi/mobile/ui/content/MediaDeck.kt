@@ -287,7 +287,7 @@ private fun Modifier.zoomable(
                     if (change.pressed) {
                         val delta = change.position - change.previousPosition
                         if (delta.getDistance() > viewConfiguration.touchSlop) moved = true
-                        if (!multi && !longPressed && !moved && canPan() && delta.getDistance() > 0f) {
+                        if (!longPressed && canPan() && delta.getDistance() > 0f) {
                             onTransform(1f, delta, change.position)
                             change.consume()
                         }
