@@ -36,17 +36,18 @@ fishpi.ui=(function(){
     var callbacks={};
     function call(action,args){return fishpi.call(action,args||{});}
     function page(container,title){
-        var nodes=[];
+        var nodes=[],headerActions=[];
         var api={
             id:'ui-'+Math.random().toString(36).slice(2),
             container:container,
             title:title||'插件',
             nodes:nodes,
-            open:function(){return call('ui.open',{id:this.id,container:this.container,title:this.title,nodes:this.nodes});},
+            open:function(){return call('ui.open',{id:this.id,container:this.container,title:this.title,nodes:this.nodes,actions:headerActions});},
             close:function(){return call('ui.close',{});},
             clear:function(){nodes.length=0;return call('ui.clear',{});},
-            update:function(){return call('ui.update',{id:this.id,container:this.container,title:this.title,nodes:this.nodes});},
+            update:function(){return call('ui.update',{id:this.id,container:this.container,title:this.title,nodes:this.nodes,actions:headerActions});},
             push:function(n){nodes.push(n);return this;},
+            headerAction:function(label,fn,opts){opts=opts||{};headerActions.push(bindAction({id:opts.id,label:label||'',icon:opts.icon||'',onClick:fn}));return this;},
             text:function(text,opts){opts=opts||{};return this.push(Object.assign({type:'text',text:String(text||'')},opts));},
             markdown:function(text,opts){return this.push(Object.assign({type:'markdown',text:String(text||'')},opts||{}));},
             image:function(url,opts){return this.push(Object.assign({type:'image',url:String(url||'')},opts||{}));},
@@ -70,7 +71,7 @@ fishpi.ui=(function(){
             empty:function(text){return this.push({type:'empty',text:text||'暂无内容'});},
             list:function(items){return this.push({type:'list',items:items||[]});},
             table:function(headers,rows){return this.push({type:'table',headers:headers||[],rows:rows||[]});},
-            stat:function(label,value,detail){return this.push({type:'stat',label:label,value:String(value||''),detail:detail||''});},
+            stat:function(label,value,detail,icon){return this.push({type:'stat',label:label,value:String(value||''),detail:detail||'',icon:icon||''});},
             userCard:function(opts){return this.push(Object.assign({type:'userCard'},opts||{}));},
             articleCard:function(opts){return this.push(Object.assign({type:'articleCard'},opts||{}));},
             actionBar:function(actions){return this.push({type:'actionBar',actions:(actions||[]).map(bindAction)});},

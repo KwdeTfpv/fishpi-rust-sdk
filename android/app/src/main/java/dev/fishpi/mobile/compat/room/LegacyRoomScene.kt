@@ -90,9 +90,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.size.Size
 import dev.fishpi.mobile.*
+import dev.fishpi.mobile.compat.content.safeWebSource
+import androidx.compose.ui.layout.ContentScale
 import dev.fishpi.mobile.shared.message.*
 import dev.fishpi.mobile.shared.message.ui.MessageActionGroup
 import dev.fishpi.mobile.shared.message.ui.MessageActionSpec
@@ -272,6 +275,7 @@ internal fun LegacyRoomScene(
                     pluginId = pluginId,
                     title = entries.firstOrNull { it.title.isNotBlank() }?.title?.trim()
                         ?: pluginId.substringAfterLast('/').ifBlank { "插件" },
+                    icon = entries.firstOrNull { it.icon.isNotBlank() }?.icon.orEmpty(),
                     entries = entries,
                 )
             }
@@ -1202,6 +1206,7 @@ private fun insertMentionDraft(current: String, cursor: Int, username: String): 
 private data class ChatPluginToolbarGroup(
     val pluginId: String,
     val title: String,
+    val icon: String = "",
     val entries: List<PluginToolbarEntry>,
 )
 
@@ -1363,6 +1368,7 @@ private fun PluginFloatingContent(
         ) {
             PluginFloatingChip(
                 text = selectedGroup.title,
+                icon = selectedGroup.icon,
                 selected = true,
                 onClick = { onSelectPlugin(selectedGroup) },
                 modifier = Modifier.weight(1f, fill = false),
@@ -1395,6 +1401,7 @@ private fun PluginFloatingContent(
                     val enabled = group.entries.any { entry -> entry.actions.any { it.enabled } }
                     PluginFloatingChip(
                         text = group.title,
+                        icon = group.icon,
                         enabled = enabled,
                         selected = false,
                         onClick = { onSelectPlugin(group) },
@@ -1404,6 +1411,7 @@ private fun PluginFloatingContent(
                 selectedActions.forEach { (entry, action) ->
                     PluginFloatingChip(
                         text = action.label,
+                        icon = action.icon,
                         enabled = action.enabled,
                         selected = false,
                         onClick = { onAction(entry, action) },
@@ -1422,6 +1430,7 @@ private fun PluginFloatingContent(
             selectedActions.forEach { (entry, action) ->
                 PluginFloatingChip(
                     text = action.label,
+                    icon = action.icon,
                     enabled = action.enabled,
                     selected = false,
                     onClick = { onAction(entry, action) },
@@ -1450,6 +1459,7 @@ private fun PluginFloatingChip(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    icon: String = "",
     enabled: Boolean = true,
     selected: Boolean = false,
 ) {
@@ -1465,18 +1475,11 @@ private fun PluginFloatingChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(5.dp)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        !enabled -> palette.weakText.copy(alpha = 0.30f)
-                        selected -> palette.accent
-                        else -> palette.accent.copy(alpha = 0.74f)
-                    }
-                ),
-        )
+        if (icon.isNotBlank()) {
+            PluginFloatingIcon(icon, enabled, selected)
+        } else {
+            PluginFloatingDot(enabled, selected)
+        }
         Text(
             text = text,
             color = when {
@@ -1490,6 +1493,58 @@ private fun PluginFloatingChip(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+@Composable
+private fun PluginFloatingIcon(icon: String, enabled: Boolean, selected: Boolean) {
+    val palette = LocalFishPiPalette.current
+    val source = remember(icon) {
+        if (icon.startsWith("http://") || icon.startsWith("https://")) safeWebSource(icon) else null
+    }
+    if (source != null) {
+        SubcomposeAsyncImage(
+            model = ImageRequest.Builder(LocalContext.current).data(source).size(Size(48, 48)).build(),
+            imageLoader = rememberFishPiImageLoader(),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(15.dp),
+            loading = {},
+            error = { PluginFloatingDot(enabled, selected) },
+        )
+        return
+    }
+    val symbol = icon.trim()
+    if (symbol.isNotEmpty()) {
+        Text(
+            text = symbol,
+            color = when {
+                !enabled -> palette.weakText.copy(alpha = 0.50f)
+                selected -> palette.accent
+                else -> palette.onSurface
+            },
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+        )
+    } else {
+        PluginFloatingDot(enabled, selected)
+    }
+}
+
+@Composable
+private fun PluginFloatingDot(enabled: Boolean, selected: Boolean) {
+    val palette = LocalFishPiPalette.current
+    Box(
+        modifier = Modifier
+            .size(5.dp)
+            .clip(CircleShape)
+            .background(
+                when {
+                    !enabled -> palette.weakText.copy(alpha = 0.30f)
+                    selected -> palette.accent
+                    else -> palette.accent.copy(alpha = 0.74f)
+                }
+            ),
+    )
 }
 
 private fun IntOffset.isUnsetPluginOffset(): Boolean =

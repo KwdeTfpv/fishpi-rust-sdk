@@ -15,9 +15,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import coil3.compose.SubcomposeAsyncImage
@@ -53,6 +55,44 @@ internal class DocumentRenderer(private val frame: Long, private val form: Plugi
     }
     @Composable private fun ScrollRow(content: @Composable RowScope.() -> Unit) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm), verticalAlignment = Alignment.CenterVertically, content = content)
+    }
+    @Composable private fun StatCard(n: PluginUiNode.Stat) {
+        val icon = pluginUiIcon(n.icon)
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = KitSpacing.xs),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (icon != null) Icon(icon, contentDescription = n.label, tint = Kit.colors.accent, modifier = Modifier.size(20.dp))
+            Text(n.label, color = Kit.colors.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            Text(n.value, color = Kit.colors.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Detail(n.detail)
+        }
+    }
+    @Composable private fun ActionBarNode(actions: List<PluginUiButton>) {
+        val tiles = actions.any { it.icon.isNotBlank() || it.detail.isNotBlank() }
+        if (!tiles) {
+            ScrollRow { actions.forEach { a -> KitButton(a.label, { action(a.actionId, a.id) }, enabled = a.enabled && a.actionId.isNotBlank()) } }
+            return
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+            actions.forEach { a ->
+                val icon = pluginUiIcon(a.icon)
+                val enabled = a.enabled && a.actionId.isNotBlank()
+                Column(
+                    Modifier.weight(1f)
+                        .clip(RoundedCornerShape(KitRadius.card))
+                        .clickable(enabled = enabled, role = Role.Button) { action(a.actionId, a.id) }
+                        .padding(vertical = KitSpacing.sm, horizontal = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (icon != null) Icon(icon, contentDescription = a.label, tint = if (enabled) Kit.colors.accent else Kit.colors.muted, modifier = Modifier.size(24.dp))
+                    Text(a.label, color = if (enabled) Kit.colors.text else Kit.colors.muted, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    if (a.detail.isNotBlank()) Text(a.detail, color = Kit.colors.muted, style = MaterialTheme.typography.labelSmall, maxLines = 2)
+                }
+            }
+        }
     }
     @Composable fun Node(n: PluginUiNode) { when(n) {
         is PluginUiNode.Text -> Styled(n.text, n.style)
@@ -117,12 +157,52 @@ internal class DocumentRenderer(private val frame: Long, private val form: Plugi
             val count = maxOf(n.headers.size, n.rows.maxOfOrNull { it.size } ?: 0)
             (listOfNotNull(n.headers.takeIf { it.isNotEmpty() }) + n.rows).forEachIndexed { i, row -> Row { repeat(count) { c -> Text(row.getOrNull(c).orEmpty(),Modifier.width(KitSpacing.touch * 3).padding(KitSpacing.sm),style = if (i == 0 && n.headers.isNotEmpty()) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium) } }; KitHairline() }
         } }
-        is PluginUiNode.Stat -> KitPanel { Detail(n.label); Text(n.value,style = MaterialTheme.typography.headlineMedium); Detail(n.detail) }
+        is PluginUiNode.Stat -> StatCard(n)
         is PluginUiNode.UserCard -> KitPanel(Modifier.fillMaxWidth().act(n.actionId,n.id)) { Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
             if (n.avatar.isNotBlank()) Picture(n.avatar,n.displayName,Modifier.size(KitSpacing.touch)); Column { Label(n.displayName.ifBlank { n.username }); Detail(n.username) } }; if (n.username.isNotBlank()) KitTextAction("查看用户", { user(n.username) }, compact = true) }
         is PluginUiNode.ArticleCard -> KitPanel(Modifier.fillMaxWidth().act(n.actionId,n.id)) { Label(n.title); Detail(n.preview); if (n.articleId.isNotBlank()) KitTextAction("查看帖子", { article(n.articleId) }, compact = true) }
-        is PluginUiNode.ActionBar -> ScrollRow { n.actions.forEach { a -> KitButton(a.label,{ action(a.actionId,a.id) },enabled = a.enabled && a.actionId.isNotBlank()) } }
+        is PluginUiNode.ActionBar -> ActionBarNode(n.actions)
         is PluginUiNode.Button -> KitButton(n.label,{ action(n.actionId,n.id) },enabled = n.enabled && n.actionId.isNotBlank())
     } }
-    @Composable private fun Columns(nodes: List<PluginUiNode>) { Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) { nodes.chunked(3).forEach { group -> Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) { group.forEach { key(it.id) { Box(Modifier.weight(1f)) { Node(it) } } } } } } }
+    @Composable private fun Columns(nodes: List<PluginUiNode>) {
+        val statRow = nodes.all { it is PluginUiNode.Stat }
+        val perRow = when {
+            !statRow -> 3
+            nodes.size <= 4 -> nodes.size
+            nodes.size % 4 == 0 -> 4
+            nodes.size <= 6 -> 3
+            else -> 4
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+            nodes.chunked(perRow.coerceAtLeast(1)).forEach { group ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+                    group.forEach { key(it.id) { Box(Modifier.weight(1f)) { Node(it) } } }
+                }
+            }
+        }
+    }
+}
+
+internal fun pluginUiIcon(name: String): ImageVector? = when (name) {
+    "food" -> KitIcons.CardGiftcard
+    "water" -> KitIcons.Air
+    "mood" -> KitIcons.SentimentSatisfied
+    "energy" -> KitIcons.Favorite
+    "xp" -> KitIcons.StarOutline
+    "friend" -> KitIcons.HandHeart
+    "coin" -> KitIcons.Payments
+    "item" -> KitIcons.Storefront
+    "clock" -> KitIcons.Clock
+    "pet" -> KitIcons.Person
+    "car" -> KitIcons.WorkOutline
+    "partner" -> KitIcons.Group
+    "cultivation" -> KitIcons.Palette
+    "heart" -> KitIcons.Favorite
+    "warning" -> KitIcons.WarningAmber
+    "play" -> KitIcons.EmojiEmotions
+    "rest" -> KitIcons.Clock
+    "wake" -> KitIcons.Clock
+    "refresh" -> KitIcons.Refresh
+    "close" -> KitIcons.Close
+    else -> null
 }

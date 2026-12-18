@@ -17,6 +17,7 @@ object PluginUiMapper {
             title = payload.optString("title").ifBlank { "插件" },
             container = container,
             nodes = nodes(payload.optJSONArray("nodes") ?: payload.optJSONArray("children")),
+            actions = buttons(payload.optJSONArray("actions")),
             open = payload.optBoolean("open", true),
             error = payload.optString("error").takeIf { it.isNotBlank() },
         )
@@ -116,7 +117,7 @@ object PluginUiMapper {
                 headers = strings(raw.optJSONArray("headers")),
                 rows = tableRows(raw.optJSONArray("rows")),
             )
-            "stat" -> PluginUiNode.Stat(id, raw.optString("label"), raw.optString("value"), raw.optString("detail"))
+            "stat" -> PluginUiNode.Stat(id, raw.optString("label"), raw.optString("value"), raw.optString("detail"), raw.optString("icon"))
             "userCard" -> PluginUiNode.UserCard(
                 id = id,
                 username = raw.optString("username"),
@@ -137,6 +138,8 @@ object PluginUiMapper {
                 label = raw.optString("label").ifBlank { raw.optString("text").ifBlank { "按钮" } },
                 actionId = raw.optString("actionId").ifBlank { id },
                 enabled = raw.optBoolean("enabled", true),
+                icon = raw.optString("icon"),
+                detail = raw.optString("detail"),
             )
             else -> PluginUiNode.Text(id, raw.optString("text", raw.optString("content", raw.toString())), raw.optString("style", "body"))
         }
@@ -179,7 +182,7 @@ object PluginUiMapper {
         }
     }
 
-    private fun buttons(array: JSONArray?): List<PluginUiButton> {
+    fun buttons(array: JSONArray?): List<PluginUiButton> {
         if (array == null) return emptyList()
         return (0 until array.length()).mapNotNull { index ->
             val raw = array.optJSONObject(index) ?: return@mapNotNull null
@@ -188,6 +191,8 @@ object PluginUiMapper {
                 label = raw.optString("label").ifBlank { raw.optString("text").ifBlank { "按钮" } },
                 actionId = raw.optString("actionId").ifBlank { raw.optString("id").ifBlank { "action-$index" } },
                 enabled = raw.optBoolean("enabled", true),
+                icon = raw.optString("icon"),
+                detail = raw.optString("detail"),
             )
         }
     }

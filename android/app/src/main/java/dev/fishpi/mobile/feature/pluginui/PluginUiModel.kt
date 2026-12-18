@@ -12,6 +12,7 @@ data class PluginUiDocument(
     val title: String,
     val container: PluginUiContainerType,
     val nodes: List<PluginUiNode> = emptyList(),
+    val actions: List<PluginUiButton> = emptyList(),
     val open: Boolean = false,
     val error: String? = null,
 )
@@ -130,6 +131,7 @@ sealed interface PluginUiNode {
         val label: String,
         val value: String,
         val detail: String = "",
+        val icon: String = "",
     ) : PluginUiNode
 
     data class UserCard(
@@ -158,6 +160,8 @@ sealed interface PluginUiNode {
         val label: String,
         val actionId: String,
         val enabled: Boolean = true,
+        val icon: String = "",
+        val detail: String = "",
     ) : PluginUiNode
 }
 
@@ -181,4 +185,6 @@ data class PluginUiButton(
     val label: String,
     val actionId: String,
     val enabled: Boolean = true,
+    val icon: String = "",
+    val detail: String = "",
 )

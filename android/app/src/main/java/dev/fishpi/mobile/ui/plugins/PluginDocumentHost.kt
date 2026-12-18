@@ -3,8 +3,9 @@ package dev.fishpi.mobile.ui.plugins
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import dev.fishpi.mobile.feature.pluginui.*
 import dev.fishpi.mobile.ui.components.FishPiFullScreenDialog
@@ -46,39 +48,50 @@ internal fun PluginDocumentHost(owner: String, onOpenUser: (String) -> Unit, onO
             val renderer = DocumentRenderer(token, state.form, controller, { navigate(it, onOpenUser) }, { navigate(it, onOpenArticle) })
             val page = document.container == PluginUiContainerType.Page
             val sheet = document.container == PluginUiContainerType.Sheet
+            val maxPanelHeight = (LocalConfiguration.current.screenHeightDp * 0.78f).dp
+            val fill = page || sheet
             val panel: @Composable () -> Unit = {
-                Column(Modifier.fillMaxSize()) {
-                    KitTopBar(document.title.ifBlank { document.pluginId }, close)
-                    LazyColumn(
-                        Modifier.fillMaxWidth().weight(1f),
-                        contentPadding = PaddingValues(Kit.sizes.page),
+                Column(if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+                    KitTopBar(document.title.ifBlank { document.pluginId }, actions = {
+                        document.actions.forEach { a ->
+                            pluginUiIcon(a.icon)?.let { icon ->
+                                KitIconAction(icon, a.label, { controller.dispatchFrame(token, PluginUiAction.TriggerAction(a.actionId, a.id)) }, enabled = a.enabled && a.actionId.isNotBlank())
+                            }
+                        }
+                        KitIconAction(KitIcons.Close, "关闭", close)
+                    })
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .then(if (fill) Modifier.weight(1f) else Modifier.heightIn(max = maxPanelHeight - KitSpacing.top))
+                            .verticalScroll(rememberScrollState())
+                            .padding(Kit.sizes.page),
                         verticalArrangement = Arrangement.spacedBy(Kit.sizes.item),
                     ) {
-                        document.error?.let { item { Text(it, color = Kit.colors.danger) } }
-                        if (error != null) item {
+                        document.error?.let { Text(it, color = Kit.colors.danger) }
+                        if (error != null) {
                             Text(error, color = Kit.colors.danger)
                             KitTextAction("关闭提示", { controller.dispatch(PluginUiAction.ClearError) }, compact = true)
                         }
-                        if (document.nodes.isEmpty() && document.error == null && error == null) item { KitEmpty("暂无插件内容") }
-                        document.nodes.forEachIndexed { i, node -> item("$i:${node.id}") { renderer.Node(node) } }
+                        if (document.nodes.isEmpty() && document.error == null && error == null) KitEmpty("暂无插件内容")
+                        document.nodes.forEachIndexed { i, node -> key("$i:${node.id}") { renderer.Node(node) } }
                     }
                 }
             }
-            FishPiFullScreenDialog(onDismissRequest = close) {
-                if (page) {
+            if (page) {
+                FishPiFullScreenDialog(onDismissRequest = close) {
                     KitSurface(Modifier.fillMaxSize().systemBarsPadding(), color = Kit.colors.bg, contentColor = Kit.colors.onBg) { panel() }
-                } else {
+                }
+            } else {
+                FishPiFullScreenDialog(onDismissRequest = close, background = Color.Transparent) {
                     Box(
                         modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)),
                         contentAlignment = if (sheet) Alignment.BottomCenter else Alignment.Center,
                     ) {
                         Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { close() } })
                         KitSurface(
-                            modifier = Modifier
-                                .fillMaxWidth(if (sheet) 1f else 0.92f)
-                                .fillMaxHeight(0.86f)
-                                .pointerInput(Unit) { detectTapGestures { } }
-                                .padding(if (sheet) 0.dp else 20.dp),
+                            modifier = (if (sheet) Modifier.fillMaxWidth().fillMaxHeight(0.86f) else Modifier.fillMaxWidth(0.92f).heightIn(max = maxPanelHeight))
+                                .pointerInput(Unit) { detectTapGestures { } },
                             shape = if (sheet) RoundedCornerShape(topStart = Kit.sizes.card, topEnd = Kit.sizes.card) else RoundedCornerShape(Kit.sizes.card),
                             color = Kit.colors.surface,
                             contentColor = Kit.colors.text,

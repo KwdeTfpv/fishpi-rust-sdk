@@ -92,7 +92,7 @@ internal class DocumentSession {
                 val frame = owned(action.pluginId, docId)
                 val doc = frame.doc
                 val nodes = p.optJSONArray("nodes") ?: p.optJSONArray("children")
-                bind(frame, doc.copy(title = p.optString("title").ifBlank { doc.title }, nodes = nodes?.let(PluginUiMapper::nodes) ?: doc.nodes, error = if (p.has("error")) p.optString("error").takeIf(String::isNotBlank) else doc.error))
+                bind(frame, doc.copy(title = p.optString("title").ifBlank { doc.title }, nodes = nodes?.let(PluginUiMapper::nodes) ?: doc.nodes, actions = p.optJSONArray("actions")?.let(PluginUiMapper::buttons) ?: doc.actions, error = if (p.has("error")) p.optString("error").takeIf(String::isNotBlank) else doc.error))
             }
             is PluginUiAction.Close -> {
                 val target = action.pluginId?.let { owned(it) } ?: checkNotNull(frames.lastOrNull()) { "文档已关闭" }

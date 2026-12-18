@@ -277,7 +277,7 @@ var FishPi = (function () {
         var actions = (entry.actions || []).map(function (action) {
             action = action || {};
             if (typeof action.onClick === 'function') handlers[String(action.id)] = action.onClick;
-            return { id: action.id, label: action.label, subtitle: action.subtitle, enabled: action.enabled !== false };
+            return { id: action.id, label: action.label, subtitle: action.subtitle, icon: action.icon, enabled: action.enabled !== false };
         });
         var unsubscribe = subscribe('toolbarAction', function (event) {
             if (!event || event.entryId !== entryId) return;
@@ -286,7 +286,7 @@ var FishPi = (function () {
         });
         var binding = { entryId: entryId, unsubscribe: unsubscribe };
         toolbarBindings.push(binding);
-        return call('toolbar.register', { id: entryId, title: entry.title, actions: actions }).then(function () {
+        return call('toolbar.register', { id: entryId, title: entry.title, icon: entry.icon, actions: actions }).then(function () {
             return {
                 id: entryId,
                 unregister: function () {

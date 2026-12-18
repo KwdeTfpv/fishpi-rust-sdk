@@ -39,8 +39,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 data class PluginInfo(val name: String, val version: String, val author: String, val scenes: List<String>, val fileName: String, val enabled: Boolean, val source: PluginSource = PluginSource.Unknown, val readable: Boolean = true, val permissions: List<String> = emptyList())
 enum class PluginSource { Store, Local, Unknown }
-data class PluginToolbarAction(val pluginId: String, val entryId: String, val id: String, val label: String, val subtitle: String = "", val enabled: Boolean = true)
-data class PluginToolbarEntry(val pluginId: String, val id: String, val title: String, val actions: List<PluginToolbarAction>)
+data class PluginToolbarAction(val pluginId: String, val entryId: String, val id: String, val label: String, val subtitle: String = "", val icon: String = "", val enabled: Boolean = true)
+data class PluginToolbarEntry(val pluginId: String, val id: String, val title: String, val icon: String = "", val actions: List<PluginToolbarAction>)
 data class PluginMenuAction(val pluginId: String, val id: String, val scene: String, val label: String, val enabled: Boolean = true)
 enum class PluginStatus { Disabled, Loading, Running, Error, Stopped }
 data class CallRecord(val method: String, val durationMs: Long, val ok: Boolean, val error: String?)
@@ -576,10 +576,10 @@ class PluginManager private constructor(private val context: Context) {
     private fun JSONObject.label(key: String) = getString(key).trim().also { require(it.length in 1..80) { "无效的插件入口名称" } }
     private fun registerToolbar(id: String, a: JSONObject): JSONObject {
         val entry = a.label("id"); val actions = a.getJSONArray("actions"); require(actions.length() >= 1) { "工具操作数量无效" }
-        val list = (0 until actions.length()).map { i -> actions.getJSONObject(i).let { PluginToolbarAction(id, entry, it.label("id"), it.label("label"), it.optString("subtitle").take(100), it.optBoolean("enabled", true)) } }
+        val list = (0 until actions.length()).map { i -> actions.getJSONObject(i).let { PluginToolbarAction(id, entry, it.label("id"), it.label("label"), it.optString("subtitle").take(100), it.optString("icon").take(200), it.optBoolean("enabled", true)) } }
         require(list.distinctBy { it.id }.size == list.size) { "工具操作 ID 重复" }
         val rest = toolbarEntries.filterNot { it.pluginId == id && it.id == entry }
-        toolbarEntries = rest + PluginToolbarEntry(id, entry, a.label("title"), list); return ok()
+        toolbarEntries = rest + PluginToolbarEntry(id, entry, a.label("title"), a.optString("icon").take(200), list); return ok()
     }
     internal fun pluginInfos(handle: Long): List<PluginInfo> = files.infos(bound(handle))
     internal fun enable(handle: Long, name: String) {
