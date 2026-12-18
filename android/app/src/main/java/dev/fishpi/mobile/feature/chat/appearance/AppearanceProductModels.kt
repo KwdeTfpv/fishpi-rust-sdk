@@ -29,7 +29,7 @@ internal fun buildAppearanceProductCards(kind: AppearanceProductKind, shop: Appe
         val variants: List<AppearanceShopItem?> = if (matches.isEmpty()) listOf(null) else matches
         variants.map { sku ->
             val item = published[id]; val option = local.find { it.id == id }
-            val supported = (sku == null || sku.version == 1L) && (if (bubble) item != null || ChatAppearanceSupport.supportsBubble(id) else ChatAppearanceSupport.supportsFrame(id))
+            val supported = (sku == null || sku.version == 1L) && (if (bubble) ChatAppearanceSupport.supportsBubble(id, item?.style) else ChatAppearanceSupport.supportsFrame(id))
             val expiry = sku?.let { shop.inventory?.expiry(it.id) }
             val now = shop.inventory?.serverNow
             val owned = expiry != null && now != null && expiry > now

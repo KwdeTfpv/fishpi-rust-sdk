@@ -201,7 +201,7 @@ internal fun AccountHost(
     val home = remember(homeScope) { HomeController(application, session.handle, session.user.displayName, 0L, scope = homeScope) }
     val feed = remember(session.handle) { FeedController(application, session.handle, session.user.userName) }
     val chat = remember(session.handle) {
-        ChatController(application, session.handle, session.user.userId, session.user.userName, session.user.userAvatarUrl, session.user.canRevokeOthers)
+        ChatController(application, session.handle, session.user.userId, session.user.userName, session.user.userAvatarUrl, session.user.canRevokeOthers, session.user.userNickname)
     }
     val chatState by chat.state.collectAsStateWithLifecycle()
     val chatMessages by chat.legacyMessages.collectAsStateWithLifecycle()

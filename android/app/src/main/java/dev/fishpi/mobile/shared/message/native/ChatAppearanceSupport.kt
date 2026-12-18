@@ -36,7 +36,26 @@ internal object ChatAppearanceSupport {
         NightSakura,
     )
 
+    private val renderedBubbles: Set<String> = setOf(
+        "classic",
+        "paipai-orange",
+        "fishpond-blue",
+        "candy",
+        "sea-soda",
+        "sunset-letter",
+        "star-route",
+        SakuraLetter,
+        SakuraMoon,
+        NightSakura,
+    )
+
     fun supportsBubble(id: String?): Boolean = id != null && id in bubbles
+
+    fun supportsBubble(id: String?, style: String?): Boolean {
+        if (id == null) return false
+        val effective = style?.takeIf { it.isNotBlank() } ?: ChatBubbleStylePresets.json(id)
+        return ChatBubbleStyle.decode(effective) != null || id in renderedBubbles
+    }
 
     fun supportsFrame(id: String?): Boolean = id != null && id in frames
 

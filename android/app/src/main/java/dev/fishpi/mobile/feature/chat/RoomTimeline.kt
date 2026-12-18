@@ -45,6 +45,14 @@ internal class RoomTimeline(
     private val removed = mutableSetOf<String>()
     private class Extra(val row: ChatRoomMessage, val after: String?)
     private val extras = mutableListOf<Extra>()
+    private class Echo(val localId: String, val message: ChatRoomMessage, var boundId: String? = null)
+    private val echoes = mutableListOf<Echo>()
+    @Volatile
+    private var echoKeyMap: Map<String, String> = emptyMap()
+    @Volatile
+    private var boundEchoIds: Set<String> = emptySet()
+    private var echoSequence = 0L
+    val echoKeys: Map<String, String> get() = echoKeyMap
     private var page = emptyMap<String, ChatRoomMessage>()
     private fun note(id: String, patch: RoomPatch) { for (j in inFlight) j.patches.getOrPut(id) { mutableListOf() }.add(patch) }
     private fun publish(trim: Boolean = false) {
@@ -53,28 +61,69 @@ internal class RoomTimeline(
             list = list.takeLast(440); page = list.associateBy { it.oId }; before = list.first().oId
             state.update { it.copy(hasMoreHistory = true) }
         }
-        if (extras.isEmpty()) { rows.value = list; render(); return }
-        val known = list.mapTo(HashSet(list.size)) { it.oId }
-        val after = HashMap<String, MutableList<ChatRoomMessage>>()
-        val orphan = ArrayList<ChatRoomMessage>()
-        for (extra in extras) {
-            val at = extraMillis(extra.row)
-            if (at != null) {
-                if (list.isEmpty()) { orphan += extra.row; continue }
-                val first = list.first().oId.toLongOrNull()
-                if (first != null && at < first) continue
-                val anchor = list.lastOrNull { message -> message.oId.toLongOrNull()?.let { it <= at } == true }?.oId
+        val merged: List<ChatRoomMessage> = if (extras.isEmpty()) list else {
+            val known = list.mapTo(HashSet(list.size)) { it.oId }
+            val after = HashMap<String, MutableList<ChatRoomMessage>>()
+            val orphan = ArrayList<ChatRoomMessage>()
+            for (extra in extras) {
+                val at = extraMillis(extra.row)
+                if (at != null) {
+                    if (list.isEmpty()) { orphan += extra.row; continue }
+                    val first = list.first().oId.toLongOrNull()
+                    if (first != null && at < first) continue
+                    val anchor = list.lastOrNull { message -> message.oId.toLongOrNull()?.let { it <= at } == true }?.oId
+                    if (anchor == null) orphan += extra.row else after.getOrPut(anchor) { mutableListOf() } += extra.row
+                    continue
+                }
+                val anchor = extra.after?.takeIf(known::contains)
                 if (anchor == null) orphan += extra.row else after.getOrPut(anchor) { mutableListOf() } += extra.row
-                continue
             }
-            val anchor = extra.after?.takeIf(known::contains)
-            if (anchor == null) orphan += extra.row else after.getOrPut(anchor) { mutableListOf() } += extra.row
+            val out = ArrayList<ChatRoomMessage>(list.size + extras.size)
+            for (row in list) { out += row; after[row.oId]?.let(out::addAll) }
+            out += orphan
+            out
         }
-        val merged = ArrayList<ChatRoomMessage>(list.size + extras.size)
-        for (row in list) { merged += row; after[row.oId]?.let(merged::addAll) }
-        merged += orphan
-        rows.value = merged; render()
+        val iterator = echoes.iterator()
+        while (iterator.hasNext()) {
+            val echo = iterator.next()
+            val bound = echo.boundId ?: continue
+            if (bound in page || bound in removed) {
+                iterator.remove()
+                echoKeyMap = echoKeyMap - echo.localId
+            }
+        }
+        val visible = if (context || echoes.isEmpty()) merged else merged + echoes.map { it.message }
+        val live = echoes.mapTo(HashSet(echoes.size)) { it.localId }
+        boundEchoIds = echoes.mapNotNullTo(HashSet()) { it.boundId }
+        echoKeyMap = echoKeyMap.filterKeys { it in page || it in live || it in boundEchoIds }
+        rows.value = visible
+        render()
     }
+    fun echo(message: ChatRoomMessage): String {
+        val localId = "echo:${++echoSequence}"
+        echoes += Echo(localId, message.copy(oId = localId))
+        echoKeyMap = echoKeyMap + (localId to localId)
+        publish()
+        return localId
+    }
+    fun bindEcho(localId: String, realId: String) {
+        val echo = echoes.firstOrNull { it.localId == localId } ?: return
+        if (echo.boundId == realId) return
+        echo.boundId?.let { previous -> echoKeyMap = echoKeyMap - previous }
+        echo.boundId = realId
+        echoKeyMap = echoKeyMap + (realId to localId)
+        publish()
+    }
+    fun dropEcho(localId: String) {
+        val echo = echoes.firstOrNull { it.localId == localId } ?: return
+        echoes.remove(echo)
+        val bound = echo.boundId
+        if (bound == null || bound !in page) {
+            echoKeyMap = echoKeyMap.filterKeys { key -> key != localId && key != bound }
+        }
+        publish()
+    }
+    fun hasBoundEcho(id: String): Boolean = id in boundEchoIds
     private fun extraMillis(row: ChatRoomMessage): Long? {
         val raw = row.time.toLongOrNull() ?: return null
         return if (raw in 1L..999_999_999_999L) raw * 1_000L else raw

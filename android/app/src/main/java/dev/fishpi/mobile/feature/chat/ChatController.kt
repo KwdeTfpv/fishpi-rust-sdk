@@ -58,6 +58,7 @@ internal class ChatController(
     private val currentUsername: String,
     private val selfAvatarUrl: String,
     private val canRevokeOthers: Boolean = false,
+    private val selfNickname: String = "",
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : UiController<ChatState, ChatAction> {
     private val rawMessages = MutableStateFlow<List<ChatRoomMessage>>(emptyList())
@@ -80,6 +81,14 @@ internal class ChatController(
     @Volatile
     private var lastCreatedId = ""
     private var followMessageId: String? = null
+    private class PendingEcho(val localId: String, val sentContent: String, val displayContent: String) {
+        var boundId: String? = null
+    }
+    @Volatile
+    private var selfAppearance: ChatAppearanceSnapshot? = null
+    @Volatile
+    private var publishedBubbles: Map<String, PublishedBubble> = emptyMap()
+    private var pendingEcho: PendingEcho? = null
     private val _renderModel = MutableStateFlow(ChatRenderModel())
     val renderModel: StateFlow<ChatRenderModel> = _renderModel.asStateFlow()
 
@@ -126,6 +135,10 @@ internal class ChatController(
                 }
             }
         }
+        scope.launch {
+            attempt { appearanceRepository.equipped() }.onSuccess { selfAppearance = it }
+            attempt { appearanceRepository.bubbles() }.onSuccess { publishedBubbles = it.associateBy { bubble -> bubble.id } }
+        }
     }
 
     fun setChatFilters(filters: ChatFilterConfig) {
@@ -136,7 +149,7 @@ internal class ChatController(
 
     private fun refreshRenderModel() {
         scheduleRenderModel { filters ->
-            renderReducer.recompute(rawMessages.value, filters, emptySet(), emptyMap())
+            renderReducer.recompute(rawMessages.value, filters, emptySet(), timeline.echoKeys)
         }
     }
 
@@ -166,7 +179,7 @@ internal class ChatController(
                 }
             }
             model.blockedMessages.any(matched) -> followMessageId = null
-            rawMessages.value.none { it.oId == pending } -> followMessageId = null
+            rawMessages.value.none { it.oId == pending } && !timeline.hasBoundEcho(pending) -> followMessageId = null
         }
     }
 
@@ -321,6 +334,13 @@ internal class ChatController(
                 val newer = event.created && (id.length > lastCreatedId.length || id.length == lastCreatedId.length && id > lastCreatedId)
                 if (newer) lastCreatedId = id
                 val visible = newer && !m.unavailable && config.isRoomVisible() && !config.shouldBlockMessage(m)
+                val pending = pendingEcho
+                if (event.created && newer && pending != null && pending.boundId == null &&
+                    (m.authorId == userId || m.userName.equals(currentUsername, ignoreCase = true)) &&
+                    (m.content == pending.sentContent || m.content == pending.displayContent)) {
+                    pending.boundId = m.oId
+                    timeline.bindEcho(pending.localId, m.oId)
+                }
                 if (visible && !config.shouldFollowBottom().not() && (m.authorId == userId || config.shouldFollowBottom())) followMessageId = m.oId
                 timeline.event(m, event.created)
                 if (visible && !config.shouldFollowBottom() && m.authorId != userId) {
@@ -723,16 +743,47 @@ internal class ChatController(
         if (content.isBlank() && draft.quote == null && !refs.hasSendableAttachment) return
         _legacyComposerState.update { it.copy(isSending = true) }
         scope.launch {
+            var echo: PendingEcho? = null
             try {
                 uploadQueue.awaitSettled(sessionHandle, refs.pendingUploadIds)
                 val settled = refs.syncFrom(uploadQueue.uploads(sessionHandle).value)
                 require(settled.items.none { it.referenced && it.status != AttachmentUpload.Status.Done }) { "请先处理上传失败的附件" }
+                val sentContent = settled.resolve(content)
+                val displayContent = draft.quote?.appendTo(sentContent) ?: sentContent
+                val localId = timeline.echo(
+                    ChatRoomMessage(
+                        oId = "",
+                        userName = currentUsername,
+                        userNickname = selfNickname,
+                        userAvatarURL = selfAvatarUrl,
+                        content = displayContent,
+                        time = System.currentTimeMillis().toString(),
+                        client = AppClientTag,
+                        appearance = echoAppearance(),
+                        authorId = userId,
+                    ),
+                )
+                val created = PendingEcho(localId, sentContent, displayContent)
+                pendingEcho = created
+                echo = created
+                followMessageId = localId
+                refreshRenderModel()
                 writes.start(
                     "发送消息",
                     RoomMessagesNative::prepareMessage,
-                    roomBody("content" to settled.resolve(content), "replyTo" to draft.quote?.messageId, "client" to AppClientTag),
+                    roomBody("content" to sentContent, "replyTo" to draft.quote?.messageId, "client" to AppClientTag),
                     true,
                 ) { receipt ->
+                    val id = receipt?.optString("id")?.takeIf { it.isNotBlank() }
+                    if (pendingEcho === created) {
+                        if (id == null) {
+                            timeline.dropEcho(created.localId)
+                            if (followMessageId == created.localId) followMessageId = null
+                        } else {
+                            timeline.bindEcho(created.localId, id)
+                        }
+                        pendingEcho = null
+                    }
                     _legacyComposerState.update { now ->
                         if (receipt != null && now.input == draft.input && now.quote == draft.quote && now.attachments.allUploadIds == refs.allUploadIds) {
                             uploadQueue.remove(sessionHandle, refs.allUploadIds)
@@ -741,18 +792,25 @@ internal class ChatController(
                             now.copy(isSending = false)
                         }
                     }
-                    receipt?.getString("id")?.let {
-                        followMessageId = it
-                        reconcileReceipt(it)
+                    if (id != null) {
+                        if (_renderModel.value.visibleMessages.none { it.oId == id }) followMessageId = id
+                        reconcileReceipt(id)
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                echo?.let { if (pendingEcho === it) { timeline.dropEcho(it.localId); pendingEcho = null } }
                 _legacyComposerState.update { it.copy(isSending = false) }
                 setError(e.roomReason())
             }
         }
+    }
+
+    private fun echoAppearance(): ChatAppearanceSnapshot {
+        val base = _state.value.chatAppearance.current ?: selfAppearance ?: ChatAppearanceSnapshot()
+        val published = publishedBubbles[base.bubbleId] ?: return base
+        return base.copy(bubbleRevision = published.revision, bubbleStyleJson = published.style)
     }
 
     private fun openBarragerComposer() {
@@ -988,6 +1046,7 @@ internal class ChatController(
         scope.launch {
             try {
                 val snapshot = appearanceRepository.equipped()
+                selfAppearance = snapshot
                 _state.update {
                     it.copy(
                         chatAppearance = it.chatAppearance.copy(
@@ -997,6 +1056,7 @@ internal class ChatController(
                         ).withPhase(ChatAppearancePhase.Editing, null),
                     )
                 }
+                attempt { appearanceRepository.bubbles() }.onSuccess { list -> publishedBubbles = list.associateBy { bubble -> bubble.id } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1034,6 +1094,7 @@ internal class ChatController(
                 appearanceRepository.equip(bubble, frame)
                 _state.update { it.copy(chatAppearance = it.chatAppearance.withPhase(ChatAppearancePhase.Verifying, null)) }
                 val actual = appearanceRepository.equipped()
+                selfAppearance = actual
                 if (actual.bubbleId == bubble && actual.frameId == frame) {
                     _state.update {
                         it.copy(
@@ -1061,6 +1122,7 @@ internal class ChatController(
         scope.launch {
             val items = attempt { appearanceRepository.catalog() }
             val bubbles = attempt { appearanceRepository.bubbles() }
+            bubbles.onSuccess { list -> publishedBubbles = list.associateBy { bubble -> bubble.id } }
             val inventory = attempt { appearanceRepository.inventory() }
             val membership = attempt { appearanceRepository.membership() }
             val journal = attempt { appearanceRepository.pending() }
