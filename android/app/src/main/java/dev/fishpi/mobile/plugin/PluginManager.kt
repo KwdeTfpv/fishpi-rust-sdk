@@ -603,6 +603,13 @@ class PluginManager private constructor(private val context: Context) {
         states[name] = PluginRuntimeState()
         reload()
     }
+    internal suspend fun importLocal(handle: Long, name: String, script: String, source: PluginSource) = withContext(Dispatchers.Main.immediate) {
+        val owner = bound(handle); stop(name)
+        requireNotNull(PluginHeaderParser.parse(script)) { "缺少有效的 FishPiPlugin 元信息" }.checkCapabilities()
+        files.install(owner, name, script, source)
+        states[name] = PluginRuntimeState()
+        reload()
+    }
     internal suspend fun installStore(handle: Long, name: String, code: String) = install(handle, storePluginFileName(name), code, PluginSource.Store)
     fun storePluginFileName(preferredName: String): String {
         val stem = preferredName.removeSuffix(".js").replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_', '.', '-').take(90).ifBlank { "store-plugin" }; return "$stem.js"

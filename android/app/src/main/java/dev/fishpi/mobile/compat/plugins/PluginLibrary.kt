@@ -14,7 +14,44 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
 internal data class LibraryFile(val name: String, val code: String, val title: String)
-internal data class LibraryEntry(val file: String, val title: String, val author: String, val version: String, val scenes: List<String>, val origin: String, val enabled: Boolean, val readable: Boolean, val status: String, val errors: List<String>, val calls: List<String>, val lastEvent: Long, val permissionLabels: List<String>)
+
+internal enum class LibraryStatus(val label: String) {
+    Running("运行中"),
+    Waiting("已启用，待进入场景"),
+    Disabled("未启用"),
+    Loading("启动中"),
+    Error("运行出错"),
+    Stopped("已停止"),
+    Broken("文件损坏"),
+}
+
+internal data class LibraryCall(val method: String, val durationMs: Long, val ok: Boolean, val error: String?)
+
+internal data class LibraryEntry(
+    val file: String,
+    val title: String,
+    val author: String,
+    val version: String,
+    val scenes: List<String>,
+    val origin: String,
+    val enabled: Boolean,
+    val readable: Boolean,
+    val status: LibraryStatus,
+    val errors: List<String>,
+    val calls: List<LibraryCall>,
+    val lastEvent: Long,
+    val permissionLabels: List<String>,
+)
+
+internal fun sceneLabel(scene: String): String = when (scene) {
+    "article" -> "文章"
+    "chatRoom" -> "聊天室"
+    "privateChat" -> "私聊"
+    "global" -> "全局"
+    else -> scene
+}
+
+internal fun permissionLabel(raw: String): String = PluginCatalog.permissions[raw] ?: raw
 
 internal class PluginLibrary(private val context: Context, private val handle: Long) {
     private val engine = PluginManager.get()
@@ -23,8 +60,30 @@ internal class PluginLibrary(private val context: Context, private val handle: L
         engine.pluginInfos(handle).sortedBy { it.name.lowercase() }.map { info ->
             val state = engine.runtimeState(handle, info.fileName)
             val origin = when (info.source) { PluginSource.Store -> "扩展集市"; PluginSource.Local -> "本地文件"; PluginSource.Unknown -> "未知来源" }
-            val status = when (state.status) { PluginStatus.Error -> "运行出错"; PluginStatus.Disabled -> if (info.enabled) "已启用，等待进入适用场景" else "未启用"; PluginStatus.Loading -> "启动中"; PluginStatus.Stopped -> "已停止"; PluginStatus.Running -> "运行中" }
-            LibraryEntry(info.fileName, info.name, info.author, info.version, info.scenes, origin, info.enabled, info.readable, if (info.readable) status else "文件损坏或缺少元信息", state.errors.toList(), state.recentCalls.map { "${it.method} · ${it.durationMs} ms · ${if (it.ok) "成功" else (it.error ?: "失败")}" }, state.lastEventAt, info.permissions.map { PluginCatalog.permissions[it] ?: it })
+            val status = when {
+                !info.readable -> LibraryStatus.Broken
+                state.status == PluginStatus.Error -> LibraryStatus.Error
+                state.status == PluginStatus.Loading -> LibraryStatus.Loading
+                state.status == PluginStatus.Stopped -> LibraryStatus.Stopped
+                state.status == PluginStatus.Running -> LibraryStatus.Running
+                info.enabled -> LibraryStatus.Waiting
+                else -> LibraryStatus.Disabled
+            }
+            LibraryEntry(
+                file = info.fileName,
+                title = info.name,
+                author = info.author,
+                version = info.version,
+                scenes = info.scenes,
+                origin = origin,
+                enabled = info.enabled,
+                readable = info.readable,
+                status = status,
+                errors = state.errors.toList(),
+                calls = state.recentCalls.map { LibraryCall(it.method, it.durationMs, it.ok, it.error) },
+                lastEvent = state.lastEventAt,
+                permissionLabels = info.permissions.map(::permissionLabel),
+            )
         }
     }
 
@@ -41,13 +100,16 @@ internal class PluginLibrary(private val context: Context, private val handle: L
             out.toString("UTF-8")
         }
         val header = requireNotNull(PluginHeaderParser.parse(code)) { "缺少有效的 FishPiPlugin 元信息" }
+        header.checkCapabilities()
         val label = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         val stem = (label ?: header.name).replace(Regex("(?i)\\.js$"), "").replace(Regex("[^\\p{L}\\p{N}._-]"), "_").trim('.', '_', '-').take(90).ifEmpty { "plugin" }
         LibraryFile("$stem.js", code, header.name)
     }
 
-    suspend fun install(name: String, code: String) = engine.install(handle, name, code, PluginSource.Local)
+    suspend fun install(name: String, code: String) = engine.importLocal(handle, name, code, PluginSource.Local)
     suspend fun source(name: String) = withContext(Dispatchers.IO) { engine.source(handle, name) }
+    fun permissionsOf(code: String): List<String>? =
+        PluginHeaderParser.parse(code)?.also { it.checkCapabilities() }?.permissions?.map(::permissionLabel)
     fun enable(name: String) = engine.enable(handle, name)
     fun disable(name: String) = engine.disable(handle, name)
     fun remove(name: String) = engine.uninstall(handle, name)
