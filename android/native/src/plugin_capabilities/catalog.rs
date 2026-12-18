@@ -130,6 +130,7 @@ pub(crate) const CAPABILITIES: &[Capability] = &[
     Capability { name: "ui.streamEnd", permission: "", route: Route::Host },
     Capability { name: "ui.streamPush", permission: "", route: Route::Host },
     Capability { name: "ui.update", permission: "", route: Route::Host },
+    Capability { name: "v3.request", permission: "v3.request", route: Route::Host },
 ];
 
 pub(crate) const PERMISSIONS: &[(&str, &str)] = &[
@@ -150,6 +151,7 @@ pub(crate) const PERMISSIONS: &[(&str, &str)] = &[
     ("profession.ranking.read", "读取本账号可见的职业排行榜"),
     ("profession.records.read", "读取本账号职业经验记录（动作、时间和经验变化）"),
     ("room.message.read", "读取前台聊天室新到的公开文字，以及你选中的公开消息"),
+    ("v3.request", "使用当前账号的登录态调用摸鱼派 V3 接口"),
 ];
 
 pub(crate) fn find(name: &str) -> Option<&'static Capability> {

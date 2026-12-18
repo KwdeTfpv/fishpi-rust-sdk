@@ -350,6 +350,7 @@ class PluginManager private constructor(private val context: Context) {
                     "chat.setClientType" -> { a.only("client", "version"); sb.clientConfig = setClientType(a); ok() }
                     "chat.clearClientType" -> { sb.clientConfig = null; ok() }
                     "http.request" -> httpRequest(sb, a)
+                    "v3.request" -> withContext(Dispatchers.IO) { PluginV3Request.execute(sb.owner.handle, a) }
                     "http.stream.start" -> httpStreamStart(sb, a)
                     "http.stream.abort" -> { a.only("streamId"); abortStream(sb, a.getString("streamId").trim()); ok() }
                     "transferPoint" -> withContext(Dispatchers.IO) { transferPoint(sb, a) }

@@ -214,6 +214,24 @@ var FishPi = (function () {
         abortStream: function (streamId) { return call('http.stream.abort', { streamId: String(streamId) }); }
     };
 
+    function v3Request(opts) {
+        return raw('v3.request', pick(opts, ['path', 'method', 'body', 'idempotencyKey', 'timeoutMs'])).then(function (response) {
+            if (response && typeof response.status === 'number' && typeof response.body === 'string') {
+                return { ok: response.ok !== false, status: response.status, body: response.body };
+            }
+            if (!response || response.ok !== true) throw failure('v3.request', response);
+            return { ok: true, status: response.status, body: response.body || '' };
+        });
+    }
+    var v3 = {
+        request: v3Request,
+        get: function (path, opts) { return v3Request(Object.assign({ method: 'GET' }, opts || {}, { path: path })); },
+        post: function (path, body, opts) { return v3Request(Object.assign({ method: 'POST', body: body }, opts || {}, { path: path })); },
+        put: function (path, body, opts) { return v3Request(Object.assign({ method: 'PUT', body: body }, opts || {}, { path: path })); },
+        patch: function (path, body, opts) { return v3Request(Object.assign({ method: 'PATCH', body: body }, opts || {}, { path: path })); },
+        delete: function (path, body, opts) { return v3Request(Object.assign({ method: 'DELETE', body: body }, opts || {}, { path: path })); }
+    };
+
     var storage = {
         get: function (key, fallback) {
             return raw('storage.get', { key: String(key) }).then(function (response) {
@@ -396,6 +414,7 @@ var FishPi = (function () {
         privateChat: privateChat,
         points: points,
         http: http,
+        v3: v3,
         storage: storage,
         ui: ui,
         toolbar: toolbar,
