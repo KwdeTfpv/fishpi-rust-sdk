@@ -1,9 +1,16 @@
 package dev.fishpi.mobile.apphost
 
 import dev.fishpi.mobile.ui.kit.KitSurface
+import dev.fishpi.mobile.data.account.AccountFailure
+import dev.fishpi.mobile.data.account.AccountNative
+import dev.fishpi.mobile.data.account.accountData
 import dev.fishpi.mobile.data.account.accountWebsiteCookies
+import dev.fishpi.mobile.data.account.accountWebsiteRefresh
 import dev.fishpi.mobile.platform.WebCookie
+import dev.fishpi.mobile.platform.WebsiteAuthBridge
 import dev.fishpi.mobile.platform.WebsiteCookies
+import dev.fishpi.mobile.platform.WebsiteLogoutOutcome
+import dev.fishpi.mobile.platform.WebsiteRefreshOutcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -132,11 +139,56 @@ internal fun AccountHost(
     val noticeState by notice.state.collectAsStateWithLifecycle()
     val noticeUnread = noticeState.unread
     DisposableEffect(notice) { onDispose { notice.close() } }
+    DisposableEffect(session.handle) {
+        val handle = session.handle
+        val refresh = {
+            try {
+                val refreshed = accountWebsiteRefresh(handle)
+                val cookies = refreshed.cookies
+                    .filterNot { it.name == "fp_v3_refresh" }
+                    .map { WebCookie(it.name, it.value, it.path, it.secure) }
+                WebsiteCookies.current = cookies
+                WebsiteRefreshOutcome.Success(refreshed.accessToken, cookies)
+            } catch (failure: AccountFailure) {
+                if (failure.status == 401 || failure.kind == "expired" || failure.code == "unauthorized" || failure.code == "invalid_grant" || failure.code == "invalid_token") {
+                    WebsiteRefreshOutcome.Unauthorized
+                } else {
+                    WebsiteRefreshOutcome.Unavailable
+                }
+            } catch (_: RuntimeException) {
+                WebsiteRefreshOutcome.Unavailable
+            }
+        }
+        val logout = {
+            try {
+                accountData(AccountNative.logout(handle))
+                WebsiteCookies.current = emptyList()
+                WebsiteLogoutOutcome.Done
+            } catch (failure: AccountFailure) {
+                if (failure.sessionRetained == false || failure.kind == "expired") {
+                    WebsiteCookies.current = emptyList()
+                    WebsiteLogoutOutcome.Done
+                } else {
+                    WebsiteLogoutOutcome.Unavailable
+                }
+            } catch (_: RuntimeException) {
+                WebsiteLogoutOutcome.Unavailable
+            }
+        }
+        WebsiteAuthBridge.refresh = refresh
+        WebsiteAuthBridge.logout = logout
+        onDispose {
+            if (WebsiteAuthBridge.refresh === refresh) WebsiteAuthBridge.refresh = null
+            if (WebsiteAuthBridge.logout === logout) WebsiteAuthBridge.logout = null
+            WebsiteCookies.current = emptyList()
+        }
+    }
     LaunchedEffect(session.handle) {
         WebsiteCookies.current = withContext(Dispatchers.IO) {
             runCatching { accountWebsiteCookies(session.handle) }
                 .getOrDefault(emptyList())
-                .map { WebCookie(it.name, it.value) }
+                .filterNot { it.name == "fp_v3_refresh" }
+                .map { WebCookie(it.name, it.value, it.path, it.secure) }
         }
     }
     var privateUnread by remember { mutableStateOf(0L) }
