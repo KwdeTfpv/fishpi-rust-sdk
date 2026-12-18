@@ -25,7 +25,7 @@ import dev.fishpi.mobile.ui.kit.*
 internal data class MarketCard(val id: Long, val title: String, val subtitle: String, val description: String, val badge: String, val price: String, val count: Int, val owned: Boolean = false, val installed: Boolean = false, val updatable: Boolean = false, val status: String = "", val action: String = "", val actionBusy: Boolean = false, val actionEnabled: Boolean = true)
 
 @Composable
-internal fun MarketList(title: String, tab: String, tabs: List<String>, onTab: (String) -> Unit, query: String, search: (String) -> Unit, cards: List<MarketCard>, scroll: LazyListState, loading: Boolean, error: String?, hasMore: Boolean, reload: () -> Unit, more: () -> Unit, select: (Long) -> Unit, act: (Long) -> Unit, upload: () -> Unit, back: () -> Unit, authenticated: Boolean, draftActions: @Composable (Long) -> Unit) {
+internal fun MarketList(title: String, tab: String, tabs: List<String>, onTab: (String) -> Unit, query: String, search: (String) -> Unit, cards: List<MarketCard>, scroll: LazyListState, loading: Boolean, error: String?, hasMore: Boolean, reload: () -> Unit, more: () -> Unit, select: (Long) -> Unit, act: (Long) -> Unit, upload: () -> Unit, managePlugins: () -> Unit, back: () -> Unit, authenticated: Boolean, draftActions: @Composable (Long) -> Unit) {
     KitPageColumn {
         Column(Modifier.fillMaxWidth().padding(horizontal = Kit.sizes.page, vertical = KitSpacing.xs), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
@@ -34,6 +34,7 @@ internal fun MarketList(title: String, tab: String, tabs: List<String>, onTab: (
                     KitSectionHeader(title)
                     Text("主题与插件，一次逛完", style = MaterialTheme.typography.labelMedium, color = Kit.colors.muted)
                 }
+                KitIconAction(KitIcons.Extension, "插件管理", managePlugins)
                 KitIconAction(KitIcons.UploadSimple, "投稿", upload, enabled = authenticated)
             }
             KitTextField(

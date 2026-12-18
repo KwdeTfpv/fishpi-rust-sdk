@@ -442,7 +442,7 @@ internal fun AccountHost(
                                         is Destination.Relations -> dev.fishpi.mobile.ui.profile.RelationsRoute(session.handle, destination.username, destination.following, ::back, layout) { move(Destination.User(it)) }
                                         is Destination.Article -> dev.fishpi.mobile.compat.article.ArticleReaderRoute(session, destination.id, articles[articleIndex], foreground, openUser, ::back, layout)
                                         Destination.Dashboard -> dev.fishpi.mobile.compat.routes.DashboardRoute(home, foreground, layeredBack, ::move) { openArticle(it, null) }
-                                        Destination.Market -> dev.fishpi.mobile.compat.market.MarketRoute(bindings, ::back)
+                                        Destination.Market -> dev.fishpi.mobile.compat.market.MarketRoute(bindings, { move(Destination.Plugins) }, ::back)
                                         Destination.Skins -> dev.fishpi.mobile.compat.skins.SkinLibraryRoute(appearance, ::back) { move(Destination.Market) }
                                         Destination.Settings -> dev.fishpi.mobile.compat.preferences.SettingsRoute(bindings, ::back, ::move)
                                         Destination.About -> dev.fishpi.mobile.compat.preferences.AboutRoute(bindings, ::back, ::move)

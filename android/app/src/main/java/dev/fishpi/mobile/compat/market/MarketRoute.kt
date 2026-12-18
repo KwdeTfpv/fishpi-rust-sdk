@@ -24,8 +24,8 @@ internal val ExtensionStoreItem.kind get() = if (type == ExtensionStoreClient.Ty
 internal val ExtensionStoreItem.priceLabel get() = price.trim().toIntOrNull()?.takeIf { it >= 0 }?.let { if (it == 0) "免费" else "$it 积分" } ?: "标价未知"
 
 @Composable
-internal fun MarketRoute(bindings: LegacyRouteBindings, onBack: () -> Unit) {
-    key(bindings.session.handle) { AccountMarket(bindings, onBack) }
+internal fun MarketRoute(bindings: LegacyRouteBindings, onOpenPlugins: () -> Unit, onBack: () -> Unit) {
+    key(bindings.session.handle) { AccountMarket(bindings, onOpenPlugins, onBack) }
 }
 
 private data class StoreFlags(val owned: Boolean, val installed: Boolean, val updatable: Boolean)
@@ -74,7 +74,7 @@ private fun rememberStoreFlags(items: List<ExtensionStoreItem>, purchases: List<
 }
 
 @Composable
-private fun AccountMarket(b: LegacyRouteBindings, back: () -> Unit) {
+private fun AccountMarket(b: LegacyRouteBindings, onOpenPlugins: () -> Unit, back: () -> Unit) {
     val ctl = remember { ExtensionStoreController(b.session.handle) }
     val s by ctl.state.collectAsState()
     val send = ctl::dispatch
@@ -164,7 +164,7 @@ private fun AccountMarket(b: LegacyRouteBindings, back: () -> Unit) {
             )
         },scroll,s.isAuthenticating || list.isLoading || list.isLoadingMore,list.error,list.canLoadMore && tab != "已购",{
             send(if (s.session == null || s.authError != null) Action.RetryAuth else if (tab == "草稿") Action.LoadDrafts else Action.Refresh)
-        },{ send(if (tab == "草稿") Action.LoadMoreDrafts else Action.LoadMore) },{ id -> entries.firstOrNull { it.id == id }?.let { if (tab == "草稿") send(Action.OpenDraft(it)) else { detail = it; page = "详情" } } },{ id -> entries.firstOrNull { it.id == id }?.let { item -> if (flags[item.id]?.owned == true) quickInstall(item) else send(Action.Purchase(item)) } },{ editing = null; page = "投稿" },back,s.session != null) { id ->
+        },{ send(if (tab == "草稿") Action.LoadMoreDrafts else Action.LoadMore) },{ id -> entries.firstOrNull { it.id == id }?.let { if (tab == "草稿") send(Action.OpenDraft(it)) else { detail = it; page = "详情" } } },{ id -> entries.firstOrNull { it.id == id }?.let { item -> if (flags[item.id]?.owned == true) quickInstall(item) else send(Action.Purchase(item)) } },{ editing = null; page = "投稿" },onOpenPlugins,back,s.session != null) { id ->
             KitTextAction("删除草稿", { deleting = entries.firstOrNull { it.id == id } }, enabled = s.deletingDraftId == null && s.openingDraftId == null, compact = true)
         }
     }
