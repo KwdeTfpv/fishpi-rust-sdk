@@ -14,7 +14,6 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ImageResult
 import coil3.size.Dimension
 import coil3.svg.SvgDecoder
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor as OkHttpInterceptor
 import okhttp3.OkHttpClient
 
@@ -30,28 +29,40 @@ private val secureScheme = OkHttpInterceptor { chain ->
     }
 }
 
-private val imageClient: OkHttpClient by lazy {
-    OkHttpClient.Builder().addInterceptor(secureScheme).build()
+internal object FishPiImageUrls {
+    private val publicRhyPic = Regex("""^https://file\.fishpi\.cn/[^?#\s"<>\\]+\.(?:png|jpe?g|gif|webp|bmp|avif|heic|tiff?)$""", RegexOption.IGNORE_CASE)
+
+    fun rhyPicThumbnail(url: String, width: Int, height: Int? = null): String {
+        if (width !in 1..1024) return url
+        if (!publicRhyPic.matches(url)) return url
+        if (height != null && height in 1..1024) return "$url?imageView2/1/w/$width/h/$height"
+        return "$url?imageView2/2/w/$width"
+    }
+
+    fun imageThumbnail(url: String, width: Int, height: Int? = null): String {
+        if (width !in 1..1024) return url
+        val scaledWidth = (width * 2).coerceAtMost(1024)
+        val scaledHeight = height?.takeIf { it > 0 }?.let { (it * 2).coerceAtMost(1024) }
+        return rhyPicThumbnail(url, scaledWidth, scaledHeight)
+    }
 }
 
-private val imagePath = Regex("""\.(png|jpe?g|webp|bmp|avif|heic|tiff?|gif)$""", RegexOption.IGNORE_CASE)
+private val imageClient: OkHttpClient by lazy {
+    OkHttpClient.Builder()
+        .addInterceptor(secureScheme)
+        .build()
+}
 
-private val imageWidths = intArrayOf(120, 240, 360, 540, 720, 900, 1080, 1440)
-
-private class FishPiImageVariantInterceptor : Interceptor {
+private class FishPiImageThumbnailInterceptor : Interceptor {
     override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
         val request = chain.request
         if (request.extras[FishPiOriginalImage] == true) return chain.proceed()
         val source = request.data as? String ?: return chain.proceed()
-        val url = source.toHttpUrlOrNull() ?: return chain.proceed()
-        if (url.host != "file.fishpi.cn") return chain.proceed()
-        if (url.query != null) return chain.proceed()
-        if (!imagePath.containsMatchIn(url.encodedPath)) return chain.proceed()
-        val width = (chain.size.width as? Dimension.Pixels)?.px ?: return chain.proceed()
-        if (width <= 0) return chain.proceed()
-        if (url.encodedPath.endsWith(".gif", ignoreCase = true)) return chain.proceed()
-        val target = imageWidths.firstOrNull { it >= width } ?: imageWidths.last()
-        val rewritten = source + "?imageView2/2/w/$target/format/webp"
+        if (source.substringBefore('?').endsWith(".gif", ignoreCase = true)) return chain.proceed()
+        val width = (chain.size.width as? Dimension.Pixels)?.px?.takeIf { it > 0 } ?: return chain.proceed()
+        val height = (chain.size.height as? Dimension.Pixels)?.px?.takeIf { it > 0 }
+        val rewritten = FishPiImageUrls.rhyPicThumbnail(source, width.coerceAtMost(1024), height?.coerceAtMost(1024))
+        if (rewritten == source) return chain.proceed()
         return chain.withRequest(request.newBuilder().data(rewritten).build()).proceed()
     }
 }
@@ -72,7 +83,7 @@ private object FishPiImageLoaderHolder {
         return shared ?: synchronized(this) {
             shared ?: ImageLoader.Builder(context)
                 .components {
-                    add(FishPiImageVariantInterceptor())
+                    add(FishPiImageThumbnailInterceptor())
                     add(OkHttpNetworkFetcherFactory(callFactory = { imageClient }))
                     if (Build.VERSION.SDK_INT >= 28) {
                         add(AnimatedImageDecoder.Factory())

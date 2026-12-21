@@ -36,6 +36,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil3.asDrawable
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import dev.fishpi.mobile.FishPiImageUrls
 import dev.fishpi.mobile.compat.content.*
 import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.ui.kit.Kit
@@ -197,4 +198,4 @@ private fun RichBody(source: String, markdown: Boolean, open: (String) -> Unit, 
 
 private fun String.hasGifSuffix(): Boolean = substringBefore('?').endsWith(".gif", ignoreCase = true)
 
-private fun gifPreviewSource(source: String): String = if ('?' in source) source else "$source?imageView2/2/w/1440/format/webp"
+private fun gifPreviewSource(source: String): String = if ('?' in source) source else FishPiImageUrls.rhyPicThumbnail(source, 1024)

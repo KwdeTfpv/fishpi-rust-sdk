@@ -3,11 +3,15 @@ package dev.fishpi.mobile.ui.components
 import dev.fishpi.mobile.ui.kit.KitIcons
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -37,6 +41,7 @@ internal fun FishPiAsyncImage(
     errorIcon: ImageVector = KitIcons.BrokenImage,
     alpha: Float = 1f,
     onSuccess: ((IntSize) -> Unit)? = null,
+    retryable: Boolean = false,
 ) {
     val shapedModifier = if (shape != null) Modifier.clip(shape).then(modifier) else modifier
     val hasModel = when (model) {
@@ -53,37 +58,42 @@ internal fun FishPiAsyncImage(
         )
         return
     }
-    SubcomposeAsyncImage(
-        model = model,
-        contentDescription = contentDescription,
-        imageLoader = rememberFishPiImageLoader(),
-        modifier = shapedModifier,
-        alignment = alignment,
-        contentScale = contentScale,
-        alpha = alpha,
-        loading = {
-            FishPiAsyncImagePlaceholder(
-                icon = placeholderIcon,
-                background = placeholderBackground,
-                alpha = alpha,
-                modifier = Modifier.fillMaxSize(),
-            )
-        },
-        success = { SubcomposeAsyncImageContent() },
-        error = {
-            FishPiAsyncImagePlaceholder(
-                icon = errorIcon,
-                background = placeholderBackground,
-                alpha = alpha,
-                modifier = Modifier.fillMaxSize(),
-            )
-        },
-        onSuccess = onSuccess?.let { callback ->
-            { state: AsyncImagePainter.State.Success ->
-                callback(IntSize(state.result.image.width, state.result.image.height))
-            }
-        },
-    )
+    val attempt = remember(model) { mutableIntStateOf(0) }
+    key(attempt.intValue) {
+        SubcomposeAsyncImage(
+            model = model,
+            contentDescription = contentDescription,
+            imageLoader = rememberFishPiImageLoader(),
+            modifier = shapedModifier,
+            alignment = alignment,
+            contentScale = contentScale,
+            alpha = alpha,
+            loading = {
+                FishPiAsyncImagePlaceholder(
+                    icon = placeholderIcon,
+                    background = placeholderBackground,
+                    alpha = alpha,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            },
+            success = { SubcomposeAsyncImageContent() },
+            error = {
+                FishPiAsyncImagePlaceholder(
+                    icon = errorIcon,
+                    background = placeholderBackground,
+                    alpha = alpha,
+                    modifier = Modifier.fillMaxSize().then(
+                        if (retryable) Modifier.clickable(onClickLabel = "重试加载") { attempt.intValue++ } else Modifier,
+                    ),
+                )
+            },
+            onSuccess = onSuccess?.let { callback ->
+                { state: AsyncImagePainter.State.Success ->
+                    callback(IntSize(state.result.image.width, state.result.image.height))
+                }
+            },
+        )
+    }
 }
 
 @Composable

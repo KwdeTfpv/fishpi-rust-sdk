@@ -24,6 +24,7 @@ import dev.fishpi.mobile.domain.article.ArticleReader
 import dev.fishpi.mobile.domain.article.LocalArticleLinkSummaries
 import dev.fishpi.mobile.shared.content.ContentLinkTarget
 import dev.fishpi.mobile.shared.content.contentLinkTarget
+import dev.fishpi.mobile.FishPiImageUrls
 import dev.fishpi.mobile.ui.components.FishPiAsyncImage
 import dev.fishpi.mobile.ui.content.RichContent
 import dev.fishpi.mobile.ui.content.VideoCard
@@ -46,10 +47,13 @@ internal fun ArticleAvatar(url: String, name: String, compact: Boolean = false) 
     else Box(Modifier.size(size).background(Kit.colors.raised, CircleShape), contentAlignment = Alignment.Center) { Text(name.take(1), color = Kit.colors.onRaised) }
 }
 
+internal class ArticleProseContent(
+    val tokens: List<ArticleContentToken>,
+    val gallery: List<String>,
+)
+
 @Composable
-internal fun ArticleProse(source: String, images: List<String>, links: List<String>, onOpenUser: (String) -> Unit, onLink: (String) -> Unit) {
-    val media = LocalMediaOverlay.current
-    val summaries = LocalArticleLinkSummaries.current
+internal fun rememberArticleProseContent(source: String, images: List<String>, links: List<String>): ArticleProseContent {
     val tokens = remember(source, images, links) {
         var index = 0
         val resolved = MarkdownImageRegex.replace(source) { match ->
@@ -60,24 +64,42 @@ internal fun ArticleProse(source: String, images: List<String>, links: List<Stri
         resolved.articleContentTokens(links, images)
     }
     val gallery = remember(images, tokens) { (images + tokens.filterIsInstance<ArticleContentToken.Image>().map { it.url }).mapNotNull(::publicUrl).distinct() }
+    return remember(tokens, gallery) { ArticleProseContent(tokens, gallery) }
+}
+
+@Composable
+internal fun ArticleToken(token: ArticleContentToken, gallery: List<String>, onOpenUser: (String) -> Unit, onLink: (String) -> Unit) {
+    val media = LocalMediaOverlay.current
+    val summaries = LocalArticleLinkSummaries.current
+    when (token) {
+        is ArticleContentToken.Text -> RichContent(source = token.markdown, onOpenUser = onOpenUser, markdown = true, onOpenLink = onLink, textSize = MaterialTheme.typography.bodyLarge.fontSize)
+        is ArticleContentToken.Image -> publicUrl(token.url)?.let { url ->
+            FishPiAsyncImage(
+                FishPiImageUrls.imageThumbnail(url, 720, 520),
+                "查看正文图片",
+                Modifier.fillMaxWidth().aspectRatio(1.86f).clip(RoundedCornerShape(14.dp)).clickable { media.open(gallery, gallery.indexOf(url)) },
+                retryable = true,
+            )
+        }
+        is ArticleContentToken.Video -> publicUrl(token.url)?.let { url -> VideoCard(token.label) { media.openVideo(url) } }
+        is ArticleContentToken.LinkPreview -> publicUrl(token.url)?.let { url ->
+            val article = contentLinkTarget(url) as? ContentLinkTarget.Article
+            val summary = article?.let { summaries?.find(it.id) }
+            KitLinkPreview(
+                label = if (summary != null) "摸鱼派 · 帖子" else linkHostOf(url),
+                title = summary?.title.orEmpty(),
+                description = summary?.description ?: linkPathOf(url),
+                onOpen = { onLink(url) },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ArticleProse(source: String, images: List<String>, links: List<String>, onOpenUser: (String) -> Unit, onLink: (String) -> Unit) {
+    val content = rememberArticleProseContent(source, images, links)
     Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
-        tokens.forEach { token -> when (token) {
-            is ArticleContentToken.Text -> RichContent(source = token.markdown, onOpenUser = onOpenUser, markdown = true, onOpenLink = onLink, textSize = MaterialTheme.typography.bodyLarge.fontSize)
-            is ArticleContentToken.Image -> publicUrl(token.url)?.let { url ->
-                FishPiAsyncImage(url, "查看正文图片", Modifier.fillMaxWidth().aspectRatio(1.86f).clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).clickable { media.open(gallery, gallery.indexOf(url)) })
-            }
-            is ArticleContentToken.Video -> publicUrl(token.url)?.let { url -> VideoCard(token.label) { media.openVideo(url) } }
-            is ArticleContentToken.LinkPreview -> publicUrl(token.url)?.let { url ->
-                val article = contentLinkTarget(url) as? ContentLinkTarget.Article
-                val summary = article?.let { summaries?.find(it.id) }
-                KitLinkPreview(
-                    label = if (summary != null) "摸鱼派 · 帖子" else linkHostOf(url),
-                    title = summary?.title.orEmpty(),
-                    description = summary?.description ?: linkPathOf(url),
-                    onOpen = { onLink(url) },
-                )
-            }
-        } }
+        content.tokens.forEach { token -> ArticleToken(token, content.gallery, onOpenUser, onLink) }
     }
 }
 

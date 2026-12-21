@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -37,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.fishpi.mobile.FishPiImageUrls
 import dev.fishpi.mobile.domain.article.ArticleInteraction
 import dev.fishpi.mobile.domain.article.ArticleReader
 import dev.fishpi.mobile.domain.article.ReadingArticle
@@ -110,6 +112,7 @@ internal fun ArticleReaderPage(
             }
             val pagePad = when (layout) { HomeLayout.A -> Kit.sizes.page; HomeLayout.B -> KitSpacing.md; HomeLayout.C -> Kit.sizes.section }
             val byId = remember(reader.comments) { reader.comments.associateBy { it.id } }
+            val prose = rememberArticleProseContent(detail.markdown, detail.imageUrls, detail.linkUrls)
             val coverProgress by animateFloatAsState(
                 targetValue = if (bodyState.firstVisibleItemIndex > 0) 1f else (bodyState.firstVisibleItemScrollOffset / 224f).coerceIn(0f, 1f),
                 animationSpec = tween(180),
@@ -126,10 +129,9 @@ internal fun ArticleReaderPage(
                         state = bodyState,
                         modifier = Modifier.fillMaxSize().dismissInputOnTouch { focusManager.clearFocus(); keyboard?.hide(); reader.reply = null },
                         contentPadding = PaddingValues(top = if (hero == null) 56.dp else 0.dp, bottom = KitSpacing.xl),
-                        verticalArrangement = Arrangement.spacedBy(KitSpacing.xl),
                     ) {
                         item(key = "head") {
-                            Column(Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth().padding(bottom = KitSpacing.xl)) {
                                 hero?.let { cover ->
                                     ArticleCover(
                                         cover = cover,
@@ -151,21 +153,32 @@ internal fun ArticleReaderPage(
                         }
 
                         if (rewardShown) item(key = "reward") {
-                            KitMeasure(pagePad) {
-                                RewardArea(
-                                    detail = detail,
-                                    canAct = reader.canAct,
-                                    isAuthor = reader.isAuthor(detail.uid),
-                                    onReward = { confirm = ArticleInteraction.Reward },
-                                    onOpenUser = onOpenUser,
-                                    onLink = onLink,
-                                )
+                            Column(Modifier.padding(bottom = KitSpacing.xl)) {
+                                KitMeasure(pagePad) {
+                                    RewardArea(
+                                        detail = detail,
+                                        canAct = reader.canAct,
+                                        isAuthor = reader.isAuthor(detail.uid),
+                                        onReward = { confirm = ArticleInteraction.Reward },
+                                        onOpenUser = onOpenUser,
+                                        onLink = onLink,
+                                    )
+                                }
                             }
                         }
-                        item(key = "prose") {
-                            KitMeasure(pagePad) {
-                                if (detail.markdown.isBlank()) Text("这篇帖子没有正文", color = c.muted)
-                                else ArticleProse(detail.markdown, detail.imageUrls, detail.linkUrls, onOpenUser, onLink)
+                        if (detail.markdown.isBlank()) {
+                            item(key = "prose-empty") {
+                                KitMeasure(pagePad) {
+                                    Box(Modifier.padding(bottom = KitSpacing.xl)) { Text("这篇帖子没有正文", color = c.muted) }
+                                }
+                            }
+                        } else {
+                            itemsIndexed(prose.tokens, key = { index, _ -> "prose-$index" }) { index, token ->
+                                KitMeasure(pagePad) {
+                                    Column(Modifier.padding(bottom = if (index == prose.tokens.lastIndex) KitSpacing.xl else KitSpacing.md)) {
+                                        ArticleToken(token, prose.gallery, onOpenUser, onLink)
+                                    }
+                                }
                             }
                         }
                         item(key = "comments-cta") {
@@ -340,7 +353,7 @@ private fun ArticleCover(
 ) {
     Box(Modifier.fillMaxWidth().height(height)) {
         Box(Modifier.fillMaxSize().clickable(onClickLabel = "查看封面", onClick = onOpenCover)) {
-            FishPiAsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            FishPiAsyncImage(FishPiImageUrls.imageThumbnail(cover, 720, 520), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
         }
         Box(
             Modifier.fillMaxWidth().height(148.dp).align(Alignment.BottomCenter).background(
