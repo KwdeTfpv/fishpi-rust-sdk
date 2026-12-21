@@ -329,7 +329,7 @@ class PluginManager private constructor(private val context: Context) {
                     "storage.set" -> { a.only("key", "value"); files.set(sb.owner, id, sb.revision, a.getString("key"), a.getString("value")); ok() }
                     "storage.remove" -> { a.only("key"); files.set(sb.owner, id, sb.revision, a.getString("key"), null); ok() }
                     "systemMessage" -> { a.only("text"); checkNotNull(current?.systemMessage) { "当前没有聊天室" }("[插件 $id] ${a.getString("text").take(512)}"); ok() }
-                    "app.notify" -> { a.only("text", "message", "title", "type", "durationMs"); FishPiNotifier.show("[插件 $id] " + listOf(a.optString("title"), a.optString("text", a.optString("message"))).filter(String::isNotBlank).joinToString("：").take(512)); ok() }
+                    "app.notify" -> { a.only("text", "message", "title", "type", "durationMs"); FishPiNotifier.show(listOf(a.optString("title"), a.optString("text", a.optString("message"))).filter(String::isNotBlank).joinToString("：").take(512)); ok() }
                     "toolbar.register" -> registerToolbar(id, a)
                     "toolbar.clear", "toolbar.unregister" -> { toolbarEntries = toolbarEntries.filterNot { it.pluginId == id && (method == "toolbar.clear" || it.id == a.optString("id")) }; ok() }
                     "menu.register" -> {
