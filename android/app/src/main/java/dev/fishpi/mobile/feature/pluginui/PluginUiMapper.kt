@@ -51,10 +51,21 @@ object PluginUiMapper {
                 subtitle = raw.optString("subtitle"),
                 actionId = raw.optString("actionId"),
                 children = nodes(raw.optJSONArray("children")),
+                icon = raw.optString("icon"),
+                variant = raw.optString("variant").ifBlank { "default" },
+                badge = raw.optString("badge"),
             )
-            "section" -> PluginUiNode.Section(id, raw.optString("title"), nodes(raw.optJSONArray("children")))
+            "section" -> PluginUiNode.Section(
+                id = id,
+                title = raw.optString("title"),
+                children = nodes(raw.optJSONArray("children")),
+                subtitle = raw.optString("subtitle"),
+                icon = raw.optString("icon"),
+                collapsible = raw.optBoolean("collapsible", false),
+                collapsed = raw.optBoolean("collapsed", false),
+            )
             "row" -> PluginUiNode.Row(id, nodes(raw.optJSONArray("children")))
-            "columns" -> PluginUiNode.Columns(id, nodes(raw.optJSONArray("children")))
+            "columns" -> PluginUiNode.Columns(id, nodes(raw.optJSONArray("children")), raw.optInt("columns", 0))
             "tabs" -> PluginUiNode.Tabs(id, tabs(raw.optJSONArray("tabs")))
             "input" -> PluginUiNode.Input(
                 id = id,
@@ -118,6 +129,11 @@ object PluginUiMapper {
                 rows = tableRows(raw.optJSONArray("rows")),
             )
             "stat" -> PluginUiNode.Stat(id, raw.optString("label"), raw.optString("value"), raw.optString("detail"), raw.optString("icon"))
+            "statGroup" -> PluginUiNode.StatGroup(
+                id = id,
+                stats = stats(raw.optJSONArray("stats")),
+                columns = raw.optInt("columns", 4),
+            )
             "userCard" -> PluginUiNode.UserCard(
                 id = id,
                 username = raw.optString("username"),
@@ -140,6 +156,7 @@ object PluginUiMapper {
                 enabled = raw.optBoolean("enabled", true),
                 icon = raw.optString("icon"),
                 detail = raw.optString("detail"),
+                style = raw.optString("style").ifBlank { "primary" },
             )
             else -> PluginUiNode.Text(id, raw.optString("text", raw.optString("content", raw.toString())), raw.optString("style", "body"))
         }
@@ -169,6 +186,19 @@ object PluginUiMapper {
         }
     }
 
+    private fun stats(array: JSONArray?): List<PluginUiStat> {
+        if (array == null) return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            val raw = array.optJSONObject(index) ?: return@mapNotNull null
+            PluginUiStat(
+                label = raw.optString("label"),
+                value = raw.optString("value"),
+                detail = raw.optString("detail"),
+                icon = raw.optString("icon"),
+            )
+        }
+    }
+
     private fun listItems(array: JSONArray?): List<PluginUiListItem> {
         if (array == null) return emptyList()
         return (0 until array.length()).mapNotNull { index ->
@@ -178,6 +208,10 @@ object PluginUiMapper {
                 title = raw.optString("title"),
                 subtitle = raw.optString("subtitle"),
                 actionId = raw.optString("actionId"),
+                icon = raw.optString("icon"),
+                badge = raw.optString("badge"),
+                actionLabel = raw.optString("actionLabel"),
+                enabled = raw.optBoolean("enabled", true),
             )
         }
     }
@@ -193,6 +227,7 @@ object PluginUiMapper {
                 enabled = raw.optBoolean("enabled", true),
                 icon = raw.optString("icon"),
                 detail = raw.optString("detail"),
+                style = raw.optString("style").ifBlank { "primary" },
             )
         }
     }

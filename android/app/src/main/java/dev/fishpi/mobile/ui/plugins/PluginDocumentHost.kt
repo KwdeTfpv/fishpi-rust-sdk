@@ -66,7 +66,7 @@ internal fun PluginDocumentHost(owner: String, onOpenUser: (String) -> Unit, onO
                             .then(if (fill) Modifier.weight(1f) else Modifier.heightIn(max = maxPanelHeight - KitSpacing.top))
                             .verticalScroll(rememberScrollState())
                             .padding(Kit.sizes.page),
-                        verticalArrangement = Arrangement.spacedBy(Kit.sizes.item),
+                        verticalArrangement = Arrangement.spacedBy(Kit.sizes.section),
                     ) {
                         document.error?.let { Text(it, color = Kit.colors.danger) }
                         if (error != null) {

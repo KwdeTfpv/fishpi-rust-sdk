@@ -48,16 +48,23 @@ sealed interface PluginUiNode {
         val subtitle: String = "",
         val actionId: String = "",
         val children: List<PluginUiNode> = emptyList(),
+        val icon: String = "",
+        val variant: String = "default",
+        val badge: String = "",
     ) : PluginUiNode
 
     data class Section(
         override val id: String,
         val title: String = "",
         val children: List<PluginUiNode> = emptyList(),
+        val subtitle: String = "",
+        val icon: String = "",
+        val collapsible: Boolean = false,
+        val collapsed: Boolean = false,
     ) : PluginUiNode
 
     data class Row(override val id: String, val children: List<PluginUiNode> = emptyList()) : PluginUiNode
-    data class Columns(override val id: String, val children: List<PluginUiNode> = emptyList()) : PluginUiNode
+    data class Columns(override val id: String, val children: List<PluginUiNode> = emptyList(), val columns: Int = 0) : PluginUiNode
 
     data class Tabs(
         override val id: String,
@@ -134,6 +141,12 @@ sealed interface PluginUiNode {
         val icon: String = "",
     ) : PluginUiNode
 
+    data class StatGroup(
+        override val id: String,
+        val stats: List<PluginUiStat> = emptyList(),
+        val columns: Int = 4,
+    ) : PluginUiNode
+
     data class UserCard(
         override val id: String,
         val username: String,
@@ -162,6 +175,7 @@ sealed interface PluginUiNode {
         val enabled: Boolean = true,
         val icon: String = "",
         val detail: String = "",
+        val style: String = "primary",
     ) : PluginUiNode
 }
 
@@ -178,6 +192,17 @@ data class PluginUiListItem(
     val title: String,
     val subtitle: String = "",
     val actionId: String = "",
+    val icon: String = "",
+    val badge: String = "",
+    val actionLabel: String = "",
+    val enabled: Boolean = true,
+)
+
+data class PluginUiStat(
+    val label: String,
+    val value: String,
+    val detail: String = "",
+    val icon: String = "",
 )
 
 data class PluginUiButton(
@@ -187,4 +212,5 @@ data class PluginUiButton(
     val enabled: Boolean = true,
     val icon: String = "",
     val detail: String = "",
+    val style: String = "primary",
 )

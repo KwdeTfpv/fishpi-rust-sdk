@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import dev.fishpi.mobile.compat.content.safeWebSource
 import dev.fishpi.mobile.feature.pluginui.*
@@ -34,10 +35,30 @@ import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
 internal class DocumentRenderer(private val frame: Long, private val form: PluginFormState, private val controller: PluginUiController, private val user: (String) -> Unit, private val article: (String) -> Unit) {
     private fun action(id: String, node: String) = controller.dispatchFrame(frame, PluginUiAction.TriggerAction(id, node))
     private fun Modifier.act(id: String, node: String) = if (id.isBlank()) this else clickable(role = Role.Button) { action(id, node) }
-    @Composable private fun Children(nodes: List<PluginUiNode>) { nodes.forEach { key(it.id) { Node(it) } } }
+    @Composable private fun Children(nodes: List<PluginUiNode>) {
+        if (nodes.isEmpty()) return
+        Column(verticalArrangement = Arrangement.spacedBy(Kit.sizes.item)) { nodes.forEach { key(it.id) { Node(it) } } }
+    }
     @Composable private fun Label(text: String) { if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.titleMedium) }
     @Composable private fun Detail(text: String) { if (text.isNotBlank()) Text(text, color = Kit.colors.muted, style = MaterialTheme.typography.bodySmall) }
-    @Composable private fun Styled(text: String, style: String) { Text(text, style = when(style) { "title" -> MaterialTheme.typography.titleLarge; "caption", "muted" -> MaterialTheme.typography.bodySmall; else -> MaterialTheme.typography.bodyMedium }) }
+    @Composable private fun LinkAction(label: String, onClick: () -> Unit, enabled: Boolean = true, modifier: Modifier = Modifier) {
+        Text(
+            label,
+            modifier = modifier
+                .clip(RoundedCornerShape(Kit.sizes.selector))
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .minimumInteractiveComponentSize()
+                .padding(horizontal = KitSpacing.sm, vertical = KitSpacing.xs),
+            color = if (enabled) Kit.colors.accent else Kit.colors.muted,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+    @Composable private fun Styled(text: String, style: String) {
+        val muted = style == "caption" || style == "muted"
+        Text(text, color = if (muted) Kit.colors.muted else Kit.colors.onBg, style = when(style) { "title" -> MaterialTheme.typography.titleLarge; "subtitle" -> MaterialTheme.typography.titleMedium; "caption", "muted" -> MaterialTheme.typography.bodySmall; else -> MaterialTheme.typography.bodyMedium }, fontWeight = if (style == "subtitle") FontWeight.SemiBold else null)
+    }
     @Composable private fun Markdown(source: String) {
         var link by remember { mutableStateOf<String?>(null) }
         RichContent(source, user, markdown = true, onOpenLink = { raw ->
@@ -56,41 +77,48 @@ internal class DocumentRenderer(private val frame: Long, private val form: Plugi
     @Composable private fun ScrollRow(content: @Composable RowScope.() -> Unit) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm), verticalAlignment = Alignment.CenterVertically, content = content)
     }
-    @Composable private fun StatCard(n: PluginUiNode.Stat) {
-        val icon = pluginUiIcon(n.icon)
+    @Composable private fun StatCard(label: String, value: String, detail: String, iconName: String) {
+        val icon = pluginUiIcon(iconName)
         Column(
             Modifier.fillMaxWidth().padding(vertical = KitSpacing.xs),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (icon != null) Icon(icon, contentDescription = n.label, tint = Kit.colors.accent, modifier = Modifier.size(20.dp))
-            Text(n.label, color = Kit.colors.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
-            Text(n.value, color = Kit.colors.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Detail(n.detail)
+            if (icon != null) Icon(icon, contentDescription = label, tint = Kit.colors.accent, modifier = Modifier.size(20.dp))
+            Text(label, color = Kit.colors.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            Text(value, color = Kit.colors.text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Detail(detail)
+        }
+    }
+    @Composable private fun RowScope.TileAction(a: PluginUiButton) {
+        val icon = pluginUiIcon(a.icon)
+        val enabled = a.enabled && a.actionId.isNotBlank()
+        Column(
+            Modifier.weight(1f)
+                .clip(RoundedCornerShape(KitRadius.card))
+                .clickable(enabled = enabled, role = Role.Button) { action(a.actionId, a.id) }
+                .padding(vertical = KitSpacing.sm, horizontal = 2.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (icon != null) Icon(icon, contentDescription = a.label, tint = if (enabled) Kit.colors.accent else Kit.colors.muted, modifier = Modifier.size(24.dp))
+            Text(a.label, color = if (enabled) Kit.colors.text else Kit.colors.muted, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (a.detail.isNotBlank()) Text(a.detail, color = Kit.colors.muted, style = MaterialTheme.typography.labelSmall, maxLines = 2)
         }
     }
     @Composable private fun ActionBarNode(actions: List<PluginUiButton>) {
         val tiles = actions.any { it.icon.isNotBlank() || it.detail.isNotBlank() }
         if (!tiles) {
-            ScrollRow { actions.forEach { a -> KitButton(a.label, { action(a.actionId, a.id) }, enabled = a.enabled && a.actionId.isNotBlank()) } }
+            if (actions.isEmpty()) return
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                actions.forEach { a -> key(a.id) { LinkAction(a.label, { action(a.actionId, a.id) }, enabled = a.enabled && a.actionId.isNotBlank()) } }
+            }
             return
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
-            actions.forEach { a ->
-                val icon = pluginUiIcon(a.icon)
-                val enabled = a.enabled && a.actionId.isNotBlank()
-                Column(
-                    Modifier.weight(1f)
-                        .clip(RoundedCornerShape(KitRadius.card))
-                        .clickable(enabled = enabled, role = Role.Button) { action(a.actionId, a.id) }
-                        .padding(vertical = KitSpacing.sm, horizontal = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (icon != null) Icon(icon, contentDescription = a.label, tint = if (enabled) Kit.colors.accent else Kit.colors.muted, modifier = Modifier.size(24.dp))
-                    Text(a.label, color = if (enabled) Kit.colors.text else Kit.colors.muted, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    if (a.detail.isNotBlank()) Text(a.detail, color = Kit.colors.muted, style = MaterialTheme.typography.labelSmall, maxLines = 2)
-                }
+        actions.chunked(4).forEach { group ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+                group.forEach { a -> key(a.id) { TileAction(a) } }
+                repeat(4 - group.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -111,15 +139,19 @@ internal class DocumentRenderer(private val frame: Long, private val form: Plugi
         is PluginUiNode.Loading -> Detail(n.text)
         is PluginUiNode.Empty -> KitEmpty(n.text)
         is PluginUiNode.Error -> Text(n.text, color = Kit.colors.danger)
-        is PluginUiNode.Card -> KitPanel(Modifier.fillMaxWidth().act(n.actionId, n.id)) { Label(n.title); Detail(n.subtitle); Children(n.children) }
-        is PluginUiNode.Section -> Column(verticalArrangement = Arrangement.spacedBy(Kit.sizes.item)) { Label(n.title); Children(n.children) }
-        is PluginUiNode.Row -> Columns(n.children)
-        is PluginUiNode.Columns -> Columns(n.children)
+        is PluginUiNode.Card -> CardNode(n)
+        is PluginUiNode.Section -> SectionNode(n)
+        is PluginUiNode.Row -> Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+            n.children.forEach { key(it.id) { Box { Node(it) } } }
+        }
+        is PluginUiNode.Columns -> Columns(n.children, n.columns)
         is PluginUiNode.Tabs -> {
             var picked by rememberSaveable(n.id) { mutableStateOf(n.tabs.firstOrNull()?.id) }
-            val selected = n.tabs.firstOrNull { it.id == picked } ?: n.tabs.firstOrNull()
+            val index = n.tabs.indexOfFirst { it.id == picked }.takeIf { it >= 0 } ?: 0
+            val selected = n.tabs.getOrNull(index)
             if (selected == null) KitEmpty("暂无标签页") else Column(verticalArrangement = Arrangement.spacedBy(Kit.sizes.item)) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup()) { n.tabs.forEach { t -> Tab(t == selected, onClick = { picked = t.id }, text = { Text(t.label) }) } }
+                if (n.tabs.size <= 4) KitTabRow(n.tabs.map { it.label }, index, onSelect = { picked = n.tabs[it].id })
+                else ScrollRow { n.tabs.forEach { t -> KitChip(t.label, t.id == selected.id, { picked = t.id }) } }
                 key(selected.id) { Children(selected.children) }
             }
         }
@@ -152,22 +184,135 @@ internal class DocumentRenderer(private val frame: Long, private val form: Plugi
                 val v = if (raw.isFinite()) raw.coerceIn(n.min,n.max) else n.min
                 Column { Text("${n.label}：${v.toString().removeSuffix(".0")}"); KitSlider(v.toDouble(), { controller.dispatchFrame(frame, PluginUiAction.ChangeNumber(n.name, it)) }, valueRange = n.min.toDouble()..n.max.toDouble()) } }
         }
-        is PluginUiNode.ListNode -> Column { if (n.items.isEmpty()) KitEmpty("列表为空"); n.items.forEach { item -> Column(Modifier.fillMaxWidth().act(item.actionId,item.id).padding(vertical = KitSpacing.sm)) { Label(item.title); Detail(item.subtitle) }; KitHairline() } }
+        is PluginUiNode.ListNode -> if (n.items.isEmpty()) KitEmpty("列表为空") else KitCard(
+            modifier = Modifier.fillMaxWidth(),
+            padding = PaddingValues(horizontal = KitSpacing.md, vertical = KitSpacing.xs),
+            spacing = 0.dp,
+        ) { ListNodes(n.items) }
         is PluginUiNode.Table -> { if (n.rows.isEmpty() && n.headers.isEmpty()) KitEmpty("表格为空") else Column(Modifier.horizontalScroll(rememberScrollState())) {
             val count = maxOf(n.headers.size, n.rows.maxOfOrNull { it.size } ?: 0)
             (listOfNotNull(n.headers.takeIf { it.isNotEmpty() }) + n.rows).forEachIndexed { i, row -> Row { repeat(count) { c -> Text(row.getOrNull(c).orEmpty(),Modifier.width(KitSpacing.touch * 3).padding(KitSpacing.sm),style = if (i == 0 && n.headers.isNotEmpty()) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium) } }; KitHairline() }
         } }
-        is PluginUiNode.Stat -> StatCard(n)
+        is PluginUiNode.Stat -> StatCard(n.label, n.value, n.detail, n.icon)
+        is PluginUiNode.StatGroup -> StatGroupNode(n)
         is PluginUiNode.UserCard -> KitPanel(Modifier.fillMaxWidth().act(n.actionId,n.id)) { Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
             if (n.avatar.isNotBlank()) Picture(n.avatar,n.displayName,Modifier.size(KitSpacing.touch)); Column { Label(n.displayName.ifBlank { n.username }); Detail(n.username) } }; if (n.username.isNotBlank()) KitTextAction("查看用户", { user(n.username) }, compact = true) }
         is PluginUiNode.ArticleCard -> KitPanel(Modifier.fillMaxWidth().act(n.actionId,n.id)) { Label(n.title); Detail(n.preview); if (n.articleId.isNotBlank()) KitTextAction("查看帖子", { article(n.articleId) }, compact = true) }
         is PluginUiNode.ActionBar -> ActionBarNode(n.actions)
-        is PluginUiNode.Button -> KitButton(n.label,{ action(n.actionId,n.id) },enabled = n.enabled && n.actionId.isNotBlank())
+        is PluginUiNode.Button -> {
+            val enabled = n.enabled && n.actionId.isNotBlank()
+            if (n.style == "primary") KitButton(n.label, { action(n.actionId, n.id) }, enabled = enabled)
+            else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                LinkAction(n.label, { action(n.actionId, n.id) }, enabled = enabled)
+            }
+        }
     } }
-    @Composable private fun Columns(nodes: List<PluginUiNode>) {
+    @Composable private fun CardContent(n: PluginUiNode.Card, compact: Boolean) {
+        if (n.title.isNotBlank() || n.subtitle.isNotBlank() || n.badge.isNotBlank() || n.icon.isNotBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+                val icon = pluginUiIcon(n.icon)
+                if (icon != null) Icon(icon, contentDescription = null, tint = Kit.colors.accent, modifier = Modifier.size(20.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+                        if (n.title.isNotBlank()) Text(n.title, style = if (compact) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Kit.colors.text)
+                        if (n.badge.isNotBlank()) KitBadge(n.badge)
+                    }
+                    if (n.subtitle.isNotBlank()) Detail(n.subtitle)
+                }
+            }
+        }
+        Children(n.children)
+    }
+    @Composable private fun CardNode(n: PluginUiNode.Card) {
+        val compact = n.variant == "compact"
+        val emphasis = n.variant == "emphasis" || n.variant == "emphasized"
+        val padding = if (compact) PaddingValues(horizontal = KitSpacing.md, vertical = KitSpacing.sm) else PaddingValues(Kit.sizes.section)
+        val spacing = if (compact) KitSpacing.xs else Kit.sizes.item
+        val modifier = Modifier.fillMaxWidth().act(n.actionId, n.id)
+        if (emphasis) {
+            Box(
+                modifier.fishPiPanel(
+                    shape = RoundedCornerShape(KitRadius.card),
+                    containerColor = Kit.colors.soft,
+                    borderColor = Kit.colors.accent.copy(alpha = 0.35f),
+                    borderWidth = Kit.sizes.border,
+                ),
+            ) {
+                Column(Modifier.padding(padding), verticalArrangement = Arrangement.spacedBy(spacing)) { CardContent(n, compact) }
+            }
+        } else {
+            KitCard(modifier = modifier, padding = padding, spacing = spacing) { CardContent(n, compact) }
+        }
+    }
+    @Composable private fun SectionNode(n: PluginUiNode.Section) {
+        var expanded by rememberSaveable(n.id) { mutableStateOf(!(n.collapsible && n.collapsed)) }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+            if (n.title.isNotBlank() || n.icon.isNotBlank()) {
+                val icon = pluginUiIcon(n.icon)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .then(if (n.collapsible) Modifier.clickable(role = Role.Button) { expanded = !expanded } else Modifier)
+                        .padding(vertical = KitSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm),
+                ) {
+                    if (icon != null) Icon(icon, contentDescription = null, tint = Kit.colors.accent, modifier = Modifier.size(20.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (n.title.isNotBlank()) Text(n.title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, lineHeight = 24.sp), fontWeight = FontWeight.Bold, color = Kit.colors.text)
+                        if (n.subtitle.isNotBlank()) Detail(n.subtitle)
+                    }
+                    if (n.collapsible) Icon(if (expanded) KitIcons.KeyboardArrowDown else KitIcons.KeyboardArrowRight, contentDescription = if (expanded) "收起" else "展开", tint = Kit.colors.muted, modifier = Modifier.size(20.dp))
+                }
+            }
+            if (expanded) Children(n.children)
+        }
+    }
+    @Composable private fun ListNodes(items: List<PluginUiListItem>) {
+        if (items.isEmpty()) { KitEmpty("列表为空"); return }
+        Column(Modifier.fillMaxWidth()) {
+            items.forEachIndexed { index, item ->
+                val icon = pluginUiIcon(item.icon)
+                val hasAction = item.enabled && item.actionId.isNotBlank() && item.actionLabel.isBlank()
+                Column(Modifier.fillMaxWidth().then(if (hasAction) Modifier.act(item.actionId, item.id) else Modifier)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = KitSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KitSpacing.md),
+                    ) {
+                        if (icon != null) KitIconTile(icon, Kit.colors.accent, size = 40.dp, filled = true)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+                                Text(item.title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = if (item.enabled) Kit.colors.text else Kit.colors.muted)
+                                if (item.badge.isNotBlank()) KitBadge(item.badge)
+                            }
+                            if (item.subtitle.isNotBlank()) Detail(item.subtitle)
+                        }
+                        if (item.actionLabel.isNotBlank()) LinkAction(item.actionLabel, { action(item.actionId, item.id) }, enabled = item.enabled && item.actionId.isNotBlank())
+                        else if (hasAction) Icon(KitIcons.KeyboardArrowRight, contentDescription = null, tint = Kit.colors.muted, modifier = Modifier.size(18.dp))
+                    }
+                    if (index < items.lastIndex) KitHairline(startIndent = if (icon != null) 56.dp else 0.dp)
+                }
+            }
+        }
+    }
+    @Composable private fun StatGroupNode(n: PluginUiNode.StatGroup) {
+        if (n.stats.isEmpty()) { KitEmpty("暂无数据"); return }
+        val perRow = n.columns.coerceIn(1, 6)
+        KitPanel(Modifier.fillMaxWidth()) {
+            n.stats.chunked(perRow).forEachIndexed { index, group ->
+                if (index > 0) KitHairline()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+                    group.forEach { stat -> Box(Modifier.weight(1f)) { StatCard(stat.label, stat.value, stat.detail, stat.icon) } }
+                    repeat(perRow - group.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+    @Composable private fun Columns(nodes: List<PluginUiNode>, requested: Int = 0) {
         val statRow = nodes.all { it is PluginUiNode.Stat }
         val perRow = when {
-            !statRow -> 3
+            requested > 0 -> requested.coerceIn(1, 6)
+            !statRow -> 2
             nodes.size <= 4 -> nodes.size
             nodes.size % 4 == 0 -> 4
             nodes.size <= 6 -> 3
@@ -177,6 +322,7 @@ internal class DocumentRenderer(private val frame: Long, private val form: Plugi
             nodes.chunked(perRow.coerceAtLeast(1)).forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
                     group.forEach { key(it.id) { Box(Modifier.weight(1f)) { Node(it) } } }
+                    repeat(perRow - group.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -189,6 +335,7 @@ internal fun pluginUiIcon(name: String): ImageVector? = when (name) {
     "mood" -> KitIcons.SentimentSatisfied
     "energy" -> KitIcons.Favorite
     "xp" -> KitIcons.StarOutline
+    "star" -> KitIcons.StarOutline
     "friend" -> KitIcons.HandHeart
     "coin" -> KitIcons.Payments
     "item" -> KitIcons.Storefront
