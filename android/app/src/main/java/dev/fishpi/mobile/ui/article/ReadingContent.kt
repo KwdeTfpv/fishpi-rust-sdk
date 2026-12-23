@@ -34,6 +34,7 @@ import dev.fishpi.mobile.utils.ArticleContentToken
 import dev.fishpi.mobile.utils.MarkdownImageRegex
 import dev.fishpi.mobile.utils.articleContentTokens
 import dev.fishpi.mobile.utils.cleanMarkdownUrl
+import dev.fishpi.mobile.utils.serverEmojiImages
 import dev.fishpi.mobile.compat.content.safeWebSource
 
 internal fun ReadingComment.label() = author.ifBlank { displayName.ifBlank { userName.ifBlank { "匿名用户" } } }
@@ -50,10 +51,12 @@ internal fun ArticleAvatar(url: String, name: String, compact: Boolean = false) 
 internal class ArticleProseContent(
     val tokens: List<ArticleContentToken>,
     val gallery: List<String>,
+    val emojiImages: Map<String, String>,
 )
 
 @Composable
-internal fun rememberArticleProseContent(source: String, images: List<String>, links: List<String>): ArticleProseContent {
+internal fun rememberArticleProseContent(source: String, images: List<String>, links: List<String>, contentHtml: String = ""): ArticleProseContent {
+    val emojiImages = remember(contentHtml) { serverEmojiImages(contentHtml) }
     val tokens = remember(source, images, links) {
         var index = 0
         val resolved = MarkdownImageRegex.replace(source) { match ->
@@ -64,15 +67,15 @@ internal fun rememberArticleProseContent(source: String, images: List<String>, l
         resolved.articleContentTokens(links, images)
     }
     val gallery = remember(images, tokens) { (images + tokens.filterIsInstance<ArticleContentToken.Image>().map { it.url }).mapNotNull(::publicUrl).distinct() }
-    return remember(tokens, gallery) { ArticleProseContent(tokens, gallery) }
+    return remember(tokens, gallery, emojiImages) { ArticleProseContent(tokens, gallery, emojiImages) }
 }
 
 @Composable
-internal fun ArticleToken(token: ArticleContentToken, gallery: List<String>, onOpenUser: (String) -> Unit, onLink: (String) -> Unit) {
+internal fun ArticleToken(token: ArticleContentToken, gallery: List<String>, onOpenUser: (String) -> Unit, onLink: (String) -> Unit, emojiImages: Map<String, String> = emptyMap()) {
     val media = LocalMediaOverlay.current
     val summaries = LocalArticleLinkSummaries.current
     when (token) {
-        is ArticleContentToken.Text -> RichContent(source = token.markdown, onOpenUser = onOpenUser, markdown = true, onOpenLink = onLink, textSize = MaterialTheme.typography.bodyLarge.fontSize)
+        is ArticleContentToken.Text -> RichContent(source = token.markdown, onOpenUser = onOpenUser, markdown = true, onOpenLink = onLink, textSize = MaterialTheme.typography.bodyLarge.fontSize, emojiImages = emojiImages)
         is ArticleContentToken.Image -> publicUrl(token.url)?.let { url ->
             FishPiAsyncImage(
                 FishPiImageUrls.imageThumbnail(url, 720, 520),
@@ -96,10 +99,10 @@ internal fun ArticleToken(token: ArticleContentToken, gallery: List<String>, onO
 }
 
 @Composable
-internal fun ArticleProse(source: String, images: List<String>, links: List<String>, onOpenUser: (String) -> Unit, onLink: (String) -> Unit) {
-    val content = rememberArticleProseContent(source, images, links)
+internal fun ArticleProse(source: String, images: List<String>, links: List<String>, onOpenUser: (String) -> Unit, onLink: (String) -> Unit, contentHtml: String = "") {
+    val content = rememberArticleProseContent(source, images, links, contentHtml)
     Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
-        content.tokens.forEach { token -> ArticleToken(token, content.gallery, onOpenUser, onLink) }
+        content.tokens.forEach { token -> ArticleToken(token, content.gallery, onOpenUser, onLink, content.emojiImages) }
     }
 }
 
@@ -153,7 +156,7 @@ internal fun ArticleComment(reader: ArticleReader, comment: ReadingComment, repl
             Text(comment.label(), Modifier.clickable(enabled = user.isNotBlank()) { onOpenUser(user) }, fontWeight = FontWeight.SemiBold)
             if (comment.time.isNotBlank()) Text(comment.time, style = MaterialTheme.typography.labelMedium, color = Kit.colors.muted)
             if (comment.replyId.isNotBlank()) Text("回复 ${replied?.label() ?: "评论 ${comment.replyId}"}", color = Kit.colors.link, style = MaterialTheme.typography.labelMedium)
-            ArticleProse(comment.content.orEmpty(), comment.imageUrls, comment.linkUrls, onOpenUser, onLink)
+            ArticleProse(comment.content.orEmpty(), comment.imageUrls, comment.linkUrls, onOpenUser, onLink, comment.contentHtml)
             Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
                 val thanked = comment.thanked == true
                 CommentAction(KitIcons.ArrowBendUpLeft, "回复", reader.canWrite, onReply)

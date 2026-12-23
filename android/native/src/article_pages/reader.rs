@@ -19,12 +19,19 @@ pub(super) async fn detail(s: Session, id: String) -> NativeResult<Value> {
             .map(|q| json!({"offer":q.offer_point,"accepted":q.accepted}))
     );
     a["content"] = d.content.into();
+    a["contentHtml"] = d.content_html.into();
     a["thought"] = matches!(d.content_format, ContentFormat::Thought).into();
     a["commentable"] = json!(d.commentable);
     a["rewardPoint"] = d.reward_point.into();
     a["rewarded"] = d.rewarded.into();
     a["rewardContent"] = if d.rewarded {
         d.reward_content
+    } else {
+        String::new()
+    }
+    .into();
+    a["rewardContentHtml"] = if d.rewarded {
+        d.reward_content_html
     } else {
         String::new()
     }

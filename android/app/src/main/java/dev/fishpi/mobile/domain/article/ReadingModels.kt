@@ -47,6 +47,7 @@ internal data class ReadingComment(
     val thanked: Boolean?,
     val replyId: String,
     val avatar: String,
+    val contentHtml: String = "",
 )
 
 internal data class ReadingArticle(
@@ -79,6 +80,8 @@ internal data class ReadingArticle(
     val statement: Int,
     val offer: Long?,
     val accepted: Boolean,
+    val contentHtml: String = "",
+    val rewardContentHtml: String = "",
 )
 
 private fun markdownImages(source: String): List<String> = source.extractImageTokens().filter { it.type == MarkdownMediaType.Image }.map { it.url }
@@ -98,6 +101,8 @@ internal fun JSONObject.readingArticle(): ReadingArticle {
         optBoolean("collected") ?: false, optBoolean("subscribed") ?: false, t?.optBoolean("selected") ?: false,
         getBoolean("rewarded"), 0, getLong("rewardPoint"), getString("rewardContent"), v?.optInt("value") ?: 0,
         optBoolean("commentable") ?: false, optInt("statement") ?: 0, q?.getLong("offer"), q?.optBoolean("accepted") ?: false,
+        if (isNull("contentHtml")) "" else optString("contentHtml"),
+        if (isNull("rewardContentHtml")) "" else optString("rewardContentHtml"),
     )
 }
 
@@ -111,5 +116,6 @@ internal fun JSONObject.readingComment(): ReadingComment {
         getString("id"), a.getString("uid"), a.getString("label"), "", a.getString("name"), articleTime(getLong("createdAt")),
         content, images, markdownLinks(content.orEmpty(), images), v?.getLong("up"), v?.getLong("down"), t?.getLong("count"),
         v?.optInt("value"), t?.optBoolean("selected"), if (isNull("parent")) "" else getString("parent"), a.getString("avatar"),
+        if (isNull("contentHtml")) "" else optString("contentHtml"),
     )
 }

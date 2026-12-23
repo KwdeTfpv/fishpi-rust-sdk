@@ -7,7 +7,7 @@ use fishpi_sdk::{
 
 pub(super) fn row(id: &str, c: Comment) -> NativeResult<Value> {
     same(id, &c.article_id)?;
-    let mut v = json!({"id":c.id,"parent":c.parent_id,"createdAt":c.created_at,"content":c.content.as_ref().map(|x|&x.markdown),"author":feeds::author(&c.author,c.anonymous)});
+    let mut v = json!({"id":c.id,"parent":c.parent_id,"createdAt":c.created_at,"content":c.content.as_ref().map(|x|&x.markdown),"contentHtml":c.content.as_ref().map(|x|&x.html),"author":feeds::author(&c.author,c.anonymous)});
     if let Some(i) = c.interactions {
         v["vote"] = json!({"value":reader::vote(i.vote.vote),"up":i.vote.up_count,"down":i.vote.down_count});
         v["thanks"] = json!({"selected":i.thanks.thanked,"count":i.thanks.thank_count,"cost":i.thanks.thank_point});

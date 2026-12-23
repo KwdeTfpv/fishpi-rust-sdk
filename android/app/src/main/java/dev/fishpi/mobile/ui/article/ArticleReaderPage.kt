@@ -112,7 +112,7 @@ internal fun ArticleReaderPage(
             }
             val pagePad = when (layout) { HomeLayout.A -> Kit.sizes.page; HomeLayout.B -> KitSpacing.md; HomeLayout.C -> Kit.sizes.section }
             val byId = remember(reader.comments) { reader.comments.associateBy { it.id } }
-            val prose = rememberArticleProseContent(detail.markdown, detail.imageUrls, detail.linkUrls)
+            val prose = rememberArticleProseContent(detail.markdown, detail.imageUrls, detail.linkUrls, detail.contentHtml)
             val coverProgress by animateFloatAsState(
                 targetValue = if (bodyState.firstVisibleItemIndex > 0) 1f else (bodyState.firstVisibleItemScrollOffset / 224f).coerceIn(0f, 1f),
                 animationSpec = tween(180),
@@ -176,7 +176,7 @@ internal fun ArticleReaderPage(
                             itemsIndexed(prose.tokens, key = { index, _ -> "prose-$index" }) { index, token ->
                                 KitMeasure(pagePad) {
                                     Column(Modifier.padding(bottom = if (index == prose.tokens.lastIndex) KitSpacing.xl else KitSpacing.md)) {
-                                        ArticleToken(token, prose.gallery, onOpenUser, onLink)
+                                        ArticleToken(token, prose.gallery, onOpenUser, onLink, prose.emojiImages)
                                     }
                                 }
                             }
@@ -302,7 +302,7 @@ private fun RewardArea(
         if (unlocked) {
             Column(Modifier.padding(horizontal = KitSpacing.lg, vertical = KitSpacing.md)) {
                 if (detail.rewardContent.isNotBlank()) {
-                    ArticleProse(detail.rewardContent, emptyList(), emptyList(), onOpenUser, onLink)
+                    ArticleProse(detail.rewardContent, emptyList(), emptyList(), onOpenUser, onLink, detail.rewardContentHtml)
                 } else {
                     Text("作者没有设置打赏内容", style = MaterialTheme.typography.bodySmall, color = c.muted)
                 }

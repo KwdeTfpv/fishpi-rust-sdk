@@ -37,6 +37,7 @@ import coil3.asDrawable
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import dev.fishpi.mobile.FishPiImageUrls
+import dev.fishpi.mobile.FishPiOriginalImage
 import dev.fishpi.mobile.compat.content.*
 import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.ui.kit.Kit
@@ -55,7 +56,7 @@ import io.noties.markwon.ext.tables.TablePlugin
 import io.noties.markwon.html.HtmlPlugin
 
 @Composable
-internal fun RichContent(source: String, onOpenUser: (String) -> Unit, modifier: Modifier = Modifier, markdown: Boolean = false, onOpenLink: ((String) -> Unit)? = null, textSize: TextUnit? = null) {
+internal fun RichContent(source: String, onOpenUser: (String) -> Unit, modifier: Modifier = Modifier, markdown: Boolean = false, onOpenLink: ((String) -> Unit)? = null, textSize: TextUnit? = null, emojiImages: Map<String, String> = emptyMap()) {
     val parts = remember(source, markdown) { contentBlocks(source, markdown) }
     val images = remember(parts) { parts.filterIsInstance<ContentBlock.Asset>().filterNot { it.video }.map { it.src } }
     val media = LocalMediaOverlay.current
@@ -72,7 +73,7 @@ internal fun RichContent(source: String, onOpenUser: (String) -> Unit, modifier:
     Column(modifier, verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
         var ordinal = 0
         parts.forEach { p -> when (p) {
-            is ContentBlock.Body -> if (p.value.isNotBlank()) RichBody(p.value, markdown, open, textSize ?: MaterialTheme.typography.bodyMedium.fontSize)
+            is ContentBlock.Body -> if (p.value.isNotBlank()) RichBody(p.value, markdown, open, textSize ?: MaterialTheme.typography.bodyMedium.fontSize, emojiImages)
             is ContentBlock.Asset -> if (p.video) VideoCard(p.label) { media.openVideo(p.src) } else {
                 val index = ordinal++
                 val isGif = p.src.hasGifSuffix()
@@ -109,7 +110,7 @@ private val PlayTriangle: ImageVector = ImageVector.Builder("Play", 24.dp, 24.dp
 private val inlineTag = Regex("""<img\b[^>]*?\s(?:src|data-src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>""", RegexOption.IGNORE_CASE)
 
 @Composable
-private fun RichBody(source: String, markdown: Boolean, open: (String) -> Unit, textSize: TextUnit) {
+private fun RichBody(source: String, markdown: Boolean, open: (String) -> Unit, textSize: TextUnit, emojiImages: Map<String, String>) {
     val context = LocalContext.current
     val loader = rememberFishPiImageLoader()
     val currentOpen by rememberUpdatedState(open)
@@ -120,9 +121,9 @@ private fun RichBody(source: String, markdown: Boolean, open: (String) -> Unit, 
         override fun configureConfiguration(builder: MarkwonConfiguration.Builder) { builder.linkResolver { _, url -> currentOpen(url) } }
         override fun configureTheme(builder: MarkwonTheme.Builder) { builder.linkColor(link) }
     }).build() }
-    val parsed = remember(source, markdown, engine) {
+    val parsed = remember(source, markdown, engine, emojiImages) {
         val inline = mutableListOf<String>()
-        val body = inlineImages(source.renderFishPiEmojiShortcodes()) { uri ->
+        val body = inlineImages(source.renderFishPiEmojiShortcodes(emojiImages)) { uri ->
             if (uri == null) "[图片]" else { inline.add(uri); "\uFFFC" }
         }
         val text = if (markdown) engine.toMarkdown(body) else Html.fromHtml(body, Html.FROM_HTML_MODE_COMPACT)
@@ -159,7 +160,7 @@ private fun RichBody(source: String, markdown: Boolean, open: (String) -> Unit, 
             at = parsed.first.indexOf('\uFFFC', at + 1)
             val place = at
             if (place < 0) return@forEach
-            val image = loader.execute(ImageRequest.Builder(context).data(url).size(edge, edge).build()).image ?: return@forEach
+            val image = loader.execute(ImageRequest.Builder(context).data(url).size(edge, edge).apply { extras.set(FishPiOriginalImage, true) }.build()).image ?: return@forEach
             loaded[place] = image.asDrawable(context.resources).mutate().also { it.setBounds(0, 0, edge, edge) }
         }
         val target = host
