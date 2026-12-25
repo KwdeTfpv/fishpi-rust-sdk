@@ -29,12 +29,10 @@ internal suspend fun Context.saveImageToGallery(source: String): String {
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
             ?: throw IOException("无法创建图片文件")
         try {
-            openImageStream(source).use { input ->
-                (resolver.openOutputStream(uri) ?: throw IOException("无法写入图片文件")).use { output -> input.copyTo(output) }
-            }
+            copyImage(source) { resolver.openOutputStream(uri) ?: throw IOException("无法写入图片文件") }
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
+            if (resolver.update(uri, values, null, null) != 1) throw IOException("无法将图片发布到相册")
         } catch (error: Throwable) {
             resolver.delete(uri, null, null)
             throw error
@@ -42,8 +40,13 @@ internal suspend fun Context.saveImageToGallery(source: String): String {
         return name
     }
     val directory = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "FishPi").apply { mkdirs() }
-    val file = File(directory, name)
-    openImageStream(source).use { input -> file.outputStream().use { input.copyTo(it) } }
-    MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf(mime), null)
-    return name
+    val file = File.createTempFile("FishPi-", ".$extension", directory)
+    try {
+        copyImage(source) { file.outputStream() }
+        MediaScannerConnection.scanFile(this, arrayOf(file.absolutePath), arrayOf(mime), null)
+        return file.name
+    } catch (error: Throwable) {
+        file.delete()
+        throw error
+    }
 }

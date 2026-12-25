@@ -184,10 +184,8 @@ data class ChatReactionUpdate(
 )
 
 data class UploadedChatFile(
-    val filename: String,
     val url: String,
     val markdown: String,
-    val type: String = "image",
 )
 
 data class EmojiGroupView(

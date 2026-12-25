@@ -53,7 +53,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.FileProvider
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
@@ -67,15 +66,12 @@ import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.ui.kit.KitProgressBar
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitTextAction
-import dev.fishpi.mobile.ui.media.cleanupSharedImageCache
-import dev.fishpi.mobile.ui.media.imageExtensionOf
-import dev.fishpi.mobile.ui.media.openImageStream
+import dev.fishpi.mobile.ui.media.withSharedImage
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.fishpi.mobile.ui.overlay.MediaOverlayRequest
 import dev.fishpi.mobile.ui.overlay.PlaybackSession
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import dev.fishpi.mobile.ui.kit.KitBrandLoading
@@ -138,14 +134,11 @@ private fun ImageDeck(images: List<String>, initial: Int, dismiss: () -> Unit) {
         scope.launch { try { block() } catch (e: java.util.concurrent.CancellationException) { throw e } catch (e: Exception) { FishPiNotifier.error(e.message ?: "操作失败") } finally { busy = false } }
     }
     fun shareImage() = perform {
-        val shareUri = withContext(Dispatchers.IO) {
-            context.cleanupSharedImageCache()
-            val dir = File(context.cacheDir, "shared-images").apply { mkdirs() }
-            val output = File.createTempFile("image-", ".${context.imageExtensionOf(src)}", dir)
-            context.openImageStream(src).use { i -> output.outputStream().use { i.copyTo(it) } }
-            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", output)
+        context.withSharedImage(src) { uri ->
+            val share = Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            context.startActivity(Intent.createChooser(share, "分享原图"))
         }
-        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/*").putExtra(Intent.EXTRA_STREAM, shareUri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "分享原图"))
     }
     fun saveImage() = perform {
         withContext(Dispatchers.IO) { context.saveImageToGallery(src) }

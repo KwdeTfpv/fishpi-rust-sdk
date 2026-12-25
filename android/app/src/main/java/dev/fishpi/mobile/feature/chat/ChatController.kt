@@ -836,14 +836,8 @@ internal class ChatController(
 
     private fun pickAttachment(uri: android.net.Uri, isVideo: Boolean) {
         val current = _legacyComposerState.value
-        val uploadId = uploadQueue.enqueue(sessionHandle, uri, isVideo)
-        val (nextAttachments, nextInput, nextCursor) = current.attachments.append(
-            text = current.input,
-            cursor = current.cursorPosition,
-            uploadId = uploadId,
-            previewUri = uri,
-            isVideo = isVideo,
-        )
+        val (nextAttachments, nextInput, nextCursor) = dev.fishpi.mobile.data.UploadSession(sessionHandle, uploadQueue)
+            .attach(current.attachments, current.input, current.cursorPosition, uri, isVideo)
         _legacyComposerState.update {
             it.copy(
                 input = nextInput,

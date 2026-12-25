@@ -1,7 +1,5 @@
 package dev.fishpi.mobile.utils
 
-import coil3.Image
-
 internal fun adaptiveImageBoxSize(
     imageWidth: Int,
     imageHeight: Int,
@@ -26,9 +24,4 @@ internal fun adaptiveImageBoxSize(
         width = (height * ratio).toInt().coerceAtLeast(1).coerceAtMost(maxWidth)
     }
     return width to height
-}
-
-internal fun Image.adaptiveComposeImageRatio(fallback: Float): Float {
-    if (width <= 0 || height <= 0) return fallback
-    return (width.toFloat() / height.toFloat()).coerceIn(0.18f, 8f)
 }

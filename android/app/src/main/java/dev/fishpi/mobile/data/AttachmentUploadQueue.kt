@@ -47,15 +47,24 @@ internal class AttachmentUploadQueue private constructor(private val context: Co
     @Synchronized fun uploads(handle: Long): StateFlow<Map<Long, AttachmentUpload>> =
         if (accounts.value.current?.handle != handle) inactive else partition(handle).asStateFlow()
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun stream(handle: Long): Flow<Map<Long, AttachmentUpload>> =
         accounts.map { it.current?.handle }.distinctUntilChanged().flatMapLatest { current ->
             if (current == handle) partition(handle) else inactive
         }
-    private fun partition(handle: Long) = partitions.getOrPut(handle) { MutableStateFlow(emptyMap()) }
+    @Synchronized private fun partition(handle: Long) = partitions.getOrPut(handle) { MutableStateFlow(emptyMap()) }
     private data class Owner(val handle: Long, val signal: CancellationSignal, val job: Job)
     private val owners = HashMap<Long, Owner>()
 
     init {
+        scope.launch {
+            val stale = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+            File(context.cacheDir, "chat_uploads").listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < stale && CAMERA.matches("/cache/chat_uploads/${file.name}")) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
         scope.launch {
             accounts.collect {
                 synchronized(this@AttachmentUploadQueue) {
@@ -66,6 +75,9 @@ internal class AttachmentUploadQueue private constructor(private val context: Co
             }
         }
     }
+
+    @Synchronized fun ownsCamera(uri: Uri): Boolean = isCameraUri(context, uri) &&
+        partitions.values.any { map -> map.value.values.any { it.previewUri == uri } }
 
     @Synchronized fun enqueue(handle: Long, uri: Uri, isVideo: Boolean): Long {
         check(accounts.value.current?.handle == handle) { "账号已切换，请重新选择附件" }
@@ -187,9 +199,12 @@ internal class AttachmentUploadQueue private constructor(private val context: Co
                 val receipt = accountData(MediaLibraryNative.upload(handle, record.id, local, local.length(), name, mime))
                 if (receipt.optBoolean("rejected")) reject("服务端拒绝了此文件，可重选或手动重试")
                 val url = receipt.getString("url")
-                val type = when { mime.startsWith("image/") -> "image"; mime.startsWith("video/") -> "video"; else -> "file" }
-                val prefix = when (type) { "image" -> "![图片]"; "video" -> "[视频]"; else -> "[附件]" }
-                return UploadedChatFile(name, url, "$prefix($url)", type)
+                val prefix = when {
+                    mime.startsWith("image/") -> "![图片]"
+                    mime.startsWith("video/") -> "[视频]"
+                    else -> "[附件]"
+                }
+                return UploadedChatFile(url, "$prefix($url)")
             }
         } finally { temp.delete() }
     }

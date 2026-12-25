@@ -19,7 +19,7 @@ import dev.fishpi.mobile.ui.room.composer.*
 internal fun PrivateDock(peer: PrivatePeer, sending: Boolean, tray: RoomTray, onTray: (RoomTray) -> Unit, panelHeight: Dp) {
     val model = peer.draft
     val draft by model.state.collectAsState()
-    val picker = rememberChatAttachmentPicker(onPicked = { uri, video -> model.attach(uri, video); onTray(RoomTray.None) }, onError = peer::errorMessage)
+    val picker = rememberChatAttachmentPicker(draftKey = "private:${peer.name}", onPicked = { uri, video -> model.attach(uri, video); onTray(RoomTray.None) }, onError = peer::errorMessage)
     val tools = listOf(
         ChatToolAction("gallery", "相册", KitIcons.Photo, onClick = picker::openGallery),
         ChatToolAction("camera", "拍照", KitIcons.CameraAlt, onClick = picker::openCamera),

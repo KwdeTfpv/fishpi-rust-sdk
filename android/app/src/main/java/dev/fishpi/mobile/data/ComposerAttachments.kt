@@ -1,10 +1,8 @@
 package dev.fishpi.mobile.data
 
 import android.net.Uri
-import dev.fishpi.mobile.utils.attachmentPlaceholderIndexes
-import dev.fishpi.mobile.utils.insertAttachmentPlaceholder
-import dev.fishpi.mobile.utils.removeAttachmentPlaceholder
-import dev.fishpi.mobile.utils.resolveAttachmentPlaceholders
+import dev.fishpi.mobile.utils.DraftEdit
+import dev.fishpi.mobile.utils.attachmentPlaceholder
 
 data class ComposerAttachment(
     val index: Int,
@@ -14,10 +12,12 @@ data class ComposerAttachment(
     val status: AttachmentUpload.Status = AttachmentUpload.Status.Uploading,
     val uploaded: UploadedChatFile? = null,
     val error: String? = null,
-    val referenced: Boolean = true,
+    val offset: Int,
     val progress: Int = -2,
     val canRetry: Boolean = false,
 ) {
+    val referenced: Boolean get() = offset >= 0
+    val token: String get() = attachmentPlaceholder(index)
     val statusLabel: String get() = when {
         status == AttachmentUpload.Status.Failed -> error ?: "上传失败"
         status == AttachmentUpload.Status.Uploading -> when (progress) {
@@ -33,6 +33,7 @@ data class ComposerAttachment(
 
 data class ComposerAttachments(
     val items: List<ComposerAttachment> = emptyList(),
+    private val source: String = "",
 ) {
     val isEmpty: Boolean get() = items.isEmpty()
 
@@ -56,23 +57,26 @@ data class ComposerAttachments(
         isVideo: Boolean,
     ): Triple<ComposerAttachments, String, Int> {
         val index = (items.maxOfOrNull { it.index } ?: 0) + 1
-        val (nextText, nextCursor) = insertAttachmentPlaceholder(text, index, cursor)
-        val attachment = ComposerAttachment(
-            index = index,
-            uploadId = uploadId,
-            previewUri = previewUri,
-            isVideo = isVideo,
-        )
-        return Triple(copy(items = items + attachment), nextText, nextCursor)
+        val existing = syncReferences(text).items
+        val position = cursor.coerceIn(0, text.length)
+        val inside = existing.find { it.referenced && position > it.offset && position < it.offset + it.token.length }
+        val at = inside?.let { it.offset + it.token.length } ?: position
+        val attachment = ComposerAttachment(index, uploadId, previewUri, isVideo, offset = at)
+        val token = attachment.token
+        val nextText = text.replaceRange(at, at, token)
+        val shifted = existing.map { if (it.offset < at) it else it.copy(offset = it.offset + token.length) }
+        return Triple(ComposerAttachments(shifted + attachment, nextText), nextText, at + token.length)
     }
 
     fun removeAt(text: String, index: Int): Pair<ComposerAttachments, String> {
-        if (items.none { it.index == index }) return this to text
-        val nextText = removeAttachmentPlaceholder(text, index)
-        val nextItems = items
-            .filterNot { it.index == index }
-            .map { if (it.index > index) it.copy(index = it.index - 1) else it }
-        return copy(items = nextItems) to nextText
+        val snapshot = syncReferences(text)
+        val target = snapshot.items.find { it.index == index } ?: return snapshot to text
+        val remaining = snapshot.items - target
+        val next = if (target.referenced) text.removeRange(target.offset, target.offset + target.token.length) else text
+        val shifted = remaining.map {
+            if (target.referenced && it.offset > target.offset) it.copy(offset = it.offset - target.token.length) else it
+        }
+        return ComposerAttachments(shifted, if (shifted.isEmpty()) "" else next) to next
     }
 
     fun syncFrom(uploads: Map<Long, AttachmentUpload>): ComposerAttachments {
@@ -85,18 +89,29 @@ data class ComposerAttachments(
     }
 
     fun syncReferences(text: String): ComposerAttachments {
-        if (items.isEmpty()) return this
-        val present = attachmentPlaceholderIndexes(text).toSet()
-        val next = items.map { it.copy(referenced = it.index in present) }
-        return if (next == items) this else copy(items = next)
+        if (items.isEmpty() || source == text) return this
+        val edit = DraftEdit(source, text)
+        return ComposerAttachments(items.map { item ->
+            val at = edit.move(item.offset, item.token.length)
+            item.copy(offset = if (at >= 0 && text.startsWith(item.token, at)) at else -1)
+        }, text)
     }
 
     fun resolve(text: String): String {
-        val markdown = items.filter { it.referenced }.associate { item ->
-            val receipt = item.uploaded?.markdown
-            check(item.status == AttachmentUpload.Status.Done && !receipt.isNullOrBlank()) { item.error ?: "附件尚未取得上传回执" }
-            item.index to receipt
+        val referenced = syncReferences(text).items.filter { it.referenced }.sortedBy { it.offset }
+        if (referenced.isEmpty()) return text
+        return buildString {
+            var from = 0
+            for (item in referenced) {
+                val receipt = item.uploaded?.markdown
+                check(item.status == AttachmentUpload.Status.Done && !receipt.isNullOrBlank()) { item.error ?: "附件尚未取得上传回执" }
+                append(text, from, item.offset)
+                if (isNotEmpty() && last() != '\n') append('\n')
+                append(receipt)
+                from = item.offset + item.token.length
+                if (from < text.length && text[from] != '\n') append('\n')
+            }
+            append(text, from, text.length)
         }
-        return resolveAttachmentPlaceholders(text, markdown)
     }
 }

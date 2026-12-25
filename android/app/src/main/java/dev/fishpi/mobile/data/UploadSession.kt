@@ -21,8 +21,14 @@ internal class UploadSession(private val handle: Long, private val queue: Attach
         uri: Uri,
         video: Boolean,
     ): Triple<ComposerAttachments, String, Int> {
-        val (next, value, position) = attachments.append(text, cursor.coerceIn(0, text.length), enqueue(uri, video), uri, video)
-        return Triple(next.syncFrom(queue.uploads(handle).value), value, position)
+        val id = enqueue(uri, video)
+        try {
+            val (next, value, position) = attachments.append(text, cursor, id, uri, video)
+            return Triple(next.syncFrom(progress().value), value, position)
+        } catch (failure: Throwable) {
+            remove(id)
+            throw failure
+        }
     }
 
     fun remove(attachments: ComposerAttachments, text: String, index: Int): Pair<ComposerAttachments, String>? {
