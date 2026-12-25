@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,7 +53,6 @@ import dev.fishpi.mobile.ui.kit.KitBadge
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitButton
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitCard
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitChip
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
@@ -75,21 +72,16 @@ import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitInlineErrorCard
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitInlineLoading
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitListPaging
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitPageLoading
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitPanel
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitReviewLine
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitSectionHeader
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitStatPill
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
@@ -101,7 +93,6 @@ import dev.fishpi.mobile.ui.shell.LocalHomeLayout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.flow.filter
 
 @Composable
 internal fun PointsRoute(handle: Long, onBack: () -> Unit) {
@@ -131,7 +122,7 @@ internal fun PointsRoute(handle: Long, onBack: () -> Unit) {
     }
     KitListPaging(
         listState = listState,
-        enabled = state.loaded && !state.ledgerLoading && state.more,
+        enabled = state.loaded && !state.refreshing && !state.ledgerLoading && state.ledgerError == null && state.more,
         revision = state.rows.size,
         onLoadMore = controller::loadMore,
     )
@@ -170,6 +161,9 @@ internal fun PointsRoute(handle: Long, onBack: () -> Unit) {
                     KitDismissibleMessage(message, onClose = controller::clearMessage)
                 }
             }
+            if (state.loaded) state.error?.let { detail ->
+                item(key = "refresh-error") { KitInlineErrorCard(detail, onRetry = { controller.load() }) }
+            }
             when {
                 state.loading && !state.loaded -> item(key = "loading") {
                     Box(Modifier.fillParentMaxHeight(0.7f).fillMaxWidth()) { KitSkeletonList(rows = 4) }
@@ -205,8 +199,8 @@ internal fun PointsRoute(handle: Long, onBack: () -> Unit) {
                                 )
                                 KitActionRow(
                                     KitIcons.Edit,
-                                    "修改昵称",
-                                    "使用积分或改名卡修改昵称",
+                                    "修改用户名",
+                                    "使用积分或改名卡修改用户名",
                                     onClick = { renameOpen = true },
                                     enabled = !state.busy,
                                 )
@@ -260,6 +254,7 @@ internal fun PointsRoute(handle: Long, onBack: () -> Unit) {
             busy = state.busy,
             onCancel = controller::cancelInvitationQuote,
             onConfirm = controller::purchaseInvitation,
+            onAcknowledge = controller::acknowledge,
         )
     }
     state.invitationReceipt?.let { receipt ->
@@ -285,6 +280,7 @@ internal fun PointsRoute(handle: Long, onBack: () -> Unit) {
             busy = state.busy,
             onCancel = controller::cancelRename,
             onConfirm = controller::confirmRename,
+            onAcknowledge = controller::acknowledge,
         )
     }
     state.renameReceipt?.let { receipt ->
@@ -363,11 +359,26 @@ private fun InvitationDialog(
 }
 
 @Composable
+private fun AcknowledgeOrder(busy: Boolean, onAcknowledge: () -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    KitTextAction("已核实，解除记录", { confirming = true }, enabled = !busy)
+    if (confirming) dev.fishpi.mobile.ui.kit.KitConfirmDialog(
+        title = "确认已核实原操作？",
+        text = "请先核对积分流水、背包或账号信息。解除不会撤销原操作，且无法再恢复原回执。重新提交可能再次扣费或消耗改名卡。",
+        confirmLabel = "已核实，解除",
+        confirmEnabled = !busy,
+        onDismissRequest = { confirming = false },
+        onConfirm = { confirming = false; onAcknowledge() },
+    )
+}
+
+@Composable
 private fun InvitationQuoteDialog(
     quote: InvitationQuote,
     busy: Boolean,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
+    onAcknowledge: () -> Unit,
 ) {
     KitDialog(
         onDismissRequest = { if (!busy) onCancel() },
@@ -378,11 +389,13 @@ private fun InvitationQuoteDialog(
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+                if (quote.recovering) AcknowledgeOrder(busy, onAcknowledge)
                 KitReviewLine("扣除积分", "${quote.costPoints} 积分")
                 KitReviewLine("当前余额", quote.balance?.let { "$it 积分" } ?: "未能复核")
                 KitHairline()
                 Text(
-                    "确认后将立即扣除积分并生成邀请码，邀请码生成后不可撤销。",
+                    if (quote.recovering) "上次购买结果待核实。确认将按原请求重试，若已成交将恢复原邀请码，否则可能扣费。"
+                    else "确认后将立即扣除积分并生成邀请码，邀请码生成后不可撤销。",
                     style = MaterialTheme.typography.bodySmall,
                     color = Kit.colors.muted,
                 )
@@ -430,14 +443,14 @@ private fun RenameDialog(
 ) {
     KitDialog(
         onDismissRequest = { if (!busy) onClose() },
-        title = "修改昵称",
+        title = "修改用户名",
         actions = {
             KitTextAction("取消", onClose, enabled = !busy, compact = true)
             KitTextAction("下一步", onNext, enabled = !busy, compact = true)
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
-                KitFieldRow("新昵称") {
+                KitFieldRow("新用户名") {
                     KitTextField(
                         value = name,
                         onValueChange = onNameChange,
@@ -454,7 +467,8 @@ private fun RenameDialog(
                     }
                 }
                 Text(
-                    if (useCard) "将消耗 1 张改名卡，确认前会复核改名卡数量。" else "将按服务端当前定价扣除积分，确认前会复核余额。",
+                    "修改的是账号用户名，不是资料昵称。若有待核实的改名，下一步将先显示原请求。" +
+                        if (useCard) "将消耗 1 张改名卡。" else "下一步将显示协议标价。",
                     style = MaterialTheme.typography.bodySmall,
                     color = Kit.colors.muted,
                 )
@@ -468,6 +482,7 @@ private fun RenameQuoteDialog(
     busy: Boolean,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
+    onAcknowledge: () -> Unit,
 ) {
     val quote: RenameQuote = pending.quote
     KitDialog(
@@ -475,20 +490,26 @@ private fun RenameQuoteDialog(
         title = "确认改名",
         actions = {
             KitTextAction("返回", onCancel, enabled = !busy, compact = true)
-            KitTextAction(if (busy) "提交中…" else "确认改名", onConfirm, enabled = !busy, compact = true)
+            KitTextAction(
+                if (busy) "提交中…" else if (quote.recovering) "重试原操作" else "确认改名",
+                onConfirm, enabled = !busy && (pending.useCard || (quote.costPoints ?: 0) > 0), compact = true,
+            )
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                KitReviewLine("新昵称", quote.name)
+                if (quote.recovering) AcknowledgeOrder(busy, onAcknowledge)
+                KitReviewLine("新用户名", quote.name)
                 KitReviewLine("支付方式", if (quote.mode == "card") "改名卡" else "积分")
                 if (quote.mode == "card") {
-                    KitReviewLine("当前改名卡", "${quote.nameCards} 张")
+                    if (!quote.recovering) KitReviewLine("当前改名卡", "${quote.nameCards} 张")
                 } else {
+                    KitReviewLine("协议标价", quote.costPoints?.takeIf { it > 0 }?.let { "$it 积分" } ?: "待核实，暂不能提交")
                     KitReviewLine("当前余额", quote.balance?.let { "$it 积分" } ?: "未能复核")
                 }
                 KitHairline()
+                if (quote.recovering) Text("上次改名结果待核实，将按以上原请求重试。已成交则恢复原回执，否则可能扣费或用卡。", color = Kit.colors.warm)
                 Text(
-                    if (quote.mode == "card") "确认后将消耗 1 张改名卡并立即生效。" else "确认后将扣除积分并立即生效。",
+                    if (quote.mode == "card") "确认后将消耗 1 张改名卡并立即生效。" else "标价来自 V3 改用户名接口文档，并非实时报价。确认后立即扣费，实扣以回执为准。",
                     style = MaterialTheme.typography.bodySmall,
                     color = Kit.colors.muted,
                 )
@@ -500,22 +521,22 @@ private fun RenameQuoteDialog(
 private fun RenameReceiptDialog(receipt: RenameReceipt, onDismiss: () -> Unit) {
     KitDialog(
         onDismissRequest = onDismiss,
-        title = "昵称已更新",
+        title = "用户名已更新",
         dismissLabel = null,
         confirmLabel = "完成",
         onConfirm = onDismiss,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                KitReviewLine("新昵称", receipt.userName)
+                KitReviewLine("新用户名", receipt.userName)
                 if (receipt.mode == "card") {
                     val cards = receipt.bag.firstOrNull { it.code == "nameCard" }?.count ?: 0
                     KitReviewLine("剩余改名卡", "$cards 张")
                 } else {
-                    KitReviewLine("扣除积分", "${receipt.paidPoints ?: 0} 积分")
+                    KitReviewLine("扣除积分", receipt.paidPoints?.let { "$it 积分" } ?: "待核实，请查看积分明细")
                 }
                 KitHairline()
                 Text(
-                    "昵称修改已生效，部分页面可能需要刷新后显示新昵称。",
+                    "用户名修改已生效，部分页面可能需要刷新后显示新用户名。",
                     style = MaterialTheme.typography.bodySmall,
                     color = Kit.colors.muted,
                 )
@@ -539,7 +560,3 @@ private fun invitationStatusTint(status: InvitationStatusView) = when (status.st
 
 private fun pointsDate(millis: Long): String =
     SimpleDateFormat("yyyy年M月d日", Locale.CHINA).format(Date(millis))
-
-
-
-

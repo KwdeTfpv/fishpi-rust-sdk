@@ -48,7 +48,7 @@ internal data class PointsOverview(
 
 internal data class InvitationStatusView(val code: String, val status: String)
 
-internal data class InvitationQuote(val costPoints: Long, val balance: Long?)
+internal data class InvitationQuote(val costPoints: Long, val balance: Long?, val recovering: Boolean = false)
 
 internal data class InvitationReceipt(val code: String, val expiresAt: Long, val paidPoints: Long)
 
@@ -57,6 +57,8 @@ internal data class RenameQuote(
     val name: String,
     val balance: Long?,
     val nameCards: Long,
+    val costPoints: Long?,
+    val recovering: Boolean = false,
 )
 
 internal data class RenameReceipt(
@@ -115,6 +117,7 @@ internal class PointsAccount(private val handle: Long) {
             name = data.getString("name"),
             balance = data.longOrNull("balance"),
             nameCards = data.optLong("nameCards"),
+            costPoints = data.longOrNull("costPoints"),
         )
     }
 

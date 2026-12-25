@@ -222,8 +222,6 @@ internal data class AdminTaskReceipt(
     val replayed: Boolean,
 )
 
-internal data class AdminTaskItem(val ip: String, val status: String)
-
 internal data class AdminTask(
     val taskId: String,
     val kind: String,
@@ -656,14 +654,14 @@ internal class AdminAccount(private val handle: Long) {
             AdminReportPage(rows.map { it.report() }, current, data.optBoolean("hasMore"))
         }
 
+    private fun JSONObject.reportResolution() = AdminReportResolution(optString("id"), optInt("handled"), optLong("updatedAt"))
+
     suspend fun reportHandle(key: String, id: String): AdminReportResolution = withContext(Dispatchers.IO) {
-        val data = accountData(AdminNative.reportHandle(handle, key, id))
-        AdminReportResolution(data.optString("id"), data.optInt("handled"), data.optLong("updatedAt"))
+        accountData(AdminNative.reportHandle(handle, key, id)).reportResolution()
     }
 
     suspend fun reportIgnore(key: String, id: String): AdminReportResolution = withContext(Dispatchers.IO) {
-        val data = accountData(AdminNative.reportIgnore(handle, key, id))
-        AdminReportResolution(data.optString("id"), data.optInt("handled"), data.optLong("updatedAt"))
+        accountData(AdminNative.reportIgnore(handle, key, id)).reportResolution()
     }
 
     suspend fun ipSummary(): AdminIpSummary = withContext(Dispatchers.IO) {
@@ -677,15 +675,16 @@ internal class AdminAccount(private val handle: Long) {
         )
     }
 
+    private fun JSONObject.taskReceipt() = AdminTaskReceipt(
+        accepted = optBoolean("accepted"),
+        taskId = optString("taskId").takeIf { it.isNotEmpty() },
+        triggeredAt = if (isNull("triggeredAt")) null else optLong("triggeredAt"),
+        replayed = optBoolean("replayed"),
+    )
+
     suspend fun ipChange(key: String, action: String, addresses: String): AdminTaskReceipt =
         withContext(Dispatchers.IO) {
-            val data = accountData(AdminNative.ipChange(handle, key, action, addresses))
-            AdminTaskReceipt(
-                accepted = data.optBoolean("accepted"),
-                taskId = data.optString("taskId").takeIf { it.isNotEmpty() },
-                triggeredAt = if (data.isNull("triggeredAt")) null else data.optLong("triggeredAt"),
-                replayed = data.optBoolean("replayed"),
-            )
+            accountData(AdminNative.ipChange(handle, key, action, addresses)).taskReceipt()
         }
 
     suspend fun switches(
@@ -695,15 +694,9 @@ internal class AdminAccount(private val handle: Long) {
         captcha: Boolean,
         threshold: Long,
     ): AdminTaskReceipt = withContext(Dispatchers.IO) {
-        val data = accountData(
+        accountData(
             AdminNative.switches(handle, key, if (firewall) 1 else 0, if (verification) 1 else 0, if (captcha) 1 else 0, threshold),
-        )
-        AdminTaskReceipt(
-            accepted = data.optBoolean("accepted"),
-            taskId = data.optString("taskId").takeIf { it.isNotEmpty() },
-            triggeredAt = if (data.isNull("triggeredAt")) null else data.optLong("triggeredAt"),
-            replayed = data.optBoolean("replayed"),
-        )
+        ).taskReceipt()
     }
 
     suspend fun task(id: String): AdminTask = withContext(Dispatchers.IO) {

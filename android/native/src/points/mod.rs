@@ -161,6 +161,7 @@ call_session!(Java_dev_fishpi_mobile_data_PointsNative_renameQuote, e, owner, s,
             Ok(json!({
                 "mode": "points",
                 "name": pending.new_name(),
+                "costPoints": 1000,
                 "balance": balance,
                 "nameCards": cards,
             }))
@@ -177,7 +178,7 @@ call_session!(Java_dev_fishpi_mobile_data_PointsNative_renameQuote, e, owner, s,
                 "nameCards": cards,
             }))
         }
-        _ => Err(NativeError::invalid("改昵称方式无效")),
+        _ => Err(NativeError::invalid("修改用户名方式无效")),
     }
 });
 
@@ -208,7 +209,7 @@ call_session!(Java_dev_fishpi_mobile_data_PointsNative_rename, e, owner, s, name
                 "bag": bag_json(&receipt.bag),
             }))
         }
-        _ => Err(NativeError::invalid("改昵称方式无效")),
+        _ => Err(NativeError::invalid("修改用户名方式无效")),
     }
 });
 

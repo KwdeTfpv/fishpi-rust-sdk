@@ -53,7 +53,7 @@ internal fun PurchaseStatus(p: AppearancePurchaseUiState, busy: Boolean, check: 
                 is AppearancePurchaseUiState.Review -> if (p.inventory == null) {
                     KitTextAction(if (p.checking) "正在查询…" else "查询权益", check, enabled = !busy && !p.checking, compact = true)
                 } else {
-                    KitTextAction(if (acknowledge) "确认结束核对" else "我已核对", { if (acknowledge) dismiss() else acknowledge = true }, enabled = !busy, compact = true)
+                    KitTextAction(if (acknowledge) "确认结束核对" else "我已核对", { if (acknowledge) dismiss() else acknowledge = true }, enabled = !busy && !p.checking, compact = true)
                 }
                 is AppearancePurchaseUiState.Submitting -> Unit
                 else -> KitTextAction("完成", dismiss, compact = true)
@@ -61,7 +61,7 @@ internal fun PurchaseStatus(p: AppearancePurchaseUiState, busy: Boolean, check: 
             if (p is AppearancePurchaseUiState.Review) KitTextAction("稍后再说", later, enabled = !p.checking, compact = true)
         },
     ) {
-        Text("${p.quote.days} 天 · ${p.quote.points} 积分")
+        Text("商品 ${p.quote.productId} · ${p.quote.days} 天 · ${p.quote.points} 积分")
         when (p) {
             is AppearancePurchaseUiState.Submitting -> Text("正在确认订单，请稍候。")
             is AppearancePurchaseUiState.Confirmed -> {

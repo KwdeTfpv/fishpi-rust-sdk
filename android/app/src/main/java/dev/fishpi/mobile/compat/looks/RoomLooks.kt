@@ -50,7 +50,7 @@ internal fun RoomLooks(
     onSave: () -> Unit,
     onRetryEquip: () -> Unit,
     onRefresh: () -> Unit,
-    onConfirmPurchase: (String, Int) -> Unit,
+    onConfirmPurchase: (dev.fishpi.mobile.domain.appearance.AppearanceQuote) -> Unit,
     onRetryPurchase: () -> Unit,
     onDismissPurchase: () -> Unit,
 ) {
@@ -59,13 +59,17 @@ internal fun RoomLooks(
     val current = appearance.current
     var bubble by remember(current?.bubbleId) { mutableStateOf(current?.bubbleId ?: appearance.bubbleId) }
     var frame by remember(current?.frameId) { mutableStateOf(current?.frameId ?: appearance.frameId) }
-    val cards = remember(shop.items, shop.bubbles, shop.inventory, shop.membership, current) {
+    val cards = remember(shop.items, shop.bubbles, shop.inventory, shop.membership, shop.phase, shop.journalError, current) {
         AppearanceProductKind.entries.flatMap { type -> buildAppearanceProductCards(type, shop, current) }
     }
     val bubbles = cards.filter { it.kind == AppearanceProductKind.Bubble }
     val frames = cards.filter { it.kind == AppearanceProductKind.Frame }
-    val bubbleCard = bubbles.firstOrNull { it.styleId == bubble }
-    val frameCard = frames.firstOrNull { it.styleId == frame }
+    var bubbleSku by remember(current?.bubbleId) { mutableStateOf<String?>(null) }
+    var frameSku by remember(current?.frameId) { mutableStateOf<String?>(null) }
+    val bubbleCard = bubbles.firstOrNull { it.styleId == bubble && (bubbleSku == null || it.sku?.id == bubbleSku) }
+    val frameCard = frames.firstOrNull { it.styleId == frame && (frameSku == null || it.sku?.id == frameSku) }
+    val review = shop.purchase as? AppearancePurchaseUiState.Review
+    var postponed by remember(review?.key) { mutableStateOf(false) }
     val locked = appearance.isSaving || appearance.isLoading || appearance.pendingIdempotencyKey != null || shop.purchase is AppearancePurchaseUiState.Submitting
     val canWrite = current != null && !locked
     val dirty = current != null && (bubble != current.bubbleId || frame != current.frameId)
@@ -84,9 +88,11 @@ internal fun RoomLooks(
     fun tryOn(card: AppearanceProductCard) {
         if (card.kind == AppearanceProductKind.Bubble) {
             bubble = card.styleId
+            bubbleSku = card.sku?.id
             tab = 0
         } else {
             frame = card.styleId
+            frameSku = card.sku?.id
             tab = 1
         }
     }
@@ -129,8 +135,9 @@ internal fun RoomLooks(
                     )
                 }
                 when {
-                    purchaseCard != null -> KitButton("购买", { target = purchaseCard }, enabled = !locked)
-                    dirty -> KitButton("使用", { equip() }, enabled = canWrite)
+                    review != null -> KitButton("核对订单", { postponed = false })
+                    purchaseCard != null -> KitButton("购买", { target = purchaseCard }, enabled = !locked && !shop.isLoading)
+                    dirty -> KitButton("使用", { equip() }, enabled = canWrite && bubbleCard != null && frameCard != null)
                     else -> KitBadge("使用中")
                 }
             }
@@ -141,7 +148,7 @@ internal fun RoomLooks(
                 { tab = it },
                 Modifier.padding(start = Kit.sizes.page, end = Kit.sizes.page, top = KitSpacing.sm, bottom = KitSpacing.xs),
             )
-            val problems = listOfNotNull(shop.error, shop.inventoryError, shop.membershipError).distinct()
+            val problems = listOfNotNull(shop.error, shop.inventoryError, shop.membershipError, shop.journalError, shop.bubblesError).distinct()
             if (problems.isNotEmpty()) {
                 KitStatusLine(problems.joinToString("；"), "重新读取", onRefresh, !locked)
             }
@@ -167,10 +174,10 @@ internal fun RoomLooks(
                     verticalArrangement = Arrangement.spacedBy(KitSpacing.sm),
                     horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm),
                 ) {
-                    items(list, key = { "${it.kind}-${it.styleId}" }) { card ->
+                    items(list, key = { "${it.kind}:${it.sku?.let { sku -> "sku:${sku.id}" } ?: "style:${it.styleId}"}" }) { card ->
                         LookTile(
                             card = card,
-                            selected = card.styleId == (if (card.kind == AppearanceProductKind.Bubble) bubble else frame),
+                            selected = card == (if (card.kind == AppearanceProductKind.Bubble) bubbleCard else frameCard),
                             onClick = { tryOn(card) },
                         )
                     }
@@ -189,11 +196,11 @@ internal fun RoomLooks(
         if (purchaseTarget != null && shop.purchase == null) {
             ConfirmDuration(purchaseTarget.name, purchaseTarget.sku?.quotes.orEmpty(), shop.balance, { target = null }) { quote ->
                 target = null
-                onConfirmPurchase(quote.productId, quote.days)
+                onConfirmPurchase(quote)
             }
         }
-        shop.purchase?.let { purchase ->
-            PurchaseStatus(purchase, shop.purchase is AppearancePurchaseUiState.Submitting, onRetryPurchase, onDismissPurchase, onDismissPurchase)
+        shop.purchase?.takeUnless { it is AppearancePurchaseUiState.Review && postponed }?.let { purchase ->
+            PurchaseStatus(purchase, purchase is AppearancePurchaseUiState.Submitting || (purchase is AppearancePurchaseUiState.Review && shop.isLoading), onRetryPurchase, onDismissPurchase) { postponed = true }
         }
     }
 }

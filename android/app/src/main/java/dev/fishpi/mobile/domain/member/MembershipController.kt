@@ -11,9 +11,11 @@ import dev.fishpi.mobile.data.MemberStatus
 import dev.fishpi.mobile.data.MembershipAccount
 import dev.fishpi.mobile.data.MembershipQuote
 import dev.fishpi.mobile.data.MembershipReceipt
-import dev.fishpi.mobile.data.PointLedgerRow
 import dev.fishpi.mobile.data.account.AccountFailure
-import dev.fishpi.mobile.data.account.AccountRepository
+import dev.fishpi.mobile.domain.command.CommandOrder
+import dev.fishpi.mobile.domain.command.CommandStorageFailure
+import dev.fishpi.mobile.domain.command.rejectedCommand
+import java.util.UUID
 import dev.fishpi.mobile.domain.command.CommandKeyStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +34,7 @@ internal data class MembershipState(
     val currentLevel: MemberLevel? = null,
     val levels: List<MemberLevel> = emptyList(),
     val quote: MembershipQuote? = null,
+    val pending: CommandOrder? = null,
     val quoting: Boolean = false,
     val purchasing: Boolean = false,
     val receipt: MembershipReceipt? = null,
@@ -53,10 +56,8 @@ internal class MembershipController(
     private val scope: CoroutineScope,
 ) {
     private val account = MembershipAccount(handle)
-    private val accountId = AccountRepository.get(context).accounts.value.current
-        ?.takeIf { it.handle == handle }
-        ?.user?.userId.orEmpty()
-    private val keys = CommandKeyStore(context, accountId, "membership-command-keys")
+    private val keys = CommandKeyStore(context, handle, "membership-command-keys")
+    private var order: CommandOrder? = null
     private val _state = MutableStateFlow(MembershipState())
     val state = _state.asStateFlow()
     private var loadJob: Job? = null
@@ -72,6 +73,8 @@ internal class MembershipController(
         }
         loadJob = scope.launch {
             try {
+                val pending = keys.pending("membership")
+                _state.update { it.copy(pending = pending) }
                 val overview = account.overview()
                 if (!active) return@launch
                 _state.update {
@@ -100,26 +103,48 @@ internal class MembershipController(
         }
     }
 
-    fun requestQuote(level: MemberLevel, coupon: String) {
+    fun acknowledge(pending: CommandOrder) {
         val current = _state.value
-        if (current.quoting || current.purchasing) return
-        if (current.status?.active == true) {
+        if (current.pending != pending || current.loading || current.refreshing || current.quoting || current.purchasing || current.quote != null) return
+        _state.update { it.copy(quoting = true) }
+        scope.launch {
+            val message = keys.acknowledge(pending)
+            _state.update { it.copy(quoting = false, message = message) }
+            load(refresh = true)
+        }
+    }
+
+    fun recover() {
+        val pending = _state.value.pending ?: return
+        review(pending.request[1], pending.request[2])
+    }
+
+    fun requestQuote(level: MemberLevel, coupon: String) = review(level.id, coupon.trim())
+
+    private fun review(levelId: String, coupon: String) {
+        val current = _state.value
+        if (current.quoting || current.purchasing || current.loading || current.refreshing) return
+        if (current.pending == null && current.status?.active == true) {
             _state.update { it.copy(message = "当前会员仍在有效期内，暂不能开通新套餐。") }
             return
         }
         _state.update { it.copy(quoting = true, message = null) }
         quoteJob?.cancel()
         quoteJob = scope.launch {
-            val parts = listOf("membership", level.id, coupon.trim(), level.price.toString())
-            val key = keys.key(parts)
             try {
-                val quote = account.quote(level.id, coupon.trim(), key)
+                val original = keys.pending("membership")
+                _state.update { it.copy(pending = original) }
+                if (original != current.pending) {
+                    _state.update { it.copy(quoting = false, message = "待核实记录已变化，请刷新后核对。") }
+                    return@launch
+                }
+                val quote = account.quote(levelId, coupon, UUID.randomUUID().toString())
                 if (!active) return@launch
+                order = original
                 _state.update { it.copy(quoting = false, quote = quote) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                keys.clear(parts, key)
                 _state.update { it.copy(quoting = false, message = memberError(error, "套餐信息复核失败。")) }
             }
         }
@@ -132,50 +157,43 @@ internal class MembershipController(
     fun purchase() {
         val current = _state.value
         val quote = current.quote ?: return
-        if (current.purchasing) return
-        val parts = listOf("membership", quote.level.id, quote.coupon, quote.costPoints.toString())
+        if (current.purchasing || current.quoting || current.refreshing || current.loading) return
+        val original = order
+        if (original == null && quote.membership?.active != false) return
+        val parts = listOf("membership", quote.level.id, quote.coupon)
         _state.update { it.copy(purchasing = true, message = null) }
         scope.launch {
-            val key = keys.key(parts)
             try {
-                val result = account.confirm(quote.level.id, quote.coupon, quote.costPoints, key)
-                when (result.outcome) {
+                val submitted = keys.begin(parts, quote.costPoints, original)
+                _state.update { it.copy(pending = submitted) }
+                val result = account.confirm(quote.level.id, quote.coupon, quote.costPoints, submitted.key)
+                val message = when (result.outcome) {
                     "quote_changed" -> {
-                        keys.clear(parts, key)
-                        _state.update {
-                            it.copy(purchasing = false, quote = null, message = "套餐价格已变化，请重新核对后再开通。")
-                        }
-                        load(refresh = true)
+                        val warning = if (original == null) keys.finish(submitted) else "上次开通仍待核实。"
+                        "套餐价格已变化，本次未提交，请重新确认。" + warning
                     }
                     "confirmed" -> {
-                        keys.clear(parts, key)
-                        _state.update {
-                            it.copy(purchasing = false, quote = null, receipt = result.receipt, message = "会员开通成功。")
-                        }
-                        load(refresh = true)
+                        val receipt = result.receipt ?: throw AccountFailure("protocol")
+                        val warning = keys.finish(submitted)
+                        _state.update { it.copy(receipt = receipt) }
+                        "会员开通成功。" + warning
                     }
                     else -> {
-                        val failure = result.failure
-                        val status = failure?.status
-                        if (status != null && status in 400..499) {
-                            keys.clear(parts, key)
-                        }
-                        _state.update {
-                            it.copy(
-                                purchasing = false,
-                                message = failure?.let { error -> memberError(error, "开通未成功。") }
-                                    ?: "开通结果未知，请刷新核对；重试将沿用原幂等键。",
-                            )
-                        }
+                        val error = result.failure ?: throw AccountFailure("protocol")
+                        if (!error.rejectedCommand()) throw error
+                        memberError(error, "开通未成功。") + keys.finish(submitted)
                     }
                 }
+                _state.update { it.copy(purchasing = false, quote = null, pending = null, message = message) }
+                load(refresh = true)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 _state.update {
                     it.copy(
-                        purchasing = false,
-                        message = memberError(error, "开通结果未知，请刷新核对。") + "重试将沿用原幂等键。",
+                        purchasing = false, quote = null,
+                        message = memberError(error, "开通结果未知，请刷新核对。") +
+                            if (error is CommandStorageFailure) "" else "请先核对会员状态和积分流水，重试将沿用原请求。",
                     )
                 }
             }
@@ -206,29 +224,24 @@ internal class MembershipController(
             color,
         )
         scope.launch {
-            val key = keys.key(parts)
             try {
+                val key = keys.key(parts)
                 account.updateStyle(bold, underline, color, key)
-                keys.clear(parts, key)
+                val warning = keys.clear(parts, key)
                 if (!active) return@launch
                 _state.update {
-                    it.copy(styleSaving = false, styleOpen = false, message = "昵称样式已更新。")
+                    it.copy(styleSaving = false, styleOpen = false, message = "昵称样式已更新。" + warning)
                 }
                 load(refresh = true)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
                 if (!active) return@launch
-                val status = (error as? AccountFailure)?.status
-                val definitive = status != null && status in 400..499
-                if (definitive) {
-                    keys.clear(parts, key)
-                }
                 _state.update {
                     it.copy(
                         styleSaving = false,
-                        message = memberError(error, "昵称样式保存失败。") +
-                            if (definitive) "" else "重试将沿用原幂等键。",
+                        styleOpen = false,
+                        message = memberError(error, "昵称样式保存失败。"),
                     )
                 }
             }
@@ -251,6 +264,7 @@ internal class MembershipController(
 }
 
 internal fun memberError(error: Throwable, fallback: String): String = when (error) {
+    is CommandStorageFailure -> error.message ?: fallback
     is AccountFailure -> when (error.kind) {
         "expired" -> "会话已失效，请重新登录。"
         "network" -> "网络请求未获确认，请检查连接后重试。"

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
@@ -49,10 +48,8 @@ import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.kit.KitBadge
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitButton
 import dev.fishpi.mobile.ui.kit.KitEmpty
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitCard
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitChip
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
@@ -60,7 +57,6 @@ import dev.fishpi.mobile.ui.kit.KitDismissibleMessage
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitDialog
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitEmptyCard
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitErrorCard
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
@@ -68,13 +64,9 @@ import dev.fishpi.mobile.ui.kit.KitFieldRow
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitHairline
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitInlineErrorCard
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitInlineLoading
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitListPaging
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitPageLoading
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitReviewLine
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
@@ -140,6 +132,27 @@ internal fun MembershipRoute(handle: Long, onBack: () -> Unit) {
                     KitDismissibleMessage(message, onClose = controller::clearMessage)
                 }
             }
+            state.pending?.takeUnless { state.purchasing }?.let { pending ->
+                item(key = "pending") {
+                    var resolving by remember(pending) { mutableStateOf(false) }
+                    val enabled = !state.loading && !state.refreshing && !state.quoting && state.quote == null
+                    Column {
+                        KitTextAction("上次开通待核实 · 核对原请求", controller::recover, enabled = enabled)
+                        KitTextAction("已核实，解除记录", { resolving = true }, enabled = enabled)
+                    }
+                    if (resolving) dev.fishpi.mobile.ui.kit.KitConfirmDialog(
+                        title = "确认已核实会员开通结果？",
+                        text = "套餐 ${pending.request[1]}，原标价 ${pending.price} 积分。请先核对会员状态和积分流水。解除后无法恢复原请求，再次开通可能重复扣费。",
+                        confirmLabel = "已核实，解除",
+                        confirmEnabled = enabled,
+                        onDismissRequest = { resolving = false },
+                        onConfirm = { resolving = false; controller.acknowledge(pending) },
+                    )
+                }
+            }
+            if (state.loaded) state.error?.let { detail ->
+                item(key = "refresh-error") { KitErrorCard("会员信息未更新", detail, onRetry = { controller.load() }) }
+            }
             when {
                 !state.loaded && state.error == null -> item(key = "loading") {
                     Box(Modifier.fillParentMaxHeight(0.7f).fillMaxWidth()) { KitSkeletonList(rows = 3) }
@@ -183,6 +196,7 @@ internal fun MembershipRoute(handle: Long, onBack: () -> Unit) {
     state.quote?.let { quote ->
         ConfirmDialog(
             quote = quote,
+            originalPrice = state.pending?.price,
             purchasing = state.purchasing,
             onCancel = controller::cancelQuote,
             onConfirm = controller::purchase,
@@ -389,7 +403,7 @@ private fun MembershipHero(state: MembershipState, layout: HomeLayout) {
             KitBadge(
                 when {
                     !active -> "未开通"
-                    status?.permanent == true -> "永久"
+                    status.permanent -> "永久"
                     else -> "有效"
                 },
                 tint = if (active) Kit.colors.success else Kit.colors.muted,
@@ -398,7 +412,7 @@ private fun MembershipHero(state: MembershipState, layout: HomeLayout) {
         if (active) {
             KitHairline()
             Text("会员权益", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            val labels = benefitLabels(state.currentLevel?.benefits ?: status?.config)
+            val labels = benefitLabels(state.currentLevel?.benefits ?: status.config)
             if (labels.isEmpty()) {
                 Text("当前套餐暂无额外权益展示。", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
             } else {
@@ -449,7 +463,7 @@ private fun PlansSection(state: MembershipState, onSelect: (MemberLevel) -> Unit
                 level = level,
                 current = currentCode != null && level.code == currentCode,
                 blocked = blocked,
-                enabled = !blocked && !state.quoting && !state.purchasing,
+                enabled = !blocked && !state.quoting && !state.purchasing && state.pending == null && !state.refreshing,
                 onSelect = onSelect,
             )
             if (index != state.levels.lastIndex) KitHairline()
@@ -543,7 +557,7 @@ private fun CouponDialog(
                     )
                 }
                 Text(
-                    "下一步会向服务端复核价格、余额与优惠券有效性，确认扣费后才执行开通。",
+                    "下一步复核套餐标价与余额。优惠券提交时才会核验，确认扣费后才执行开通。",
                     style = MaterialTheme.typography.bodySmall,
                     color = Kit.colors.muted,
                 )
@@ -554,11 +568,12 @@ private fun CouponDialog(
 @Composable
 private fun ConfirmDialog(
     quote: MembershipQuote,
+    originalPrice: Long?,
     purchasing: Boolean,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val blocked = quote.membership?.active == true
+    val blocked = originalPrice == null && quote.membership?.active != false
     KitDialog(
         onDismissRequest = { if (!purchasing) onCancel() },
         title = "确认开通",
@@ -570,7 +585,11 @@ private fun ConfirmDialog(
         Column(verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
                 KitReviewLine("套餐", quote.level.name)
                 KitReviewLine("有效期", durationText(quote.level))
-                KitReviewLine("应扣积分", "${quote.costPoints} 积分")
+                if (originalPrice != null) {
+                    KitReviewLine("上次标价", "$originalPrice 积分")
+                    Text("原请求待核实。确认后同键重试，已成交将恢复原回执，否则可能按当前标价扣费。", color = Kit.colors.warm)
+                }
+                KitReviewLine("当前标价", "${quote.costPoints} 积分")
                 KitReviewLine("当前余额", quote.balance?.let { "$it 积分" } ?: "未能复核")
                 KitReviewLine("免签卡", quote.bag.firstOrNull { it.code == "checkin1day" || it.code == "checkin2days" }
                     ?.let { "${it.code} × ${it.count}" } ?: "无")
@@ -599,7 +618,7 @@ private fun ConfirmDialog(
                     )
                 }
                 Text(
-                    "确认后将立即扣除 ${quote.costPoints} 积分并开通，扣费与有效期以服务端回执为准。",
+                    "优惠券在提交时由服务端核验，实付积分与有效期以回执为准。",
                     style = MaterialTheme.typography.bodySmall,
                     color = Kit.colors.muted,
                 )
@@ -662,7 +681,3 @@ private fun durationText(level: MemberLevel): String {
     }
     return "${level.durationValue}$unit"
 }
-
-
-
-

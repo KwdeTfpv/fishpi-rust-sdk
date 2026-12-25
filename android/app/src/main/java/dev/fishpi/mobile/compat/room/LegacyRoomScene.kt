@@ -880,9 +880,7 @@ internal fun LegacyRoomScene(
                     dispatch(ChatAction.LoadChatAppearance)
                     dispatch(ChatAction.LoadAppearanceShop)
                 },
-                onConfirmPurchase = { productId, days ->
-                    dispatch(ChatAction.ConfirmAppearancePurchase(productId, days))
-                },
+                onConfirmPurchase = { dispatch(ChatAction.ConfirmAppearancePurchase(it)) },
                 onRetryPurchase = { dispatch(ChatAction.RetryAppearancePurchase) },
                 onDismissPurchase = { dispatch(ChatAction.DismissAppearancePurchase) },
             )

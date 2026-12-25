@@ -184,13 +184,12 @@ internal class ChatController(
     override fun dispatch(action: ChatAction) {
         when (action) {
             ChatAction.Reconnect -> reconnectRealtime()
-            ChatAction.LoadChatAppearance -> loadChatAppearance()
+            ChatAction.LoadChatAppearance, ChatAction.RetryChatAppearance -> loadChatAppearance()
             is ChatAction.SelectChatBubble -> selectChatBubble(action.bubbleId)
             is ChatAction.SelectChatFrame -> selectChatFrame(action.frameId)
             ChatAction.SaveChatAppearance -> saveChatAppearance()
-            ChatAction.RetryChatAppearance -> loadChatAppearance()
             ChatAction.LoadAppearanceShop -> loadAppearanceShop()
-            is ChatAction.ConfirmAppearancePurchase -> confirmAppearancePurchase(action.productId, action.days)
+            is ChatAction.ConfirmAppearancePurchase -> confirmAppearancePurchase(action.quote)
             ChatAction.RetryAppearancePurchase -> retryAppearancePurchase()
             ChatAction.DismissAppearancePurchase -> dismissAppearancePurchase()
             ChatAction.JumpToBottom -> {
@@ -1082,10 +1081,14 @@ internal class ChatController(
         }
     }
 
+    private var shopLoad: Job? = null
+
     private fun loadAppearanceShop() {
-        if (_state.value.appearanceShop.phase == AppearanceShopPhase.Loading && _state.value.appearanceShop.items.isNotEmpty()) return
+        val purchase = _state.value.appearanceShop.purchase
+        if (shopLoad?.isActive == true || purchase is AppearancePurchaseUiState.Submitting ||
+            (purchase is AppearancePurchaseUiState.Review && purchase.checking)) return
         _state.update { it.copy(appearanceShop = it.appearanceShop.copy(phase = AppearanceShopPhase.Loading)) }
-        scope.launch {
+        shopLoad = scope.launch {
             val items = attempt { appearanceRepository.catalog() }
             val bubbles = attempt { appearanceRepository.bubbles() }
             bubbles.onSuccess { list -> publishedBubbles = list.associateBy { bubble -> bubble.id } }
@@ -1094,7 +1097,9 @@ internal class ChatController(
             val journal = attempt { appearanceRepository.pending() }
             val pending = journal.getOrNull()
             _state.update { state ->
-                val review = if (pending == null) {
+                val review = if (journal.isFailure) {
+                    state.appearanceShop.purchase
+                } else if (pending == null) {
                     state.appearanceShop.purchase?.takeUnless { it is AppearancePurchaseUiState.Review }
                 } else {
                     (state.appearanceShop.purchase as? AppearancePurchaseUiState.Review)?.takeIf { it.key == pending.key }
@@ -1119,17 +1124,14 @@ internal class ChatController(
         }
     }
 
-    private fun confirmAppearancePurchase(productId: String, days: Int) {
+    private fun confirmAppearancePurchase(quote: dev.fishpi.mobile.domain.appearance.AppearanceQuote) {
         val shop = _state.value.appearanceShop
-        if (shop.phase != AppearanceShopPhase.Ready || shop.purchase != null) return
-        val sku = shop.items.firstOrNull { it.id == productId && it.enabled }
-        if (sku == null) {
-            setError("商品已下架或报价已变化，请刷新后再试")
-            return
-        }
-        val quote = sku.quotes.firstOrNull { it.days == days }
-        if (quote == null) {
-            setError("此租期已不可用，请重新选择")
+        if (shop.purchase != null) return
+        val productId = quote.productId
+        val sku = shop.items.singleOrNull { it.id == productId && it.enabled }
+        if (shop.phase != AppearanceShopPhase.Ready || shop.journalError != null || sku == null || quote !in sku.quotes) {
+            _state.update { it.copy(appearanceShop = it.appearanceShop.copy(purchase =
+                AppearancePurchaseUiState.Declined(quote, "当前无法确认这份报价，未提交购买。请刷新后重新选择。"))) }
             return
         }
         val stock = shop.inventory
@@ -1148,14 +1150,14 @@ internal class ChatController(
             val next = when (val outcome = result.getOrNull()) {
                 is PurchaseOutcome.Confirmed -> {
                     if (sku.kind == "bubble") selectChatBubble(sku.styleId) else selectChatFrame(sku.styleId)
-                    loadAppearanceShop()
                     AppearancePurchaseUiState.Confirmed(quote, outcome.receipt)
                 }
                 is PurchaseOutcome.Declined -> AppearancePurchaseUiState.Declined(quote, outcome.message)
-                is PurchaseOutcome.Review -> AppearancePurchaseUiState.Review(quote, outcome.pending.key, outcome.pending.previousExpiry, outcome.message)
+                is PurchaseOutcome.Review -> with(outcome.pending) { AppearancePurchaseUiState.Review(this.quote, key, previousExpiry, outcome.message) }
                 null -> AppearancePurchaseUiState.Declined(quote, "无法建立本地核对记录；未提交购买。${result.appearanceError().orEmpty()}")
             }
             _state.update { it.copy(appearanceShop = it.appearanceShop.copy(purchase = next)) }
+            if (next is AppearancePurchaseUiState.Confirmed) loadAppearanceShop()
         }
     }
 
@@ -1168,10 +1170,16 @@ internal class ChatController(
 
     private fun checkAppearancePurchase() {
         val review = _state.value.appearanceShop.purchase as? AppearancePurchaseUiState.Review ?: return
+        if (review.checking || _state.value.appearanceShop.isLoading) return
+        if (appearanceRepository.isRunning(review.key)) {
+            _state.update { it.copy(appearanceShop = it.appearanceShop.copy(purchase = review.copy(reason = "订单正在提交，请稍后再核对。"))) }
+            return
+        }
         _state.update { it.copy(appearanceShop = it.appearanceShop.copy(purchase = review.copy(checking = true))) }
         scope.launch {
             val latest = attempt { appearanceRepository.inventory() }
             _state.update {
+                if ((it.appearanceShop.purchase as? AppearancePurchaseUiState.Review)?.key != review.key) return@update it
                 it.copy(
                     appearanceShop = it.appearanceShop.copy(
                         inventory = latest.getOrNull(),
@@ -1191,7 +1199,8 @@ internal class ChatController(
         when (val purchase = _state.value.appearanceShop.purchase) {
             null -> Unit
             is AppearancePurchaseUiState.Review -> {
-                if (purchase.inventory == null || purchase.checking) return
+                if (purchase.inventory == null || purchase.checking || _state.value.appearanceShop.isLoading) return
+                _state.update { it.copy(appearanceShop = it.appearanceShop.copy(purchase = purchase.copy(checking = true))) }
                 scope.launch {
                     val acknowledged = attempt { appearanceRepository.acknowledge(purchase.key) }
                     _state.update {

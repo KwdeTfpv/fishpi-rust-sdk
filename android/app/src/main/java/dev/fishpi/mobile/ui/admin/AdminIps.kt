@@ -75,10 +75,10 @@ internal fun AdminIps(account: AdminAccount, keys: CommandKeyStore, onBack: () -
     fun toggle(which: Int, value: Boolean) {
         val current = summary ?: return
         val parts = listOf("switch", which.toString(), value.toString())
-        val key = keys.key(parts)
         busy = "正在提交开关"
         scope.launch {
             try {
+                val key = keys.key(parts)
                 val receipt = account.switches(
                     key = key,
                     firewall = if (which == 0) value else current.firewallEnabled,
@@ -102,10 +102,10 @@ internal fun AdminIps(account: AdminAccount, keys: CommandKeyStore, onBack: () -
     fun changeThreshold(value: Long) {
         val current = summary ?: return
         val parts = listOf("threshold", value.toString())
-        val key = keys.key(parts)
         busy = "正在提交阈值"
         scope.launch {
             try {
+                val key = keys.key(parts)
                 val receipt = account.switches(
                     key = key,
                     firewall = current.firewallEnabled,
@@ -133,10 +133,10 @@ internal fun AdminIps(account: AdminAccount, keys: CommandKeyStore, onBack: () -
             return
         }
         val parts = listOf("ips", if (ban) "ban" else "unban", value)
-        val key = keys.key(parts)
         busy = if (ban) "正在提交封禁" else "正在提交解封"
         scope.launch {
             try {
+                val key = keys.key(parts)
                 val receipt = account.ipChange(key, if (ban) "ban" else "unban", value)
                 keys.clear(parts, key)
                 awaitTask(account, receipt.taskId)

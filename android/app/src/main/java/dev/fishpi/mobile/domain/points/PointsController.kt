@@ -15,7 +15,10 @@ import dev.fishpi.mobile.data.PointsAccount
 import dev.fishpi.mobile.data.RenameQuote
 import dev.fishpi.mobile.data.RenameReceipt
 import dev.fishpi.mobile.data.account.AccountFailure
-import dev.fishpi.mobile.data.account.AccountRepository
+import dev.fishpi.mobile.domain.command.CommandOrder
+import dev.fishpi.mobile.domain.command.CommandStorageFailure
+import dev.fishpi.mobile.domain.command.rejectedCommand
+import java.util.UUID
 import dev.fishpi.mobile.domain.command.CommandKeyStore
 import java.util.Calendar
 import kotlinx.coroutines.CancellationException
@@ -68,10 +71,10 @@ internal class PointsController(
     private val scope: CoroutineScope,
 ) {
     private val account = PointsAccount(handle)
-    private val accountId = AccountRepository.get(context).accounts.value.current
-        ?.takeIf { it.handle == handle }
-        ?.user?.userId.orEmpty()
-    private val keys = CommandKeyStore(context, accountId, "points-command-keys")
+    private val keys = CommandKeyStore(context, handle, "points-command-keys")
+    private var generation = 0L
+    private var invitationOrder: CommandOrder? = null
+    private var renameOrder: CommandOrder? = null
     private val _state = MutableStateFlow(PointsState())
     val state = _state.asStateFlow()
     private var loadJob: Job? = null
@@ -80,15 +83,17 @@ internal class PointsController(
 
     fun load(refresh: Boolean = false) {
         val current = _state.value
-        if (current.loading || current.refreshing) return
+        if (!refresh && (current.loading || current.refreshing)) return
+        val version = ++generation
         loadJob?.cancel()
+        ledgerJob?.cancel()
         _state.update {
-            if (it.loaded) it.copy(refreshing = true, error = null) else it.copy(loading = true, error = null)
+            it.copy(refreshing = it.loaded, loading = !it.loaded, ledgerLoading = false, ledgerError = null, error = null)
         }
         loadJob = scope.launch {
             try {
                 val overview = account.overview(todayStart())
-                if (!active) return@launch
+                if (!active || version != generation) return@launch
                 _state.update {
                     it.copy(
                         loading = false,
@@ -108,6 +113,7 @@ internal class PointsController(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
+                if (!active || version != generation) return@launch
                 _state.update {
                     it.copy(loading = false, refreshing = false, error = pointsError(error, "积分概览读取失败。"))
                 }
@@ -117,14 +123,15 @@ internal class PointsController(
 
     fun loadMore() {
         val current = _state.value
-        if (!current.loaded || current.ledgerLoading || !current.more) return
+        if (!current.loaded || current.loading || current.refreshing || current.ledgerLoading || !current.more) return
+        val version = generation
         ledgerJob?.cancel()
         _state.update { it.copy(ledgerLoading = true, ledgerError = null) }
         ledgerJob = scope.launch {
             val next = current.page + 1
             try {
                 val page = account.ledger(next.toInt())
-                if (!active || _state.value.page != current.page) return@launch
+                if (!active || version != generation) return@launch
                 _state.update {
                     it.copy(
                         ledgerLoading = false,
@@ -136,6 +143,7 @@ internal class PointsController(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
+                if (!active || version != generation) return@launch
                 _state.update {
                     it.copy(ledgerLoading = false, ledgerError = pointsError(error, "积分明细加载失败。"))
                 }
@@ -175,20 +183,36 @@ internal class PointsController(
     fun requestInvitationQuote() {
         val current = _state.value
         if (current.busy) return
-        val parts = listOf("invitation-purchase")
         _state.update { it.copy(busy = true, message = null) }
         scope.launch {
-            val key = keys.key(parts)
             try {
-                val quote = account.invitationQuote(key)
+                val original = keys.pending("invitation-purchase")
+                val quote = original?.let { InvitationQuote(it.price, null, recovering = true) }
+                    ?: account.invitationQuote(UUID.randomUUID().toString())
                 if (!active) return@launch
+                invitationOrder = original
                 _state.update { it.copy(busy = false, invitationQuote = quote) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                keys.clear(parts, key)
                 _state.update { it.copy(busy = false, message = pointsError(error, "邀请码报价失败。")) }
             }
+        }
+    }
+
+    fun acknowledge() {
+        val current = _state.value
+        if (current.busy) return
+        val original = when {
+            current.invitationQuote?.recovering == true -> invitationOrder
+            current.rename?.quote?.recovering == true -> renameOrder
+            else -> null
+        } ?: return
+        _state.update { it.copy(busy = true, invitationQuote = null, rename = null) }
+        scope.launch {
+            val message = keys.acknowledge(original)
+            _state.update { it.copy(busy = false, message = message) }
+            load(refresh = true)
         }
     }
 
@@ -200,26 +224,14 @@ internal class PointsController(
         val quote = _state.value.invitationQuote ?: return
         if (_state.value.busy) return
         val parts = listOf("invitation-purchase")
-        _state.update { it.copy(busy = true, message = null) }
-        scope.launch {
-            val key = keys.key(parts)
-            try {
-                val receipt = account.invitationPurchase(key)
-                keys.clear(parts, key)
-                if (!active) return@launch
-                _state.update {
-                    it.copy(
-                        busy = false,
-                        invitationQuote = null,
-                        invitationReceipt = receipt,
-                        message = "邀请码已生成，扣除 ${quote.costPoints} 积分。",
-                    )
-                }
-                load(refresh = true)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                submitFailure(parts, key, error, "邀请码生成结果未知，请刷新核对。")
+        submitOrder(parts, quote.costPoints, invitationOrder, account::invitationPurchase) { receipt, warning ->
+            _state.update {
+                it.copy(
+                    busy = false,
+                    invitationQuote = null,
+                    invitationReceipt = receipt,
+                    message = "邀请码已生成，扣除 ${receipt.paidPoints} 积分。" + warning,
+                )
             }
         }
     }
@@ -233,22 +245,22 @@ internal class PointsController(
         val parts = listOf("bag-use", code)
         _state.update { it.copy(busy = true, message = null) }
         scope.launch {
-            val key = keys.key(parts)
             try {
+                val key = keys.key(parts)
                 val receipt = account.useBagItem(code, key)
-                keys.clear(parts, key)
+                val warning = keys.clear(parts, key)
                 if (!active) return@launch
                 val text = if (receipt.kind == "patch") {
                     "补签成功，连续签到 ${receipt.streak} 天，起始日 ${receipt.streakStart}。"
                 } else {
                     "已使用，剩余免签 ${receipt.remainingDays} 天。"
                 }
-                _state.update { it.copy(busy = false, message = text) }
+                _state.update { it.copy(busy = false, message = text + warning) }
                 load(refresh = true)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                submitFailure(parts, key, error, "使用结果未知，请刷新核对。")
+                _state.update { it.copy(busy = false, message = pointsError(error, "使用结果未知，请刷新核对。")) }
             }
         }
     }
@@ -258,23 +270,27 @@ internal class PointsController(
         val current = _state.value
         if (current.busy) return
         val value = name.trim()
-        if (value.isEmpty()) {
-            _state.update { it.copy(message = "请输入新昵称。") }
-            return
-        }
         val mode = if (useCard) 1 else 0
-        val parts = listOf("rename", mode.toString(), value)
         _state.update { it.copy(busy = true, message = null) }
         scope.launch {
-            val key = keys.key(parts)
             try {
-                val quote = account.renameQuote(value, mode, key)
+                val original = keys.pending("rename")
+                val quote = if (original != null) {
+                    val card = original.request[1] == "1"
+                    RenameQuote(if (card) "card" else "points", original.request[2], null, 0, original.price, true)
+                } else {
+                    if (!value.matches(Regex("[A-Za-z0-9-]{1,64}"))) {
+                        _state.update { it.copy(busy = false, message = "用户名须为 1–64 位字母、数字或连字符。") }
+                        return@launch
+                    }
+                    account.renameQuote(value, mode, UUID.randomUUID().toString())
+                }
                 if (!active) return@launch
-                _state.update { it.copy(busy = false, rename = PendingRename(quote.name, useCard, quote)) }
+                renameOrder = original
+                _state.update { it.copy(busy = false, rename = PendingRename(quote.name, quote.mode == "card", quote)) }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                keys.clear(parts, key)
                 _state.update { it.copy(busy = false, message = pointsError(error, "改名信息复核失败。")) }
             }
         }
@@ -289,21 +305,10 @@ internal class PointsController(
         if (_state.value.busy) return
         val mode = if (pending.useCard) 1 else 0
         val parts = listOf("rename", mode.toString(), pending.name)
-        _state.update { it.copy(busy = true, message = null) }
-        scope.launch {
-            val key = keys.key(parts)
-            try {
-                val receipt = account.rename(pending.name, mode, key)
-                keys.clear(parts, key)
-                if (!active) return@launch
-                _state.update {
-                    it.copy(busy = false, rename = null, renameReceipt = receipt, message = "昵称已更新。")
-                }
-                load(refresh = true)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                submitFailure(parts, key, error, "改名结果未知，请刷新核对。")
+        val price = if (pending.useCard) 1L else pending.quote.costPoints?.takeIf { it > 0 } ?: return
+        submitOrder(parts, price, renameOrder, { account.rename(pending.name, mode, it) }) { receipt, warning ->
+            _state.update {
+                it.copy(busy = false, rename = null, renameReceipt = receipt, message = "用户名已更新。" + warning)
             }
         }
     }
@@ -346,17 +351,37 @@ internal class PointsController(
         ledgerJob?.cancel()
     }
 
-    private fun submitFailure(parts: List<String>, key: String, error: Throwable, unknown: String) {
-        if (definitive(error)) keys.clear(parts, key)
-        val detail = pointsError(error, "操作未完成。")
-        val hint = if (definitive(error)) "" else " $unknown 重试将沿用原幂等键。"
-        _state.update { it.copy(busy = false, message = detail + hint) }
-    }
-
-    private fun definitive(error: Throwable): Boolean {
-        if (error !is AccountFailure) return false
-        val status = error.status ?: return false
-        return status in 400..499
+    private fun <T> submitOrder(
+        parts: List<String>,
+        price: Long,
+        original: CommandOrder?,
+        send: suspend (String) -> T,
+        accepted: (T, String) -> Unit,
+    ) {
+        _state.update { it.copy(busy = true, message = null) }
+        scope.launch {
+            var submitted: CommandOrder? = null
+            try {
+                val order = keys.begin(parts, price, original)
+                submitted = order
+                val receipt = send(order.key)
+                val warning = keys.finish(order)
+                if (!active) return@launch
+                accepted(receipt, warning)
+                load(refresh = true)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                val hint = when {
+                    submitted == null -> ""
+                    error.rejectedCommand() -> keys.finish(submitted)
+                    else -> "结果待核实，请先核对积分流水。再次进入将恢复原操作。"
+                }
+                _state.update {
+                    it.copy(busy = false, invitationQuote = null, rename = null, message = pointsError(error, "操作未完成。") + hint)
+                }
+            }
+        }
     }
 
     private fun todayStart(): Long = Calendar.getInstance().apply {
@@ -368,6 +393,7 @@ internal class PointsController(
 }
 
 internal fun pointsError(error: Throwable, fallback: String): String = when (error) {
+    is CommandStorageFailure -> error.message ?: fallback
     is AccountFailure -> when (error.kind) {
         "expired" -> "会话已失效，请重新登录。"
         "network" -> "网络请求未获确认，请检查连接后重试。"

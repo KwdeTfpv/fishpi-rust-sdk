@@ -27,7 +27,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.saveable.rememberSaveable
+import dev.fishpi.mobile.ui.kit.KitDialog
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,9 +84,9 @@ private val TypeValues = listOf(-1, 0, 1, 2, 3, 4)
 internal fun AdminRoute(handle: Long, onBack: () -> Unit) {
     val account = remember(handle) { AdminAccount(handle) }
     val context = LocalContext.current
-    val keys = remember(handle) { CommandKeyStore(context, handle.toString(), "admin-command-keys") }
-    var screen by rememberSaveable { mutableStateOf("home") }
-    var section by rememberSaveable { mutableStateOf(AdminSections.first().key) }
+    val keys = remember(handle) { CommandKeyStore(context, handle, "admin-command-keys") }
+    var screen by remember(handle) { mutableStateOf("home") }
+    var section by remember(handle) { mutableStateOf(AdminSections.first().key) }
     var capabilities by remember(handle) { mutableStateOf<AdminCapabilities?>(null) }
     var dashboard by remember(handle) { mutableStateOf<AdminDashboard?>(null) }
     var loading by remember(handle) { mutableStateOf(true) }
@@ -106,6 +108,12 @@ internal fun AdminRoute(handle: Long, onBack: () -> Unit) {
         }
     }
 
+    val warning by keys.warning.collectAsState()
+    warning?.let { message ->
+        KitDialog(onDismissRequest = { keys.warning.value = null }, title = "已收到服务端回执", dismissLabel = "知道了") {
+            Text(message, color = Kit.colors.warm)
+        }
+    }
     when (screen) {
         "reports" -> {
             BackHandler { screen = "home" }
@@ -281,9 +289,9 @@ private fun AdminReports(
     fun resolve(report: AdminReport, handled: Boolean) {
         val action = if (handled) "handle" else "ignore"
         val parts = listOf("report", action, report.id)
-        val key = keys.key(parts)
         scope.launch {
             try {
+                val key = keys.key(parts)
                 if (handled) account.reportHandle(key, report.id) else account.reportIgnore(key, report.id)
                 keys.clear(parts, key)
                 rows = rows.map { if (it.id == report.id) it.copy(handled = if (handled) 1 else 2) else it }

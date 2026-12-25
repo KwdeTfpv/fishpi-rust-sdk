@@ -7,18 +7,15 @@ package dev.fishpi.mobile.ui.bag
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,18 +40,14 @@ import dev.fishpi.mobile.feature.profile.ProfileMedalImages
 import dev.fishpi.mobile.feature.profile.presentation
 import dev.fishpi.mobile.ui.me.MedalTile
 import dev.fishpi.mobile.ui.kit.Kit
-import dev.fishpi.mobile.ui.kit.KitCard
 import dev.fishpi.mobile.ui.kit.KitDismissibleMessage
 import dev.fishpi.mobile.ui.kit.KitErrorCard
 import dev.fishpi.mobile.ui.kit.KitHairline
 import dev.fishpi.mobile.ui.kit.KitPageCrossfade
-import dev.fishpi.mobile.ui.kit.KitPageLoading
-import dev.fishpi.mobile.ui.kit.KitSectionHeader
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitDialog
 import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.kit.KitTopBar
-import dev.fishpi.mobile.ui.shell.HomeLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -69,7 +62,7 @@ internal fun BagRoute(handle: Long, onBack: () -> Unit) {
     val usable = state.bag.filter { it.count > 0 && bagUsable(it.code) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val keys = remember(handle) { CommandKeyStore(context, handle.toString(), "bag-command-keys") }
+    val keys = remember(handle) { CommandKeyStore(context, handle, "bag-command-keys") }
     var medals by remember { mutableStateOf<List<MemberMedal>>(emptyList()) }
     var medalsLoading by remember { mutableStateOf(true) }
     val medalImages = remember(handle) { ProfileMedalImages(handle, null) }
@@ -103,15 +96,19 @@ internal fun BagRoute(handle: Long, onBack: () -> Unit) {
         medalBusy = medal.id
         scope.launch {
             val parts = listOf("medal-display", medal.id, target.toString())
-            val key = keys.key(parts)
-            runCatching { MemberProfiles(handle).setMedalDisplayed(medal.id, target, key) }
-                .onSuccess {
-                    keys.clear(parts, key)
-                    medals = medals.map { if (it.id == medal.id) it.copy(displayed = target) else it }
-                    medalMessage = if (target) "已装上「${medal.name}」。" else "已卸下「${medal.name}」。"
-                }
-                .onFailure { medalMessage = it.message ?: "勋章状态未能更新。" }
-            medalBusy = null
+            try {
+                val key = keys.key(parts)
+                MemberProfiles(handle).setMedalDisplayed(medal.id, target, key)
+                val warning = keys.clear(parts, key)
+                medals = medals.map { if (it.id == medal.id) it.copy(displayed = target) else it }
+                medalMessage = (if (target) "已装上「${medal.name}」。" else "已卸下「${medal.name}」。") + warning
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                medalMessage = error.message ?: "勋章状态未能更新。"
+            } finally {
+                medalBusy = null
+            }
         }
     }
     LaunchedEffect(handle) { loadMedals() }
@@ -296,7 +293,7 @@ private fun bagHint(code: String): String = when (code) {
     "checkin1day" -> "使用后增加 1 天剩余免签天数"
     "checkin2days" -> "使用后增加 2 天剩余免签天数"
     "patchCheckinCard" -> "补签一个自然日，延续连续签到"
-    "nameCard" -> "在积分明细的“修改昵称”里使用"
+    "nameCard" -> "在积分明细的“修改用户名”里使用"
     else -> ""
 }
 
@@ -314,5 +311,3 @@ private fun bagStatusLabel(code: String): String = when (code) {
     "sysCheckinRemain" -> "剩余免签天数"
     else -> code
 }
-
-

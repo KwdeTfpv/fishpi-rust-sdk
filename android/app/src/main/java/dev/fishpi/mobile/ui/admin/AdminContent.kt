@@ -64,8 +64,6 @@ import dev.fishpi.mobile.ui.kit.KitTextField
 import dev.fishpi.mobile.ui.kit.KitTopBar
 import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.preferences.PrefSection
-import dev.fishpi.mobile.ui.shell.HomeLayout
-import dev.fishpi.mobile.ui.shell.LocalHomeLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -276,6 +274,47 @@ private fun StatusMenu(labels: List<String>, index: Int, onSelect: (Int) -> Unit
 }
 
 @Composable
+private fun AdminSearchWindow(
+    keyword: String,
+    status: Int,
+    kind: Int,
+    reload: Int,
+    loadingMore: Boolean,
+    page: Long,
+    reset: () -> Unit,
+    finish: (String?) -> Unit,
+    read: suspend (String, Int, Int, Int) -> Unit,
+) {
+    val term = keyword.trim()
+    val query = remember(term, status, kind, reload) { Any() }
+    var ready by remember(query) { mutableStateOf(false) }
+    LaunchedEffect(query) {
+        reset()
+        if (term.isNotEmpty()) kotlinx.coroutines.delay(350)
+        try {
+            read(term, status, kind, 1)
+            ready = true
+            finish(null)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            finish(failure.message ?: "内容读取失败")
+        }
+    }
+    LaunchedEffect(query, loadingMore) {
+        if (!ready || !loadingMore) return@LaunchedEffect
+        try {
+            read(term, status, kind, (page + 1).toInt())
+            finish(null)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            finish(failure.message ?: "下一页读取失败")
+        }
+    }
+}
+
+@Composable
 private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var keyword by remember { mutableStateOf("") }
@@ -297,28 +336,14 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
     var confirmDelete by remember { mutableStateOf<AdminArticle?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(status, kind, reload) {
-        loading = true
-        error = null
-        try {
-            val result = account.articles(keyword.trim(), ArticleStatusValues[status], ArticleKindValues[kind], 1)
-            rows = result.rows
-            page = result.page
-            more = result.more
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            error = failure.message ?: "帖子读取失败"
-        } finally {
-            loading = false
-        }
-    }
-
-    LaunchedEffect(keyword) {
-        if (keyword.isNotEmpty()) {
-            kotlinx.coroutines.delay(350)
-            reload++
-        }
+    AdminSearchWindow(keyword, status, kind, reload, loadingMore, page,
+        reset = { rows = emptyList(); loading = true; more = false; loadingMore = false; page = 1; error = null },
+        finish = { loading = false; loadingMore = false; error = it },
+    ) { term, filter, type, next ->
+        val result = account.articles(term, ArticleStatusValues[filter], ArticleKindValues[type], next)
+        rows = (rows + result.rows).distinctBy { it.id }
+        page = result.page
+        more = result.more
     }
 
     LaunchedEffect(detailId) {
@@ -334,30 +359,15 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
     }
 
     fun loadMore() {
-        if (loadingMore || !more) return
-        loadingMore = true
-        scope.launch {
-            try {
-                val result = account.articles(keyword.trim(), ArticleStatusValues[status], ArticleKindValues[kind], (page + 1).toInt())
-                rows = rows + result.rows
-                page = result.page
-                more = result.more
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                error = failure.message ?: "帖子读取失败"
-            } finally {
-                loadingMore = false
-            }
-        }
+        if (!loading && !loadingMore && more) loadingMore = true
     }
 
     fun pin(article: AdminArticle, pin: Boolean) {
         val parts = listOf("article", if (pin) "pin" else "unpin", article.id)
-        val key = keys.key(parts)
         busy = article.id
         scope.launch {
             try {
+                val key = keys.key(parts)
                 account.articlePin(key, article.id, pin)
                 keys.clear(parts, key)
                 rows = rows.map { if (it.id == article.id) it.copy(stick = if (pin) 1 else 0) else it }
@@ -373,10 +383,10 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
 
     fun remove(article: AdminArticle) {
         val parts = listOf("article", "remove", article.id)
-        val key = keys.key(parts)
         busy = article.id
         scope.launch {
             try {
+                val key = keys.key(parts)
                 account.articleRemove(key, article.id)
                 keys.clear(parts, key)
                 rows = rows.filterNot { it.id == article.id }
@@ -392,9 +402,9 @@ private fun AdminArticles(account: AdminAccount, keys: CommandKeyStore, onBack: 
 
     fun reindex(id: String) {
         val parts = listOf("article", "reindex", id.ifEmpty { "all" })
-        val key = keys.key(parts)
         scope.launch {
             try {
+                val key = keys.key(parts)
                 val task = account.articleReindex(key, id)
                 keys.clear(parts, key)
                 notice = if (task == null) {
@@ -543,54 +553,25 @@ private fun AdminComments(account: AdminAccount, keys: CommandKeyStore, onBack: 
     var editing by remember { mutableStateOf<AdminComment?>(null) }
     var confirmDelete by remember { mutableStateOf<AdminComment?>(null) }
 
-    LaunchedEffect(status, reload) {
-        loading = true
-        error = null
-        try {
-            val result = account.comments(keyword.trim(), ModerationValues[status], "", 1)
-            rows = result.rows
-            page = result.page
-            more = result.more
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            error = failure.message ?: "评论读取失败"
-        } finally {
-            loading = false
-        }
-    }
-
-    LaunchedEffect(keyword) {
-        if (keyword.isNotEmpty()) {
-            kotlinx.coroutines.delay(350)
-            reload++
-        }
+    AdminSearchWindow(keyword, status, 0, reload, loadingMore, page,
+        reset = { rows = emptyList(); loading = true; more = false; loadingMore = false; page = 1; error = null },
+        finish = { loading = false; loadingMore = false; error = it },
+    ) { term, filter, _, next ->
+        val result = account.comments(term, ModerationValues[filter], "", next)
+        rows = (rows + result.rows).distinctBy { it.id }
+        page = result.page
+        more = result.more
     }
 
     fun loadMore() {
-        if (loadingMore || !more) return
-        loadingMore = true
-        scope.launch {
-            try {
-                val result = account.comments(keyword.trim(), ModerationValues[status], "", (page + 1).toInt())
-                rows = rows + result.rows
-                page = result.page
-                more = result.more
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                error = failure.message ?: "评论读取失败"
-            } finally {
-                loadingMore = false
-            }
-        }
+        if (!loading && !loadingMore && more) loadingMore = true
     }
 
     fun remove(comment: AdminComment) {
         val parts = listOf("comment", "remove", comment.id)
-        val key = keys.key(parts)
         scope.launch {
             try {
+                val key = keys.key(parts)
                 account.commentRemove(key, comment.id)
                 keys.clear(parts, key)
                 rows = rows.filterNot { it.id == comment.id }
@@ -665,9 +646,9 @@ private fun AdminComments(account: AdminAccount, keys: CommandKeyStore, onBack: 
             onDismiss = { editing = null },
             onSave = { statusIndex, visibleIndex ->
                 val parts = listOf("comment", "edit", comment.id)
-                val key = keys.key(parts)
                 scope.launch {
                     try {
+                        val key = keys.key(parts)
                         account.commentEdit(
                             key = key,
                             id = comment.id,
@@ -719,54 +700,25 @@ private fun AdminBreezemoons(account: AdminAccount, keys: CommandKeyStore, onBac
     var editing by remember { mutableStateOf<AdminBreezemoon?>(null) }
     var confirmDelete by remember { mutableStateOf<AdminBreezemoon?>(null) }
 
-    LaunchedEffect(status, reload) {
-        loading = true
-        error = null
-        try {
-            val result = account.breezemoons(keyword.trim(), ModerationValues[status], "", 1)
-            rows = result.rows
-            page = result.page
-            more = result.more
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            error = failure.message ?: "清风明月读取失败"
-        } finally {
-            loading = false
-        }
-    }
-
-    LaunchedEffect(keyword) {
-        if (keyword.isNotEmpty()) {
-            kotlinx.coroutines.delay(350)
-            reload++
-        }
+    AdminSearchWindow(keyword, status, 0, reload, loadingMore, page,
+        reset = { rows = emptyList(); loading = true; more = false; loadingMore = false; page = 1; error = null },
+        finish = { loading = false; loadingMore = false; error = it },
+    ) { term, filter, _, next ->
+        val result = account.breezemoons(term, ModerationValues[filter], "", next)
+        rows = (rows + result.rows).distinctBy { it.id }
+        page = result.page
+        more = result.more
     }
 
     fun loadMore() {
-        if (loadingMore || !more) return
-        loadingMore = true
-        scope.launch {
-            try {
-                val result = account.breezemoons(keyword.trim(), ModerationValues[status], "", (page + 1).toInt())
-                rows = rows + result.rows
-                page = result.page
-                more = result.more
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (failure: Exception) {
-                error = failure.message ?: "清风明月读取失败"
-            } finally {
-                loadingMore = false
-            }
-        }
+        if (!loading && !loadingMore && more) loadingMore = true
     }
 
     fun remove(moon: AdminBreezemoon) {
         val parts = listOf("breezemoon", "remove", moon.id)
-        val key = keys.key(parts)
         scope.launch {
             try {
+                val key = keys.key(parts)
                 account.breezemoonRemove(key, moon.id)
                 keys.clear(parts, key)
                 rows = rows.filterNot { it.id == moon.id }
@@ -816,9 +768,9 @@ private fun AdminBreezemoons(account: AdminAccount, keys: CommandKeyStore, onBac
             onDismiss = { editing = null },
             onSave = { content, statusIndex ->
                 val parts = listOf("breezemoon", "edit", moon.id)
-                val key = keys.key(parts)
                 scope.launch {
                     try {
+                        val key = keys.key(parts)
                         account.breezemoonEdit(key, moon.id, content, ModerationValues[statusIndex])
                         keys.clear(parts, key)
                         editing = null
@@ -874,9 +826,9 @@ private fun AdminMilestones(account: AdminAccount, keys: CommandKeyStore, onBack
 
     fun remove(milestone: AdminMilestone) {
         val parts = listOf("milestone", "remove", milestone.id)
-        val key = keys.key(parts)
         scope.launch {
             try {
+                val key = keys.key(parts)
                 account.milestoneRemove(key, milestone.id)
                 keys.clear(parts, key)
                 rows = rows.filterNot { it.id == milestone.id }
@@ -925,9 +877,9 @@ private fun AdminMilestones(account: AdminAccount, keys: CommandKeyStore, onBack
             onDismiss = { editing = null },
             onSave = { title, content, link, date, endDate, statusIndex ->
                 val parts = listOf("milestone", "edit", milestone.id)
-                val key = keys.key(parts)
                 scope.launch {
                     try {
+                        val key = keys.key(parts)
                         account.milestoneEdit(
                             key = key,
                             id = milestone.id,
@@ -1016,9 +968,9 @@ private fun AdminRepeater(account: AdminAccount, keys: CommandKeyStore, onBack: 
 
     fun remove(item: AdminRepeaterEntry) {
         val parts = listOf("repeater", "remove", item.id)
-        val key = keys.key(parts)
         scope.launch {
             try {
+                val key = keys.key(parts)
                 account.removeRepeater(key, item.id)
                 keys.clear(parts, key)
                 rows = rows.filterNot { it.id == item.id }
@@ -1063,9 +1015,9 @@ private fun AdminRepeater(account: AdminAccount, keys: CommandKeyStore, onBack: 
             onDismiss = { adding = false },
             onSave = { kind, content ->
                 val parts = listOf("repeater", "add", kind, content.hashCode().toString())
-                val key = keys.key(parts)
                 scope.launch {
                     try {
+                        val key = keys.key(parts)
                         account.addRepeater(key, kind, content)
                         keys.clear(parts, key)
                         adding = false
@@ -1158,9 +1110,9 @@ private fun AdminTags(account: AdminAccount, keys: CommandKeyStore, onBack: () -
             onDismiss = { creating = false },
             onSave = { title, uri, description, icon, statusIndex ->
                 val parts = listOf("tag", "create")
-                val key = keys.key(parts)
                 scope.launch {
                     try {
+                        val key = keys.key(parts)
                         account.createTag(key, title)
                         keys.clear(parts, key)
                         creating = false
@@ -1181,9 +1133,9 @@ private fun AdminTags(account: AdminAccount, keys: CommandKeyStore, onBack: () -
             onDismiss = { editing = null },
             onSave = { title, uri, description, icon, statusIndex ->
                 val parts = listOf("tag", "edit", tag.id)
-                val key = keys.key(parts)
                 scope.launch {
                     try {
+                        val key = keys.key(parts)
                         account.updateTag(key, tag.id, title, uri, description, icon, statusIndex)
                         keys.clear(parts, key)
                         editing = null
@@ -1207,9 +1159,9 @@ private fun AdminTags(account: AdminAccount, keys: CommandKeyStore, onBack: () -
             onConfirm = {
                 confirmClean = false
                 val parts = listOf("tag", "clean")
-                val key = keys.key(parts)
                 scope.launch {
                     try {
+                        val key = keys.key(parts)
                         account.removeUnusedTags(key)
                         keys.clear(parts, key)
                         reload++
@@ -1289,9 +1241,9 @@ private fun AdminDomains(account: AdminAccount, keys: CommandKeyStore, onBack: (
             onDismiss = { creating = false },
             onSave = { title, uri, kind, description, icon, sort, statusIndex, nav ->
                 val parts = listOf("domain", "create")
-                val key = keys.key(parts)
                 scope.launch {
                     try {
+                        val key = keys.key(parts)
                         account.createDomain(key, title, uri, kind, description, icon, "", sort, statusIndex, nav)
                         keys.clear(parts, key)
                         creating = false
@@ -1312,9 +1264,9 @@ private fun AdminDomains(account: AdminAccount, keys: CommandKeyStore, onBack: (
             onDismiss = { editing = null },
             onSave = { title, uri, kind, description, icon, sort, statusIndex, nav ->
                 val parts = listOf("domain", "edit", domain.id)
-                val key = keys.key(parts)
                 scope.launch {
                     try {
+                        val key = keys.key(parts)
                         account.updateDomain(key, domain.id, title, uri, kind, description, icon, "", sort, statusIndex, nav)
                         keys.clear(parts, key)
                         editing = null
@@ -1338,9 +1290,9 @@ private fun AdminDomains(account: AdminAccount, keys: CommandKeyStore, onBack: (
             onConfirm = {
                 confirmDelete = null
                 val parts = listOf("domain", "remove", domain.id)
-                val key = keys.key(parts)
                 scope.launch {
                     try {
+                        val key = keys.key(parts)
                         account.removeDomain(key, domain.id)
                         keys.clear(parts, key)
                         rows = rows.filterNot { it.id == domain.id }
@@ -1382,9 +1334,9 @@ private fun AdminReservedWords(account: AdminAccount, keys: CommandKeyStore, onB
         val value = word.trim()
         if (value.isEmpty()) return
         val parts = listOf("word", "add", value)
-        val key = keys.key(parts)
         scope.launch {
             try {
+                val key = keys.key(parts)
                 account.addReservedWord(key, value)
                 keys.clear(parts, key)
                 word = ""
@@ -1422,9 +1374,9 @@ private fun AdminReservedWords(account: AdminAccount, keys: CommandKeyStore, onB
                 actions = {
                     KitTextAction("移除", {
                         val parts = listOf("word", "remove", item.word)
-                        val key = keys.key(parts)
                         scope.launch {
                             try {
+                                val key = keys.key(parts)
                                 account.removeReservedWord(key, item.word)
                                 keys.clear(parts, key)
                                 rows = rows.filterNot { it.id == item.id }
@@ -1621,16 +1573,22 @@ private fun AdminArticleEditorPage(
                 text.trim().toLongOrNull()?.let { payload.put(name, it) }
             }
         }
-        val parts = if (isCreate) listOf("article", "add") else listOf("article", "edit", currentId.orEmpty())
-        val key = keys.key(parts)
+        val body = payload.toString()
+        val parts = listOf("article", if (isCreate) "add" else "edit", currentId.orEmpty(), body)
         saving = true
         saveError = null
         scope.launch {
             try {
-                if (isCreate) {
-                    account.articleAdd(key, payload.toString())
+                val key = keys.key(parts)
+                val confirmed = if (isCreate) {
+                    account.articleAdd(key, body)
                 } else {
-                    account.articleEdit(key, currentId.orEmpty(), payload.toString())
+                    account.articleEdit(key, currentId.orEmpty(), body)
+                }
+                if (!confirmed) {
+                    saveError = "未收到有效的保存回执，请先核对帖子。重试相同内容将沿用原操作记录。"
+                    saving = false
+                    return@launch
                 }
                 keys.clear(parts, key)
                 saving = false
@@ -1979,8 +1937,3 @@ private fun DomainDialog(
         }
     }
 }
-
-
-
-
-

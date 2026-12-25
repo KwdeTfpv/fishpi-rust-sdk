@@ -10,7 +10,7 @@ sealed interface ChatAction {
     data object SaveChatAppearance : ChatAction
     data object RetryChatAppearance : ChatAction
     data object LoadAppearanceShop : ChatAction
-    data class ConfirmAppearancePurchase(val productId: String, val days: Int) : ChatAction
+    data class ConfirmAppearancePurchase(val quote: dev.fishpi.mobile.domain.appearance.AppearanceQuote) : ChatAction
     data object RetryAppearancePurchase : ChatAction
     data object DismissAppearancePurchase : ChatAction
     data object JumpToBottom : ChatAction
