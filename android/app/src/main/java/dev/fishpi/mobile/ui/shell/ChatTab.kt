@@ -8,13 +8,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,8 +27,6 @@ import dev.fishpi.mobile.ui.kit.KitHairline
 import dev.fishpi.mobile.ui.kit.KitIconAction
 import dev.fishpi.mobile.ui.kit.KitIconTile
 import dev.fishpi.mobile.ui.kit.KitSpacing
-import dev.fishpi.mobile.ui.kit.KitProgressBar
-import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.kit.KitTopBar
 import dev.fishpi.mobile.ui.privatechat.PrivateSessionRow
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
@@ -45,9 +40,11 @@ internal fun ChatTab(
     onRoom: () -> Unit,
     onOpenPeer: (String) -> Unit,
     onRefresh: () -> Unit,
+    onMore: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         val list = rememberLazyListState()
+        dev.fishpi.mobile.ui.kit.KitListPaging(list, inbox.canPage, inbox.page, onMore)
         KitTopBar("聊天", actions = { NoticeAction(noticeUnread, onNotices) })
         LazyColumn(
             state = list,
@@ -87,6 +84,8 @@ internal fun ChatTab(
             itemsIndexed(inbox.rows, key = { _, row -> row.key }) { index, row ->
                 PrivateSessionRow(row, showDivider = index < inbox.rows.lastIndex) { onOpenPeer(row.peer) }
             }
+            if (inbox.paging) item { KitSkeletonList(rows = 1, avatar = true) }
+            inbox.pageError?.let { error -> item { dev.fishpi.mobile.ui.privatechat.PrivateHint(error, "重试", onMore) } }
             if (inbox.rows.isEmpty() && !inbox.loading && inbox.error == null) item(key = "empty") {
                 KitEmpty("还没有私信", "在聊天室或用户资料页发起私信。")
             }

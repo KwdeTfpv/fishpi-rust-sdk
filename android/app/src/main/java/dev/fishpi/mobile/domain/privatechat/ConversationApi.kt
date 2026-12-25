@@ -31,6 +31,10 @@ private fun JSONObject.message() = DirectMessage(checkedId(getString("id")), che
 private fun JSONObject.conversation() = Conversation(getJSONObject("peer").participant(), getJSONObject("last").message(), getLong("unread")).also { check(it.peer.id == getString("peerId")) }
 private fun <T> JSONObject.rows(parse: JSONObject.() -> T): List<T> = getJSONArray("rows").mapObjects { it.parse() }
 internal fun Throwable.missing() = this is AccountFailure && status == 404
+internal fun Throwable.rejected() = this is AccountFailure && (
+    kind == "invalid" || kind == "expired" || code == "insufficient_scope" ||
+        (kind == "api" && status != null && status in 400..499 && status != 408 && status != 425)
+    )
 internal fun Throwable.label(): String = when (this) {
     is AccountFailure -> when {
         status == 429 -> retryAfter?.let { "请求过于频繁，${it} 秒后再试" } ?: "请求过于频繁，请稍后再试"
@@ -51,7 +55,7 @@ internal class ConversationApi(private val handle: Long) {
     private suspend fun call(block: (Long) -> String): JSONObject = withContext(Dispatchers.IO) {
         suspendCancellableCoroutine { cont ->
             val request = Native.reserve()
-            if (request == 0L) { cont.resumeWithException(IllegalStateException("无法分配私信请求")); return@suspendCancellableCoroutine }
+            if (request == 0L) { cont.resumeWithException(AccountFailure("invalid", detail = "无法分配私信请求")); return@suspendCancellableCoroutine }
             cont.invokeOnCancellation { Native.finish(request) }
             try { if (cont.isActive) cont.resume(accountData(block(request))) }
             catch (e: Exception) { if (cont.isActive) cont.resumeWithException(e) }
@@ -76,7 +80,11 @@ internal class ConversationApi(private val handle: Long) {
         check(getString("peerId") == peer); getJSONObject("row").message().also { check(it.id == id) }
     }
     suspend fun send(peer: String, key: String, content: String) = call { Native.send(handle, it, peer, key, content) }.run {
-        check(getString("peerId") == peer); Sent(checkedId(getString("id")), getString("sentAt"))
+        val time = get("sentAt") as String
+        val format = java.time.format.DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss", java.util.Locale.ROOT)
+            .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+        check(get("peerId") == peer && time.length == 19 && java.time.LocalDateTime.parse(time, format).year > 0) { "发送回执无效" }
+        Sent(checkedId(get("id") as String), time)
     }
     suspend fun withdraw(peer: String, id: String, key: String) { call { Native.withdraw(handle, it, id, key) }.run {
         check(getString("peerId") == peer && getString("id") == id && getBoolean("removed")) { "服务器未确认撤回" }

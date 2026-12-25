@@ -1,8 +1,6 @@
 package dev.fishpi.mobile.compat.privatechat
 
 import dev.fishpi.mobile.ui.kit.KitIcons
-import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.dp
 
 import dev.fishpi.mobile.ui.back.BackLayer
@@ -12,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -148,7 +145,11 @@ internal fun PrivateConversation(session: AppSession, peer: PrivatePeer, visible
             }
         }
         state.sendError?.let { PrivateHint(it, "再试一次") { peer.submit(peer.draft.state.value.text) } }
-        if (!state.sending && state.lines.any { it.pending }) PrivateHint(if (state.unknown) "发送结果未知，草稿已保留，不会自动重发。" else "消息已提交，等待服务器回显。", "核对历史", peer::refresh)
+        if (!state.sending && state.unknown) {
+            PrivateHint("发送结果未知，已保留原请求。", "核对历史", peer::refresh)
+            val pending = state.lines.firstOrNull { it.pending }
+            if (pending != null) PrivateHint("重试原消息：${pending.message.content}", "原键重试") { peer.retryPending(pending.key) }
+        }
         PrivateDock(peer, state.sending, tray, onTray = { tray = it }, panelHeight = panelHeight)
     }
     val selected = state.lines.firstOrNull { it.message.oId == menu && !it.revoked }
@@ -164,6 +165,7 @@ internal fun PrivateConversation(session: AppSession, peer: PrivatePeer, visible
                 Spacer(Modifier.height(KitSpacing.xs))
                 KitActionRow(KitIcons.ContentCopy, "复制内容", onClick = { context.copyToClipboard("私信内容", m.copyableText()); menu = null }, showDivider = true)
                 KitActionRow(KitIcons.PersonOutline, "复制用户名", onClick = { context.copyToClipboard("用户名", m.userName); menu = null }, showDivider = quote || repeat.isNotBlank() || revoke)
+                if (line.pending && !state.sending) KitActionRow(KitIcons.Replay, "用原键重试这条私信", onClick = { peer.retryPending(line.key); menu = null })
                 if (quote) KitActionRow(KitIcons.FormatQuote, "引用", onClick = { peer.draft.quote(m.toQuote()); menu = null }, showDivider = repeat.isNotBlank() || revoke)
                 if (repeat.isNotBlank()) KitActionRow(KitIcons.Replay, "复读到输入框", onClick = { peer.draft.insert(repeat); menu = null }, showDivider = revoke)
                 if (revoke) KitActionRow(KitIcons.DeleteOutline, "撤回", onClick = { confirm = m.oId; menu = null }, danger = true, showDivider = false)

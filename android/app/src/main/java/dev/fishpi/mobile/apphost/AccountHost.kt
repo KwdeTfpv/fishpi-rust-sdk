@@ -349,6 +349,7 @@ internal fun AccountHost(
                                                 onRoom = { move(Destination.Room()) },
                                                 onOpenPeer = { move(Destination.Private(it)) },
                                                 onRefresh = owner.inbox::refresh,
+                                                onMore = owner.inbox::older,
                                             )
                                         }
                                         Destination.Feed -> FeedTimelineRoute(feed, layeredBack, compose, openUser)

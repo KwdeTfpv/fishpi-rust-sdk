@@ -38,11 +38,13 @@ internal class PrivatePeer(val name: String, initial: Participant, private val s
     private var headReady = false
     private var markedKey: String? = null
     private var dirty = false
-    private var withdrawing = false
+    private val withdrawing = mutableSetOf<String>()
+    private val withdrawalKeys = mutableMapOf<String, String>()
     private var loading: Job? = null
     private var paging: Job? = null
     private var reading: Job? = null
-    private val uncertain = mutableMapOf<String, Long>()
+    private data class Outgoing(val revision: Long, val peer: String, val body: String, val local: String, val key: String = actionKey())
+    private val uncertain = linkedMapOf<Long, Outgoing>()
     private var closed = false
 
     fun resume() {
@@ -158,60 +160,105 @@ internal class PrivatePeer(val name: String, initial: Participant, private val s
     }
 
     fun submit(text: String) {
-        if (closed || data.value.sending) return
+        if (closed || active == null || data.value.sending) return
         draft.edit(text)
         val snapshot = draft.state.value
-        if (snapshot.revision in uncertain.values) { refresh(); return }
-        val owner = active ?: return
+        if (snapshot.revision in uncertain) {
+            refresh()
+            errorMessage("这条消息未获确认，请核对历史后选择原键重试。")
+            return
+        }
+        send(snapshot, null)
+    }
+
+    fun retryPending(local: String) {
+        val request = uncertain.values.firstOrNull { it.local == local } ?: return
+        if (!headReady || data.value.loading || data.value.historyError != null) {
+            errorMessage("正在核对历史，请在核对成功后重试。")
+            refresh()
+            return
+        }
+        errorMessage(null)
+        send(draft.state.value, request)
+    }
+
+    private fun send(snapshot: PeerDraft, retry: Outgoing?) {
+        if (closed || active == null || data.value.sending) return
         val ticket = version
         data.update { it.copy(sending = true, sendError = null) }
-        owner.launch {
-            var local: String? = null
+        scope.launch {
             try {
-                val content = draft.resolve(snapshot)
-                check(content.isNotBlank()) { "没有可发送的内容" }
-                check(content.length <= 10240) { "私信不能超过 10240 个 UTF-16 单元" }
-                check(version == ticket && !closed) { "会话已暂停，草稿已保留" }
                 check(headReady) { "请先加载私信历史，再发送" }
-                local = ledger.submit(content, session.user.userAvatarUrl); publish(true)
-                val sent = api.send(data.value.peer.id, actionKey(), content)
+                val request = retry ?: run {
+                    val content = draft.resolve(snapshot)
+                    check(content.isNotBlank()) { "没有可发送的内容" }
+                    check(content.length <= 10240) { "私信不能超过 10240 个 UTF-16 单元" }
+                    check(version == ticket && !closed) { "会话已暂停，草稿已保留" }
+                    check(snapshot.revision == draft.state.value.revision) { "草稿已修改，请重新发送" }
+                    check(uncertain.values.none { it.body == content }) { "相同内容尚未确认，请核对历史后选择原键重试。" }
+                    Outgoing(snapshot.revision, data.value.peer.id, content, ledger.submit(content, session.user.userAvatarUrl))
+                }
+                uncertain[request.revision] = request
+                publish(true)
+                val sent = try {
+                    api.send(request.peer, request.key, request.body)
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (retry == null && e.rejected()) {
+                        uncertain.remove(request.revision)
+                        ledger.reject(request.local)
+                        data.update { it.copy(sendError = "${e.label()}，草稿已保留。") }
+                    } else {
+                        errorMessage("发送未获确认：${e.label()}")
+                        refresh()
+                    }
+                    return@launch
+                }
                 if (closed) return@launch
-                ledger.confirm(local, sent.id, sent.sentAt)
-                draft.commit(snapshot.revision); onPreview(content, "")
-                try { api.detail(data.value.peer.id, sent.id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                uncertain.remove(request.revision)
+                ledger.confirm(request.local, sent.id, sent.sentAt)
+                draft.commit(request.revision)
+                errorMessage(null)
+                onPreview(request.body, sent.id)
+                refresh()
+                try { api.detail(request.peer, sent.id) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     errorMessage("已收到发送回执，详情核对：${e.label()}")
                 }
-                refresh()
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                if (!closed) {
-                    val key = local
-                    if (key == null) data.update { it.copy(sendError = e.label()) }
-                    else if (ledger.lines().any { it.key == key && it.pending }) {
-                        if (e is IllegalStateException) {
-                            ledger.reject(key)
-                            data.update { it.copy(sendError = "${e.message ?: "发送失败"}，草稿已保留。") }
-                        } else {
-                            uncertain[key] = snapshot.revision
-                        }
-                    } else draft.commit(snapshot.revision)
-                }
+                if (!closed) data.update { it.copy(sendError = e.label()) }
             } finally { if (!closed) { data.update { it.copy(sending = false) }; publish() } }
         }
     }
 
     fun revoke(id: String) {
         val line = data.value.lines.find { it.message.oId == id } ?: return
-        val owner = active ?: return
-        if (withdrawing || line.pending || line.revoked || !line.message.userName.equals(user, true)) return
-        withdrawing = true
-        owner.launch {
+        if (closed || active == null || line.pending || line.revoked || !line.message.userName.equals(user, true) || !withdrawing.add(id)) return
+        val peer = data.value.peer.id
+        val key = withdrawalKeys.getOrPut(id, ::actionKey)
+        scope.launch {
             try {
-                api.withdraw(data.value.peer.id, id, actionKey())
-                ledger.revoke(id); publish(); data.update { it.copy(actionError = null) }
-                refresh()
+                api.withdraw(peer, id, key)
+                withdrawalKeys.remove(id)
+                ledger.revoke(id); publish(); errorMessage(null)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                errorMessage("撤回未获确认：${e.label()}")
-            } finally { if (active === owner) withdrawing = false }
+                if (e.rejected() && !e.missing()) {
+                    withdrawalKeys.remove(id)
+                    errorMessage("撤回失败：${e.label()}")
+                } else {
+                    try {
+                        api.detail(peer, id)
+                        errorMessage("撤回未获确认：${e.label()}，可再次选择撤回。")
+                    } catch (check: CancellationException) { throw check } catch (check: Exception) {
+                        if (check.missing()) {
+                            withdrawalKeys.remove(id)
+                            ledger.revoke(id); publish(); errorMessage("该消息已不存在或不可见。")
+                        } else errorMessage("撤回结果未知，核对失败：${check.label()}")
+                    }
+                }
+            } finally {
+                withdrawing.remove(id)
+                if (!closed) { refresh(); RealtimeConnectionManager.refreshConversations(handle) }
+            }
         }
     }
 
@@ -219,8 +266,7 @@ internal class PrivatePeer(val name: String, initial: Participant, private val s
 
     private fun publish(follow: Boolean = false) {
         val lines = ledger.lines()
-        val pending = lines.filter { it.pending }.mapTo(HashSet()) { it.key }
-        uncertain.keys.toList().filterNot { it in pending }.forEach { id -> uncertain.remove(id)?.let(draft::commit) }
+        if (withdrawalKeys.isNotEmpty()) lines.filter { it.revoked }.forEach { withdrawalKeys.remove(it.message.oId) }
         data.update { it.copy(lines = lines, unknown = uncertain.isNotEmpty(), scroll = it.scroll + if (follow) 1 else 0) }
     }
 

@@ -40,7 +40,7 @@ internal class PrivateDraft(handle: Long, queue: AttachmentUploadQueue, scope: C
     suspend fun resolve(snapshot: PeerDraft): String {
         val attachments = uploads.settled(snapshot.attachments, snapshot.text)
         check(attachments.items.none { it.referenced && (it.status != AttachmentUpload.Status.Done || it.uploaded?.markdown.isNullOrBlank()) }) { "附件上传失败，请重试或移除附件" }
-        val body = attachments.resolve(snapshot.text).trim()
+        val body = attachments.resolve(snapshot.text)
         return snapshot.quote?.appendTo(body, "https://fishpi.cn/chat#${snapshot.quote.messageId}", "私信引用") ?: body
     }
     fun commit(revision: Long) {

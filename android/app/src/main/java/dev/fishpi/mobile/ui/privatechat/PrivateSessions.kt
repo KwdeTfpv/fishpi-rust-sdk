@@ -6,10 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,7 +15,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -28,7 +25,6 @@ import dev.fishpi.mobile.domain.privatechat.InboxRow
 import dev.fishpi.mobile.domain.privatechat.InboxState
 import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.ui.kit.*
-import kotlinx.coroutines.flow.collect
 
 @Composable
 internal fun PrivateSessions(state: InboxState, onOpen: (String) -> Unit, refresh: () -> Unit, more: () -> Unit, back: () -> Unit) {
@@ -37,12 +33,7 @@ internal fun PrivateSessions(state: InboxState, onOpen: (String) -> Unit, refres
         if (state.loading && state.rows.isEmpty()) KitSkeletonList(rows = 4, avatar = true)
         state.error?.let { PrivateHint(it, "重试", refresh) }
         val listState = rememberLazyListState()
-        val loadMore by rememberUpdatedState(more)
-        val pending by rememberUpdatedState(state.page in 1L until state.pages && !state.paging && !state.loading && state.error == null)
-        LaunchedEffect(listState, state.rows.size) {
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-                .collect { last -> if (pending && last >= listState.layoutInfo.totalItemsCount - 2) loadMore() }
-        }
+        KitListPaging(listState, state.canPage, state.page, more)
         LazyColumn(
             Modifier.fillMaxSize(),
             state = listState,
@@ -51,7 +42,9 @@ internal fun PrivateSessions(state: InboxState, onOpen: (String) -> Unit, refres
             itemsIndexed(state.rows, key = { _, row -> row.key }) { index, row ->
                 PrivateSessionRow(row, showDivider = index < state.rows.lastIndex) { onOpen(row.peer) }
             }
-            if (state.rows.size == 1 && !state.loading && state.error == null) item {
+            if (state.paging) item { KitSkeletonList(rows = 1, avatar = true) }
+            state.pageError?.let { error -> item { PrivateHint(error, "重试", more) } }
+            if (state.rows.size == 1 && !state.loading && !state.paging && state.pageError == null && state.error == null) item {
                 Box(Modifier.fillMaxWidth().padding(KitSpacing.xl)) { KitEmpty("还没有其他会话") }
             }
         }

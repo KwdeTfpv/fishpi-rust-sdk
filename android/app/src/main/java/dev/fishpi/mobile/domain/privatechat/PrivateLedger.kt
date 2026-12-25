@@ -1,8 +1,6 @@
 package dev.fishpi.mobile.domain.privatechat
 
 import dev.fishpi.mobile.data.ChatRoomMessage
-import dev.fishpi.mobile.utils.extractMarkdownAndPlainUrls
-import dev.fishpi.mobile.utils.toMeasuredMessageText
 import java.util.UUID
 
 internal data class PrivateLine(
@@ -31,12 +29,14 @@ internal class PrivateLedger(private val self: String) {
 
     fun confirm(key: String, id: String, sentAt: String) {
         val line = awaiting[key] ?: return
-        awaiting[key] = line.copy(pending = false, message = line.message.copy(oId = id, time = sentAt.ifBlank { line.message.time }))
+        if (id in server) awaiting.remove(key)
+        else awaiting[key] = line.copy(pending = false, message = line.message.copy(oId = id, time = sentAt))
     }
 
     fun revoke(id: String) {
         revoked += id
         server[id]?.let { server[id] = it.copy(revoked = true) }
+        awaiting.values.firstOrNull { it.message.oId == id }?.let { awaiting[it.key] = it.copy(revoked = true) }
     }
 
     fun head(messages: List<ChatRoomMessage>, fence: Set<String>, exhausted: Boolean) {
@@ -79,18 +79,9 @@ internal class PrivateLedger(private val self: String) {
         val existing = server[id]
         val local = if (existing == null && canClaim && message.userName.equals(self, true)) {
             awaiting.values.firstOrNull { it.message.oId == message.oId }
-                ?: awaiting.values.firstOrNull { it.message.content.trim() == message.content.trim() }
-                ?: awaiting.values.filter { sameDisplay(it.message, message) }.singleOrNull()
         } else null
         local?.let { awaiting.remove(it.key) }
         return PrivateLine(existing?.key ?: local?.key ?: id, message, id in revoked)
-    }
-
-    private fun sameDisplay(local: ChatRoomMessage, remote: ChatRoomMessage): Boolean {
-        val plain = local.content.toMeasuredMessageText()
-        if (plain.isBlank() || plain != remote.content.toMeasuredMessageText()) return false
-        val urls = local.content.extractMarkdownAndPlainUrls().toSet()
-        return urls == (remote.content.extractMarkdownAndPlainUrls() + remote.media.map { it.url }).toSet()
     }
 
     companion object {

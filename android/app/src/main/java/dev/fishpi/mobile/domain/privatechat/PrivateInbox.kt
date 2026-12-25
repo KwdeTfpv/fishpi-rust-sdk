@@ -31,7 +31,9 @@ private fun compose(rows: List<InboxRow>) = listOf(rows.firstOrNull { it.key == 
 
 internal data class InboxState(val rows: List<InboxRow> = listOf(transferRow), val loading: Boolean = false, val error: String? = null,
     val unread: Long = 0, val total: Long = 0, val page: Long = 0, val pages: Long = 0, val paging: Boolean = false,
-    val pageError: String? = null)
+    val pageError: String? = null) {
+    val canPage get() = page in 1L until pages && !paging && !loading && pageError == null
+}
 
 internal class PrivateInbox(context: Context, private val session: AppSession) {
     private val api = ConversationApi(session.handle)
@@ -53,9 +55,13 @@ internal class PrivateInbox(context: Context, private val session: AppSession) {
         val cached = peers[raw.peerKey()]
         if (cached != null) return cached
         val id = raw.takeIf { it.startsWith("id:") }?.removePrefix("id:")?.let { runCatching { checkedId(it) }.getOrNull() }
+        peers.values.firstOrNull { cachedPeer ->
+            val known = cachedPeer.state.value.peer
+            if (id != null) known.id == id else known.userName.isNotBlank() && known.userName.peerKey() == raw.peerKey()
+        }?.let { return it }
         val row = state.value.rows.firstOrNull { it.key == id }
         val participant = row?.participant ?: id?.let { Participant(it) } ?: Participant("", userName = raw)
-        val peer = PrivatePeer(raw, participant, session, queue, api, onPreview = { _, _ -> },
+        val peer = PrivatePeer(raw, participant, session, queue, api, onPreview = { _, _ -> refresh() },
             onRead = { RealtimeConnectionManager.refreshConversations(session.handle) }, initialUnread = row?.unread ?: 0)
         peers[raw.peerKey()] = peer
         return peer
@@ -81,9 +87,9 @@ internal class PrivateInbox(context: Context, private val session: AppSession) {
             RealtimeConnectionManager.conversationsState(session.handle).collect { stream ->
                 val snapshot = stream.snapshot
                 if (snapshot != null && version != snapshot.version) {
-                    version = snapshot.version; generation++; pageJob?.cancel(); request?.cancel(); request = null
-                    data.update { it.copy(rows = compose(snapshot.rows.map { row -> row.row() }), unread = snapshot.unread,
-                        total = snapshot.total, page = 1L, pages = snapshot.pageCount, paging = false) }
+                    version = snapshot.version
+                    generation++; request?.cancel(); request = null
+                    replaceHead(owner, snapshot.rows.map { it.row() }, snapshot.pageCount, snapshot.total, snapshot.unread)
                 }
                 data.update { it.copy(loading = stream.refreshing || request?.isActive == true,
                     error = stream.error ?: if (snapshot == null) it.error else null) }
@@ -106,29 +112,55 @@ internal class PrivateInbox(context: Context, private val session: AppSession) {
         request = owner.launch {
             try {
                 val page = api.list(1); val unread = api.unread()
-                if (generation == ticket) data.update { it.copy(rows = compose(page.rows.map { row -> row.row() }), unread = unread,
-                    page = 1L, pages = page.pages, total = page.total, loading = false, error = null, pageError = null) }
+                if (generation == ticket) replaceHead(owner, page.rows.map { it.row() }, page.pages, page.total, unread)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 if (generation == ticket) data.update { it.copy(loading = false, error = e.label()) }
             } finally { if (generation == ticket) request = null }
         }
     }
 
+    private var covered = emptyList<InboxRow>()
+    private var targetPage = 1L
+
+    private fun replaceHead(owner: CoroutineScope, head: List<InboxRow>, pages: Long, total: Long, unread: Long) {
+        pageJob?.cancel()
+        val prior = data.value
+        targetPage = maxOf(targetPage, prior.page).coerceAtMost(pages.coerceAtLeast(1L))
+        covered = head
+        val keep = targetPage > 1
+        data.value = prior.copy(rows = window(keep), unread = unread, total = total, page = 1L, pages = pages,
+            paging = false, loading = false, error = null, pageError = prior.pageError.takeIf { pages > 1 })
+        if (keep && prior.pageError == null) readThrough(owner)
+    }
+
+    private fun window(keep: Boolean) = compose((covered + if (keep) data.value.rows else emptyList()).distinctBy(InboxRow::key))
+
     fun older() {
         val owner = scope ?: return
         val now = state.value
         if (now.loading || now.paging || now.page <= 0L || now.page >= now.pages) return
+        targetPage = maxOf(targetPage, now.page + 1)
+        readThrough(owner)
+    }
+
+    private fun readThrough(owner: CoroutineScope) {
         val ticket = generation
         data.update { it.copy(paging = true, pageError = null) }
         pageJob = owner.launch {
             try {
-                val page = api.list(now.page + 1)
-                if (ticket == generation) data.update { it.copy(
-                    rows = compose((it.rows + page.rows.map { row -> row.row() }).distinctBy(InboxRow::key)),
-                    page = page.page, pages = page.pages, total = page.total, paging = false) }
+                while (data.value.page < targetPage) {
+                    val page = api.list(data.value.page + 1)
+                    if (ticket != generation) return@launch
+                    covered = (covered + page.rows.map { it.row() }).distinctBy(InboxRow::key)
+                    targetPage = targetPage.coerceAtMost(page.pages.coerceAtLeast(1L))
+                    data.update { it.copy(rows = window(page.page < targetPage), page = page.page,
+                        pages = page.pages, total = page.total) }
+                }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                if (ticket == generation) data.update { it.copy(paging = false, pageError = e.label()) }
-            } finally { if (ticket == generation) pageJob = null }
+                if (ticket == generation) data.update { it.copy(pageError = "第 ${it.page + 1} 页：${e.label()}") }
+            } finally {
+                if (ticket == generation) { pageJob = null; data.update { it.copy(paging = false) } }
+            }
         }
     }
 
