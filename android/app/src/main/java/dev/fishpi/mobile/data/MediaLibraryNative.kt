@@ -31,7 +31,6 @@ internal object MediaLibraryNative {
     external fun replaceEmotions(handle: Long, aliases: String, key: String): String
 }
 
-internal data class EmotionSelection(val groups: List<List<String>>, val defaults: List<String>, val selected: List<String>)
 private fun JSONArray.strings() = List(length()) { getString(it) }
 
 internal class MediaEmojiRepository(private val handle: Long) {

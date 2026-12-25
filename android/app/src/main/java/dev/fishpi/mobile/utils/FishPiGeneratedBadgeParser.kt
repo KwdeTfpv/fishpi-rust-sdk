@@ -1,7 +1,5 @@
 package dev.fishpi.mobile.utils
 
-import dev.fishpi.mobile.data.MedalView
-
 internal data class FishPiGeneratedBadge(
     val text: String,
     val imageUrl: String,
@@ -37,17 +35,6 @@ internal fun String.toFishPiGeneratedBadgeOrNull(): FishPiGeneratedBadge? {
             fontColor = parseBadgeColor(params["fontcolor"], 0xFF9CA3AF.toInt()),
         )
     }.getOrNull()
-}
-
-internal fun MedalView.toFishPiGeneratedBadgeOrNull(): FishPiGeneratedBadge? {
-    val text = name.ifBlank { text }.trim()
-    if (text.isBlank() || imageUrl.isBlank()) return null
-    return FishPiGeneratedBadge(
-        text = text,
-        imageUrl = imageUrl,
-        backColor = parseBadgeColor(backColor, 0xFFF8FAFC.toInt()),
-        fontColor = parseBadgeColor(fontColor, 0xFF9CA3AF.toInt()),
-    )
 }
 
 private fun decodeBadgeUrlParam(value: String): String =

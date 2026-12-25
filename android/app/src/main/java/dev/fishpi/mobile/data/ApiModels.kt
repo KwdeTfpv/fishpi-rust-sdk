@@ -4,24 +4,15 @@ data class AtUserCandidate(
     val userName: String,
     val avatarUrl: String = "",
     val nickname: String = "",
-)
+) {
+    val displayName: String get() = nickname.ifBlank { userName }
+}
 
 data class FishPiUser(
     val userId: String = "",
     val userName: String,
     val userNickname: String,
     val userAvatarUrl: String,
-    val cardBg: String = "",
-    val role: String,
-    val userNo: String = "",
-    val intro: String = "",
-    val city: String = "",
-    val url: String = "",
-    val points: Long = 0,
-    val following: Long = 0,
-    val follower: Long = 0,
-    val onlineMinutes: Long = 0,
-    val canFollow: String = "",
     val canRevokeOthers: Boolean = false,
 ) {
     val displayName: String
@@ -91,9 +82,6 @@ data class ChatRoomMessage(
 ) {
     fun mediaUrls(kind: ChatMediaKind): List<String> =
         media.filter { it.kind == kind }.map { it.url }
-
-    val isBarrager: Boolean
-        get() = contentKind == ChatContentKind.Barrage
 
     val displayName: String
         get() = userNickname.ifBlank { userName }
@@ -216,16 +204,4 @@ data class EmojiItemView(
     val name: String,
     val url: String,
     val sort: Long = Long.MAX_VALUE,
-)
-
-data class MedalView(
-    val id: String,
-    val name: String,
-    val text: String,
-    val imageUrl: String,
-    val backColor: String,
-    val fontColor: String,
-    val type: String = "",
-    val description: String = "",
-    val rawAttr: String = "",
 )

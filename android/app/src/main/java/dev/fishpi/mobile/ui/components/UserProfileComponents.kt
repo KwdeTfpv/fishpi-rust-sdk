@@ -6,45 +6,27 @@ import dev.fishpi.mobile.ui.theme.FishPiType
 import dev.fishpi.mobile.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
-import dev.fishpi.mobile.data.FishPiUser
-import dev.fishpi.mobile.data.MedalView
-import dev.fishpi.mobile.utils.toFishPiGeneratedBadgeOrNull
 
 internal enum class FishPiAvatarFallback {
     Text,
@@ -113,207 +95,6 @@ internal fun FishPiAvatar(
 }
 
 @Composable
-internal fun FishPiUserSummaryCard(
-    user: FishPiUser,
-    medals: List<MedalView>,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(FishPiTheme.radiusBox))
-            .background(FishPiTheme.surfaceElevated)
-            .border(FishPiTheme.borderWidth, FishPiTheme.outlineStrong, RoundedCornerShape(FishPiTheme.radiusBox))
-            .padding(FishPiTheme.spacingSection),
-        verticalArrangement = Arrangement.spacedBy(FishPiTheme.spacingSection),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FishPiTheme.spacingSection),
-        ) {
-            FishPiAvatar(
-                avatarUrl = user.userAvatarUrl,
-                displayName = user.displayName,
-                contentDescription = "${user.displayName} 的头像",
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(FishPiTheme.spacingItem),
-                ) {
-                    Text(
-                        text = user.displayName,
-                        color = FishPiTheme.accent,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (user.role.isNotBlank()) {
-                        FishPiRoleBadge(role = user.role)
-                    }
-                }
-                Text(text = "@${user.userName}", color = FishPiTheme.onSurface.copy(alpha = 0.62f))
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(FishPiTheme.spacingItem)) {
-            FishPiProfileStatChip(label = "积分", value = user.points.toString())
-            FishPiProfileStatChip(label = "关注", value = user.following.toString())
-            FishPiProfileStatChip(label = "粉丝", value = user.follower.toString())
-        }
-
-        if (user.intro.isNotBlank()) {
-            Text(text = user.intro, color = FishPiTheme.onSurface)
-        }
-        if (user.city.isNotBlank() || user.url.isNotBlank()) {
-            Text(
-                text = listOf(user.city, user.url).filter { it.isNotBlank() }.joinToString(" · "),
-                color = FishPiTheme.onSurface.copy(alpha = 0.62f),
-            )
-        }
-        if (user.onlineMinutes > 0) {
-            Text(
-                text = "在线 ${user.onlineMinutes} 分钟",
-                color = FishPiTheme.onSurface.copy(alpha = 0.62f),
-            )
-        }
-        FishPiMedalWallContent(
-            medals = medals,
-            emptyText = user.role.ifBlank { "暂无可展示勋章" },
-        )
-    }
-}
-
-@Composable
-private fun FishPiMedalWallContent(
-    medals: List<MedalView>,
-    emptyText: String,
-) {
-    Text(
-        text = "勋章墙",
-        color = FishPiTheme.onSurface.copy(alpha = 0.72f),
-        fontWeight = FontWeight.SemiBold,
-    )
-    if (medals.isEmpty()) {
-        Text(
-            text = emptyText,
-            color = FishPiTheme.onSurface.copy(alpha = 0.58f),
-            fontSize = FishPiType.Size.caption,
-        )
-    } else {
-        FishPiMedalRow(
-            medals = medals,
-            contentPadding = PaddingValues(end = 4.dp),
-        )
-    }
-}
-
-@Composable
-private fun FishPiMedalRow(
-    medals: List<MedalView>,
-    contentPadding: PaddingValues = PaddingValues(),
-) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(0.dp),
-        contentPadding = contentPadding,
-    ) {
-        itemsIndexed(medals) { index, medal ->
-            FishPiMedalBadge(
-                medal = medal,
-                    modifier = if (index == 0) Modifier else Modifier.fishPiOverlapStart(8.dp),
-            )
-        }
-    }
-}
-
-@Composable
-internal fun FishPiMedalBadge(
-    medal: MedalView,
-    modifier: Modifier = Modifier,
-    fillWidth: Boolean = false,
-) {
-    val label = medal.name.ifBlank { medal.text }.ifBlank { return }
-    val widthDp = remember(label) { fishPiBadgeWidthDp(label) }
-    val badge = remember(medal) { medal.toFishPiGeneratedBadgeOrNull() }
-    val badgeText = badge?.text ?: label
-    val backgroundColor = badge?.backColor?.let(::Color) ?: FishPiTheme.surface
-    val textColor = badge?.fontColor?.let(::Color) ?: FishPiTheme.onSurface
-    Box(
-        modifier = if (fillWidth) {
-            modifier
-                .fillMaxWidth()
-                .height(30.dp)
-        } else {
-            modifier
-                .width(widthDp)
-                .height(30.dp)
-        },
-    ) {
-        Box(
-            modifier = Modifier
-                .padding(start = 12.dp, top = 2.dp)
-                .height(21.dp)
-                .clip(RoundedCornerShape(FishPiTheme.radiusSelector))
-                .background(backgroundColor)
-                .border(FishPiTheme.borderWidth, FishPiTheme.outline.copy(alpha = 0.38f), RoundedCornerShape(FishPiTheme.radiusSelector))
-                .padding(start = 15.dp, end = 10.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Text(
-                text = badgeText,
-                color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = TextStyle(
-                    fontSize = FishPiType.Size.micro,
-                    lineHeight = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                ),
-            )
-        }
-        MedalIcon(
-            imageUrl = badge?.imageUrl.orEmpty(),
-            label = badgeText,
-            textColor = textColor,
-            modifier = Modifier
-                .size(25.dp)
-                .clip(RoundedCornerShape(FishPiTheme.radiusSelector))
-                .border(FishPiTheme.borderWidth, FishPiTheme.outline.copy(alpha = 0.38f), RoundedCornerShape(FishPiTheme.radiusSelector)),
-        )
-    }
-}
-
-@Composable
-private fun MedalIcon(
-    imageUrl: String,
-    label: String,
-    textColor: Color,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier.background(Color.Transparent),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (imageUrl.isNotBlank()) {
-            FishPiAsyncImage(
-                model = imageUrl,
-                contentDescription = label,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Text(
-                text = label.take(1),
-                color = textColor,
-                fontSize = FishPiType.Size.micro,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-    }
-}
-
-@Composable
 internal fun FishPiRoleBadge(role: String) {
     val imageUrl = fishPiRoleImageUrl(role)
     if (imageUrl != null) {
@@ -339,33 +120,8 @@ internal fun FishPiRoleBadge(role: String) {
     }
 }
 
-@Composable
-internal fun FishPiProfileStatChip(label: String, value: String) {
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(FishPiTheme.radiusBox))
-            .background(FishPiTheme.surfaceElevated)
-            .border(FishPiTheme.borderWidth, FishPiTheme.outlineStrong, RoundedCornerShape(FishPiTheme.radiusBox))
-            .padding(
-                horizontal = FishPiTheme.spacingControl,
-                vertical = FishPiTheme.spacingControl * 0.75f,
-            ),
-    ) {
-        Text(text = value, color = FishPiTheme.accent, fontWeight = FontWeight.SemiBold)
-        Text(text = label, color = FishPiTheme.onSurface.copy(alpha = 0.58f))
-    }
-}
-
 private fun String.fishPiAvatarInitial(): String =
     trim().firstOrNull()?.toString().orEmpty().ifBlank { "鱼" }
-
-private fun fishPiBadgeWidthDp(text: String): Dp {
-    val chars = text.length.toFloat()
-    val wide = text.count { it.code > 127 }.toFloat()
-    val effective = chars + wide * 0.84f
-    val px = (effective * 8.6f + 52f).toInt().coerceIn(84, 220)
-    return px.dp
-}
 
 private fun fishPiRoleImageUrl(role: String): String? {
     val normalized = role.trim().lowercase()
@@ -380,16 +136,3 @@ private fun fishPiRoleImageUrl(role: String): String? {
         else -> null
     }
 }
-
-private fun Modifier.fishPiOverlapStart(overlap: Dp): Modifier = this.then(
-    Modifier.layout { measurable, constraints ->
-        val placeable = measurable.measure(constraints)
-        val overlapPx = overlap.roundToPx().coerceAtLeast(0)
-        val width = (placeable.width - overlapPx).coerceAtLeast(0)
-        layout(width, placeable.height) {
-            placeable.placeRelative(-overlapPx, 0)
-        }
-    },
-)
-
-

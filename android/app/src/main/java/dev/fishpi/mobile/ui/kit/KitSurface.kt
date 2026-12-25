@@ -1,7 +1,5 @@
 package dev.fishpi.mobile.ui.kit
 
-import android.graphics.drawable.ColorDrawable
-import android.view.WindowManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,11 +10,9 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -26,34 +22,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 
 internal object KitElevation {
     val control = 3.dp
@@ -193,23 +173,6 @@ internal fun KitBadge(text: String, tint: Color = Kit.colors.accent, filled: Boo
 }
 
 @Composable
-internal fun KitStatBadge(icon: ImageVector, text: String, contentLabel: String, modifier: Modifier = Modifier) {
-    val ink = Kit.colors.muted
-    val described = modifier.semantics { contentDescription = "$contentLabel $text" }
-    Row(
-        described
-            .clip(RoundedCornerShape(minOf(Kit.sizes.selector, 999.dp)))
-            .background(Kit.colors.soft)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(12.dp))
-        Text(text, style = androidx.compose.material3.MaterialTheme.typography.labelSmall, color = ink, maxLines = 1)
-    }
-}
-
-@Composable
 internal fun KitHairline(modifier: Modifier = Modifier, startIndent: Dp = 0.dp, endIndent: Dp = 0.dp) {
     Box(
         modifier
@@ -238,24 +201,6 @@ internal fun KitStatPill(label: String, value: String, modifier: Modifier = Modi
         Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelSmall, color = Kit.colors.muted, maxLines = 1)
     }
 }
-
-@Composable
-internal fun KitAvatarRing(size: Dp = 56.dp, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape((size + 6.dp) / 2)
-    Box(
-        Modifier
-            .size(size + 6.dp)
-            .fishPiPanel(
-                shape = shape,
-                containerColor = Kit.colors.surface,
-                borderColor = Kit.colors.outlineStrong,
-                borderWidth = Kit.sizes.border,
-            )
-            .padding(2.dp),
-        contentAlignment = Alignment.Center,
-    ) { content() }
-}
-
 
 @Composable
 internal fun KitPage(

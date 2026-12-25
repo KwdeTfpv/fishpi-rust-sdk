@@ -179,7 +179,8 @@ private fun JSONObject.profile(): FishPiUser {
     fun text(key: String): String = if (isNull(key)) "" else getString(key)
     val id = text("id"); val name = text("userName")
     if (id.isBlank() || name.isBlank()) throw AccountFailure("protocol")
-    return FishPiUser(userId = id, userName = name, userNickname = text("userNickname"), userAvatarUrl = text("userAvatarURL"),
-        role = text("userRole"), userNo = text("userNo"), intro = text("userIntro"), city = text("userCity"), url = text("userURL"),
-        points = optLong("userPoint"), onlineMinutes = optLong("onlineMinute"), canRevokeOthers = getBoolean("chatRevokeOthers"))
+    return FishPiUser(
+        userId = id, userName = name, userNickname = text("userNickname"),
+        userAvatarUrl = text("userAvatarURL"), canRevokeOthers = getBoolean("chatRevokeOthers"),
+    )
 }

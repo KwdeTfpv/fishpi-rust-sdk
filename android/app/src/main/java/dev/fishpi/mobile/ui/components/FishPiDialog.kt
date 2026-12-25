@@ -5,8 +5,6 @@ import android.view.WindowManager
 import dev.fishpi.mobile.ui.kit.KitSurface
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +12,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +32,6 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import dev.fishpi.mobile.FishPiNotificationHost
 import dev.fishpi.mobile.FishPiTheme
-import dev.fishpi.mobile.ui.kit.KitTextAction
 
 @Composable
 internal fun FishPiDialog(
@@ -103,25 +99,5 @@ internal fun FishPiFullScreenDialog(
             content()
             FishPiNotificationHost()
         }
-    }
-}
-
-@Composable
-internal fun FishPiDialogActions(
-    confirmText: String,
-    onConfirm: () -> Unit,
-    dismissText: String? = null,
-    onDismiss: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (dismissText != null) {
-            KitTextAction(dismissText, { onDismiss?.invoke() }, compact = true)
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        KitTextAction(confirmText, onConfirm, compact = true)
     }
 }

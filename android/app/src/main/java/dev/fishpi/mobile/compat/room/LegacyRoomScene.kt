@@ -102,7 +102,6 @@ import dev.fishpi.mobile.shared.message.ui.MessageActionSpec
 import dev.fishpi.mobile.ui.components.ErrorState
 import dev.fishpi.mobile.ui.components.LoadingScreen
 import dev.fishpi.mobile.ui.components.consumeTaps
-import dev.fishpi.mobile.ui.components.fishPiChatWallpaper
 import dev.fishpi.mobile.ui.media.rememberChatAttachmentPicker
 import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
 import dev.fishpi.mobile.ui.content.ContentLinkPage

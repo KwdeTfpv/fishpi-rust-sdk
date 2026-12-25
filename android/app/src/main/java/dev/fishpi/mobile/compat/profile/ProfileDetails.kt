@@ -5,34 +5,28 @@ import android.net.Uri
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.fishpi.mobile.compat.feed.FeedRichContent
 import dev.fishpi.mobile.data.MemberPost
 import dev.fishpi.mobile.data.MoonRow
 import dev.fishpi.mobile.feature.profile.ProfileAction
 import dev.fishpi.mobile.feature.profile.ProfileMedalImages
 import dev.fishpi.mobile.feature.profile.ProfileState
-import dev.fishpi.mobile.ui.components.FishPiAsyncImage
 import dev.fishpi.mobile.ui.components.FishPiAvatar
 import dev.fishpi.mobile.ui.components.FishPiRoleBadge
 import dev.fishpi.mobile.ui.components.ProfileHero
@@ -46,9 +40,6 @@ import dev.fishpi.mobile.ui.nav.Destination
 import dev.fishpi.mobile.ui.shell.HomeLayout
 import java.text.DateFormat
 import java.util.Date
-
-
-
 
 @Composable
 internal fun ProfileContent(state: ProfileState, posts: Boolean, close: () -> Unit, send: (ProfileAction) -> Unit, article: (String, String?) -> Unit, user: (String) -> Unit) {

@@ -1,63 +1,40 @@
 package dev.fishpi.mobile.ui.components
 
-import dev.fishpi.mobile.ui.theme.FishPiType
 import dev.fishpi.mobile.*
 import dev.fishpi.mobile.ui.motion.fishClickable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitRadius
-import androidx.compose.ui.unit.sp
 import dev.fishpi.mobile.ui.kit.FishPiSurfaceTone
 import dev.fishpi.mobile.ui.kit.rememberReducedMotion
 import dev.fishpi.mobile.ui.kit.fishPiPanel
@@ -115,76 +92,6 @@ internal fun FishPiPillButton(
 }
 
 @Composable
-internal fun FishPiIconButton(
-    icon: ImageVector,
-    contentDescription: String?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    background: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    sizeDp: Int = 38,
-    iconSizeDp: Int = 21,
-) {
-    val shape = RoundedCornerShape(FishPiTheme.radiusField)
-    val reducedMotion = rememberReducedMotion()
-    Box(
-        modifier = modifier
-            .fishClickable(enabled = enabled, pressScale = if (reducedMotion) 1f else 0.97f, rippleBounded = false, onClick = onClick)
-            .minimumInteractiveComponentSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .size(sizeDp.dp)
-                .clip(shape)
-                .fishPiPanel(
-                    shape = shape,
-                    containerColor = if (enabled) background else FishPiTheme.surfaceContainer,
-                    borderColor = FishPiTheme.outlineStrong,
-                    borderWidth = FishPiTheme.borderWidth,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
-                modifier = Modifier.size(iconSizeDp.dp),
-            )
-        }
-    }
-}
-
-@Composable
-internal fun PlainBackButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    contentDescription: String = "返回",
-    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-) {
-    val reducedMotion = rememberReducedMotion()
-    Box(
-        modifier = modifier
-            .semantics { this.contentDescription = contentDescription }
-            .fishClickable(pressScale = if (reducedMotion) 1f else 0.97f, rippleBounded = false, onClick = onClick)
-            .minimumInteractiveComponentSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-            Canvas(modifier = Modifier.size(width = 11.dp, height = 17.dp)) {
-                val stroke = 1.28.dp.toPx()
-                val left = Offset(size.width * 0.18f, size.height * 0.50f)
-                val top = Offset(size.width * 0.82f, size.height * 0.07f)
-                val bottom = Offset(size.width * 0.82f, size.height * 0.93f)
-                drawLine(color = tint, start = top, end = left, strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(color = tint, start = left, end = bottom, strokeWidth = stroke, cap = StrokeCap.Round)
-            }
-        }
-    }
-}
-
-@Composable
 internal fun Modifier.fishPiChatWallpaper(): Modifier {
     val colors = LocalFishPiPalette.current.wallpaperColors
     return if (colors.size <= 1) {
@@ -205,172 +112,6 @@ private fun softPageBrush(colors: List<Color> = LocalFishPiPalette.current.wallp
             MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
         ),
     )
-}
-
-@Composable
-internal fun TextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    readOnly: Boolean = false,
-    label: String? = null,
-    placeholder: String? = null,
-    leadingIcon: @Composable (() -> Unit)? = null,
-    trailingIcon: @Composable (() -> Unit)? = null,
-    isError: Boolean = false,
-    errorText: String? = null,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default,
-    singleLine: Boolean = false,
-    maxLines: Int = Int.MAX_VALUE,
-    minLines: Int = 1,
-) {
-    val shape = RoundedCornerShape(FishPiTheme.radiusField)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .fishPiPanel(
-                shape = shape,
-                containerColor = FishPiTheme.surface,
-                borderColor = if (isError) FishPiTheme.error else FishPiTheme.outlineStrong,
-                borderWidth = FishPiTheme.borderWidth,
-            )
-            .padding(horizontal = FishPiTheme.spacingControl + 2.dp, vertical = FishPiTheme.spacingControl),
-        verticalArrangement = Arrangement.spacedBy(FishPiTheme.spacingItem / 2),
-    ) {
-        label?.let {
-            Text(
-                text = it,
-                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = FishPiType.Size.caption,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FishPiTheme.spacingItem),
-        ) {
-            leadingIcon?.invoke()
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = Modifier.weight(1f),
-                enabled = enabled,
-                readOnly = readOnly,
-                visualTransformation = visualTransformation,
-                keyboardOptions = keyboardOptions,
-                keyboardActions = keyboardActions,
-                singleLine = singleLine,
-                maxLines = maxLines,
-                minLines = minLines,
-                textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = FishPiType.Size.heading),
-                decorationBox = { innerTextField ->
-                    Box {
-                        if (value.isBlank() && placeholder != null) {
-                            Text(text = placeholder, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f))
-                        }
-                        innerTextField()
-                    }
-                },
-            )
-            trailingIcon?.invoke()
-        }
-        if (errorText != null) {
-            Text(
-                text = errorText,
-                color = MaterialTheme.colorScheme.error,
-                fontSize = FishPiType.Size.caption,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun TextField(
-    value: TextFieldValue,
-    onValueChange: (TextFieldValue) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    readOnly: Boolean = false,
-    label: String? = null,
-    placeholder: String? = null,
-    leadingIcon: @Composable (() -> Unit)? = null,
-    trailingIcon: @Composable (() -> Unit)? = null,
-    isError: Boolean = false,
-    errorText: String? = null,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
-    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default,
-    singleLine: Boolean = false,
-    maxLines: Int = Int.MAX_VALUE,
-    minLines: Int = 1,
-) {
-    val shape = RoundedCornerShape(FishPiTheme.radiusField)
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .fishPiPanel(
-                shape = shape,
-                containerColor = FishPiTheme.surface,
-                borderColor = if (isError) FishPiTheme.error else FishPiTheme.outlineStrong,
-                borderWidth = FishPiTheme.borderWidth,
-            )
-            .padding(horizontal = FishPiTheme.spacingControl + 2.dp, vertical = FishPiTheme.spacingControl),
-        verticalArrangement = Arrangement.spacedBy(FishPiTheme.spacingItem / 2),
-    ) {
-        label?.let {
-            Text(
-                text = it,
-                color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = FishPiType.Size.caption,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FishPiTheme.spacingItem),
-        ) {
-            leadingIcon?.invoke()
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = Modifier.weight(1f),
-                enabled = enabled,
-                readOnly = readOnly,
-                visualTransformation = visualTransformation,
-                keyboardOptions = keyboardOptions,
-                keyboardActions = keyboardActions,
-                singleLine = singleLine,
-                maxLines = maxLines,
-                minLines = minLines,
-                textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = FishPiType.Size.heading),
-                decorationBox = { innerTextField ->
-                    Box {
-                        if (value.text.isBlank() && placeholder != null) {
-                            Text(
-                                text = placeholder,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.56f),
-                                fontSize = FishPiType.Size.heading,
-                            )
-                        }
-                        innerTextField()
-                    }
-                },
-            )
-            trailingIcon?.invoke()
-        }
-        if (errorText != null) {
-            Text(
-                text = errorText,
-                color = MaterialTheme.colorScheme.error,
-                fontSize = FishPiType.Size.caption,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-    }
 }
 
 @Composable

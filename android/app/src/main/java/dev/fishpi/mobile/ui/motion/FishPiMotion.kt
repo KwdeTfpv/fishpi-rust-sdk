@@ -1,9 +1,7 @@
 package dev.fishpi.mobile.ui.motion
 
-import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -14,11 +12,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -36,7 +30,6 @@ import androidx.compose.ui.semantics.Role
 object FishPiMotion {
     const val durationFast = 120
     const val durationMedium = 180
-    const val durationSlow = 240
 
     val easingStandard: Easing = FastOutSlowInEasing
     val easingDecelerate: Easing = LinearOutSlowInEasing // 入场：快进慢出
@@ -49,18 +42,6 @@ object FishPiMotion {
     fun <T> tweenMedium(easing: Easing = easingStandard): FiniteAnimationSpec<T> =
         tween(durationMillis = durationMedium, easing = easing)
 
-    fun <T> tweenSlow(easing: Easing = easingStandard): FiniteAnimationSpec<T> =
-        tween(durationMillis = durationSlow, easing = easing)
-
-
-    val enterOverlay: EnterTransition =
-        fadeIn(tweenMedium(easingDecelerate)) +
-            scaleIn(initialScale = 0.98f, animationSpec = tweenMedium(easingDecelerate))
-
-    val exitOverlay: ExitTransition =
-        fadeOut(tweenFast(easingAccelerate)) +
-            scaleOut(targetScale = 0.98f, animationSpec = tweenFast(easingAccelerate))
-
     val enterBottomSheet: EnterTransition =
         slideInVertically(tweenMedium(easingDecelerate)) { it } +
             fadeIn(tweenMedium(easingDecelerate))
@@ -68,29 +49,6 @@ object FishPiMotion {
     val exitBottomSheet: ExitTransition =
         slideOutVertically(tweenFast(easingAccelerate)) { it } +
             fadeOut(tweenFast(easingAccelerate))
-
-    val enterPush: EnterTransition =
-        slideInHorizontally(tweenMedium(easingDecelerate)) { it } +
-            fadeIn(tweenMedium(easingDecelerate))
-
-    val exitPush: ExitTransition =
-        slideOutHorizontally(tweenFast(easingAccelerate)) { it } +
-            fadeOut(tweenFast(easingAccelerate))
-
-    fun pushTransform(enteringDetail: Boolean): ContentTransform =
-        if (enteringDetail) {
-            (slideInHorizontally(tweenMedium(easingDecelerate)) { it } + fadeIn(tweenMedium(easingDecelerate)))
-                .togetherWith(
-                    slideOutHorizontally(tweenMedium(easingAccelerate)) { -it / 5 } +
-                        fadeOut(tweenFast(easingAccelerate)),
-                )
-        } else {
-            (slideInHorizontally(tweenMedium(easingDecelerate)) { -it / 5 } + fadeIn(tweenMedium(easingDecelerate)))
-                .togetherWith(
-                    slideOutHorizontally(tweenMedium(easingAccelerate)) { it } +
-                        fadeOut(tweenFast(easingAccelerate)),
-                )
-        }
 }
 
 fun Modifier.fishClickable(

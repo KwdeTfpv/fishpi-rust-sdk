@@ -126,6 +126,30 @@ private fun KitFieldChrome(
 }
 
 @Composable
+private fun fieldTextStyle(custom: TextStyle?, enabled: Boolean): TextStyle {
+    val style = custom ?: MaterialTheme.typography.bodyLarge
+    return style.copy(
+        color = if (enabled) Kit.colors.text else Kit.colors.muted,
+        fontFamily = if (custom != null) style.fontFamily else FontFamily.Default,
+    )
+}
+
+@Composable
+private fun FieldContent(empty: Boolean, placeholder: String?, inner: @Composable () -> Unit) {
+    Box {
+        if (empty && placeholder != null) {
+            Text(
+                placeholder,
+                style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Default),
+                color = Kit.colors.muted.copy(alpha = 0.75f),
+                maxLines = 1,
+            )
+        }
+        inner()
+    }
+}
+
+@Composable
 internal fun KitTextField(
     value: String,
     onValueChange: (String) -> Unit,
@@ -144,7 +168,6 @@ internal fun KitTextField(
     textStyle: TextStyle? = null,
 ) {
     KitFieldChrome(modifier, label, enabled, isError, supportingText) { fieldModifier ->
-        val style = textStyle ?: MaterialTheme.typography.bodyLarge
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
@@ -157,23 +180,8 @@ internal fun KitTextField(
             keyboardOptions = keyboardOptions,
             visualTransformation = visualTransformation,
             cursorBrush = SolidColor(Kit.colors.accent),
-            textStyle = style.copy(
-                color = if (enabled) Kit.colors.text else Kit.colors.muted,
-                fontFamily = if (textStyle != null) style.fontFamily else FontFamily.Default,
-            ),
-            decorationBox = { inner ->
-                Box {
-                    if (value.isEmpty() && placeholder != null) {
-                        Text(
-                            placeholder,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Default),
-                            color = Kit.colors.muted.copy(alpha = 0.75f),
-                            maxLines = 1,
-                        )
-                    }
-                    inner()
-                }
-            },
+            textStyle = fieldTextStyle(textStyle, enabled),
+            decorationBox = { inner -> FieldContent(value.isEmpty(), placeholder, inner) },
         )
     }
 }
@@ -196,7 +204,6 @@ internal fun KitTextField(
     textStyle: TextStyle? = null,
 ) {
     KitFieldChrome(modifier, label, enabled, isError, supportingText) { fieldModifier ->
-        val style = textStyle ?: MaterialTheme.typography.bodyLarge
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
@@ -208,23 +215,8 @@ internal fun KitTextField(
             maxLines = maxLines,
             keyboardOptions = keyboardOptions,
             cursorBrush = SolidColor(Kit.colors.accent),
-            textStyle = style.copy(
-                color = if (enabled) Kit.colors.text else Kit.colors.muted,
-                fontFamily = if (textStyle != null) style.fontFamily else FontFamily.Default,
-            ),
-            decorationBox = { inner ->
-                Box {
-                    if (value.text.isEmpty() && placeholder != null) {
-                        Text(
-                            placeholder,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Default),
-                            color = Kit.colors.muted.copy(alpha = 0.75f),
-                            maxLines = 1,
-                        )
-                    }
-                    inner()
-                }
-            },
+            textStyle = fieldTextStyle(textStyle, enabled),
+            decorationBox = { inner -> FieldContent(value.text.isEmpty(), placeholder, inner) },
         )
     }
 }
@@ -536,9 +528,13 @@ internal fun KitSlider(
     val fraction = ((value - start) / span).toFloat().coerceIn(0f, 1f)
     var trackWidth by remember { mutableStateOf(0f) }
     val finished by rememberUpdatedState(onValueChangeFinished)
+    val changed by rememberUpdatedState(onValueChange)
+    val radius = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
+    val inset = minOf(radius, trackWidth / 2f)
+    val usable = trackWidth - inset * 2f
     fun emit(x: Float) {
-        if (trackWidth <= 0f) return
-        onValueChange(start + span * (x / trackWidth).coerceIn(0f, 1f))
+        if (usable <= 0f) return
+        changed(start + span * ((x - inset) / usable).coerceIn(0f, 1f))
     }
     Box(
         modifier
@@ -550,18 +546,19 @@ internal fun KitSlider(
                     range = valueRange.start.toFloat()..valueRange.endInclusive.toFloat(),
                 )
                 setProgress { target ->
-                    onValueChange(target.toDouble().coerceIn(valueRange))
+                    changed(target.toDouble().coerceIn(valueRange))
+                    finished?.invoke()
                     true
                 }
             }
             .onSizeChanged { trackWidth = it.width.toFloat() }
-            .pointerInput(start, span) {
+            .pointerInput(start, span, inset, usable) {
                 detectTapGestures { offset ->
                     emit(offset.x)
                     finished?.invoke()
                 }
             }
-            .pointerInput(start, span) {
+            .pointerInput(start, span, inset, usable) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset -> emit(offset.x) },
                     onHorizontalDrag = { change, _ -> emit(change.position.x) },
@@ -572,9 +569,6 @@ internal fun KitSlider(
     ) {
         Canvas(Modifier.fillMaxWidth().height(40.dp)) {
             val y = size.height / 2f
-            val radius = 8.dp.toPx()
-            val inset = radius
-            val usable = (size.width - inset * 2).coerceAtLeast(1f)
             val thumbX = inset + usable * fraction
             val stroke = 4.dp.toPx()
             drawLine(c.soft, Offset(inset, y), Offset(size.width - inset, y), stroke, StrokeCap.Round)
