@@ -4,60 +4,6 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class SwipeQuote { Off, Left, Right }
-
-data class ChatFilterConfig(
-    val blockedUsers: List<String> = DefaultBlockedUsers,
-    val blockedKeywords: List<String> = emptyList(),
-    val blockedPrefixKeywords: List<String> = DefaultBlockedPrefixKeywords,
-    val blockedRegex: List<String> = emptyList(),
-    val showAvatars: Boolean = true,
-    val sendOnEnter: Boolean = true,
-    val swipeQuote: SwipeQuote = SwipeQuote.Off,
-    val swipeQuoteTriggerDp: Int = 56,
-) {
-    private val compiledBlockedRegex: List<Regex> by lazy {
-        blockedRegex.mapNotNull { source ->
-            val pattern = source.trim()
-            if (pattern.isBlank()) {
-                null
-            } else {
-                runCatching { Regex(pattern) }.getOrNull()
-            }
-        }
-    }
-
-    fun matchesBlockedRegex(content: String): Boolean =
-
-        compiledBlockedRegex.any { regex ->
-            runCatching { regex.containsMatchIn(content) }.getOrDefault(false)
-        }
-
-    companion object {
-        val DefaultBlockedUsers = listOf("xiaoIce", "sevenSummer", "b", "xds")
-        val DefaultBlockedPrefixKeywords = listOf("冰冰", "鸽", "~", "小斗士")
-    }
-}
-
-data class HomeWorkSettings(
-    val startTime: String = "09:00",
-    val endTime: String = "18:00",
-    val weekendMode: String = WEEKEND_DOUBLE,
-    val customRestDays: Set<Int> = setOf(7),
-) {
-    fun restDays(): Set<Int> = when (weekendMode) {
-        WEEKEND_SINGLE -> setOf(7)
-        WEEKEND_CUSTOM -> customRestDays.ifEmpty { setOf(7) }
-        else -> setOf(6, 7)
-    }
-
-    companion object {
-        const val WEEKEND_DOUBLE = "double"
-        const val WEEKEND_SINGLE = "single"
-        const val WEEKEND_CUSTOM = "custom"
-    }
-}
-
 class SessionStore(context: Context) {
     private val prefs = context.getSharedPreferences("fishpi-session", Context.MODE_PRIVATE)
 
@@ -280,48 +226,6 @@ class SessionStore(context: Context) {
         const val KEY_UPDATE_CHECK_RESULT = "update_check_result"
         const val KEY_UPDATE_DOWNLOAD_AT = "update_download_at"
         const val KEY_UPDATE_DOWNLOAD_RESULT = "update_download_result"
-    }
-}
-
-// 通知与保活偏好
-data class NotificationPrefs(
-    val keepAlive: Boolean = false,
-    val chatMessages: Boolean = false,
-    val chatMentions: Boolean = true,
-    val chatKeywordAlerts: Boolean = false,
-    val chatKeywords: List<String> = emptyList(),
-    val privateMessages: Boolean = true,
-    val notices: Boolean = true,
-) {
-    private val compiledKeywordRegex: List<Regex> by lazy {
-        chatKeywords.mapNotNull { raw ->
-            val entry = raw.trim()
-            if (entry.length >= 2 && entry.startsWith("/") && entry.endsWith("/")) {
-                runCatching { Regex(entry.substring(1, entry.length - 1), RegexOption.IGNORE_CASE) }.getOrNull()
-            } else {
-                null
-            }
-        }
-    }
-
-    private val plainKeywords: List<String> by lazy {
-        chatKeywords.mapNotNull { raw ->
-            val entry = raw.trim()
-            if (entry.isBlank() || (entry.length >= 2 && entry.startsWith("/") && entry.endsWith("/"))) {
-                null
-            } else {
-                entry
-            }
-        }
-    }
-
-    // 关键词条目：以 /.../ 包裹视为正则，否则按包含匹配（大小写不敏感）
-    fun matchedChatKeyword(text: String): String? {
-        plainKeywords.firstOrNull { text.contains(it, ignoreCase = true) }?.let { return it }
-        compiledKeywordRegex.forEach { regex ->
-            runCatching { regex.find(text)?.value }.getOrNull()?.let { return it }
-        }
-        return null
     }
 }
 

@@ -6,7 +6,6 @@ import dev.fishpi.mobile.data.account.accountData
 import dev.fishpi.mobile.data.mapObjects
 import dev.fishpi.mobile.realtime.RealtimeConnectionManager
 import dev.fishpi.mobile.shared.message.toPlainSummary
-import java.net.URI
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -40,14 +39,6 @@ internal enum class NoticeStatus(val label: String, val wire: String) {
     All("全部", "all"),
     Unread("未读", "unread"),
     Read("已读", "read"),
-}
-
-internal sealed interface NoticeLink {
-    data class Room(val messageId: String?) : NoticeLink
-    data class Article(val id: String) : NoticeLink
-    data class User(val name: String) : NoticeLink
-    object Points : NoticeLink
-    data class Web(val url: String) : NoticeLink
 }
 
 internal data class NoticeActor(
@@ -127,8 +118,6 @@ private val NOTICE_GROUP = mapOf(
     "sys-announce" to NoticeGroup.System,
     "other" to NoticeGroup.Other,
 )
-
-private const val NOTICE_HOST = "fishpi.cn"
 
 internal class NoticeController(private val owner: Long) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -531,9 +520,6 @@ private fun JSONObject.toCommunityNotice(): CommunityNotice {
     val at = optLong("createdAt")
     val article = optJSONObject("article")?.toArticle()
     val comment = optJSONObject("comment")?.toComment()
-    val rawUrl = optString("url")
-        .ifBlank { article?.permalink.orEmpty() }
-        .ifBlank { comment?.permalink.orEmpty() }
     val group = NOTICE_GROUP[category] ?: NoticeGroup.Other
     val title = optString("title").ifBlank { noticeKind(category) }
     val detail = optString("description").ifBlank { descriptionHtml.toPlainSummary(fromHtml = true) }
@@ -560,7 +546,7 @@ private fun JSONObject.toCommunityNotice(): CommunityNotice {
         actor = actor,
         article = article,
         comment = comment,
-        url = noticeUri(rawUrl)?.toString().orEmpty(),
+        url = noticeUrl(optString("url"), article, comment),
         contentAvailable = contentAvailable,
         type = optLong("type"),
         category = category,
@@ -619,65 +605,6 @@ private fun noticeKind(category: String): String = when (category) {
     "other" -> "其他"
     else -> "通知"
 }
-
-internal fun noticeRoomLink(url: String?): NoticeLink.Room? = noticeUri(url)?.let(::noticeRoomLink)
-
-private fun noticeRoomLink(uri: URI): NoticeLink.Room? =
-    if (noticeChatRoom(uri)) NoticeLink.Room(noticeRoomMessageId(uri)) else null
-
-private fun noticeLink(item: CommunityNotice, legacyArticleId: String): NoticeLink? {
-    val uri = noticeUri(item.url)
-    uri?.let(::noticeRoomLink)?.let { return it }
-    val article = item.article?.id?.takeIf { it.isNotBlank() }
-        ?: legacyArticleId.takeIf { it.isNotBlank() }
-        ?: item.comment?.articleId?.takeIf { it.isNotBlank() }
-        ?: uri?.let(::noticeArticleId)
-        ?: noticeUri(item.article?.permalink)?.let(::noticeArticleId)
-        ?: noticeUri(item.comment?.permalink)?.let(::noticeArticleId)
-    val author = item.actor?.name?.takeIf { it.isNotBlank() } ?: uri?.let(::noticeMemberName)
-    return when (item.category) {
-        "commented", "reply", "at" -> article?.let(NoticeLink::Article) ?: uri?.toString()?.let(NoticeLink::Web)
-        "following" -> author?.let(NoticeLink::User) ?: uri?.toString()?.let(NoticeLink::Web)
-        "point" -> NoticeLink.Points
-        else -> uri?.let(::noticeArticleId)?.let(NoticeLink::Article) ?: uri?.toString()?.let(NoticeLink::Web)
-    }
-}
-
-private fun noticeMemberName(uri: URI): String? {
-    val parts = uri.path?.split('/') ?: return null
-    if (parts.size < 3 || parts[1] !in setOf("u", "member", "user")) return null
-    return parts[2].takeIf { it.isNotBlank() }
-}
-
-private fun noticeUri(raw: String?): URI? {
-    if (raw.isNullOrBlank()) return null
-    return runCatching { URI("https://$NOTICE_HOST/").resolve(raw.trim()) }.getOrNull()?.takeIf {
-        it.scheme == "https" && it.host == NOTICE_HOST && it.userInfo == null && (it.port == -1 || it.port == 443)
-    }
-}
-
-private fun noticeArticleId(uri: URI): String? {
-    val parts = uri.path?.split('/') ?: return null
-    if (parts.size < 3 || parts[1] != "article") return null
-    return parts[2].takeIf { it.isNotBlank() }
-}
-
-private fun noticeChatRoom(uri: URI): Boolean {
-    val path = uri.path?.trimEnd('/') ?: return false
-    return path == "/cr" || path == "/chat-room"
-}
-
-private fun noticeRoomMessageId(uri: URI): String? {
-    val fragment = uri.fragment?.removePrefix("chatroom")?.takeIf(::noticeMessageId)
-    if (fragment != null) return fragment
-    return uri.rawQuery?.split('&')?.asSequence()
-        ?.map { it.split('=', limit = 2) }
-        ?.firstOrNull { it.size == 2 && it[0].equals("oId", ignoreCase = true) }
-        ?.get(1)
-        ?.takeIf(::noticeMessageId)
-}
-
-private fun noticeMessageId(value: String): Boolean = value.length in 1..32 && value.all(Char::isDigit)
 
 private fun noticeTimeLabel(at: Long): String {
     if (at <= 0L) return ""
