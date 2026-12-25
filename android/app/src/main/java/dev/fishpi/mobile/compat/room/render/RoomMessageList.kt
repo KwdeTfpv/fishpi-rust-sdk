@@ -27,7 +27,7 @@ import dev.fishpi.mobile.chatui.ChatMarkdownRenderCache
 import dev.fishpi.mobile.chatui.MarkwonChatRenderer
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.data.SwipeQuote
-import dev.fishpi.mobile.domain.article.LocalArticleLinkSummaries
+import dev.fishpi.mobile.ui.article.LocalArticleLinkSummaries
 import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.shared.message.ChatListItem
 import dev.fishpi.mobile.shared.message.native.MessageActionAnchor

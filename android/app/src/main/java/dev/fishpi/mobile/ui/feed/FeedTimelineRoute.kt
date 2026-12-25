@@ -193,7 +193,7 @@ private fun FeedCardContent(entry: FeedEntry, onOpenUser: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm),
     ) {
         FeedImage(
-            dev.fishpi.mobile.compat.content.safeWebSource(entry.avatar),
+            dev.fishpi.mobile.shared.content.safeWebSource(entry.avatar),
             "${author}的头像",
             Modifier.size(40.dp).clip(avatarShape),
         )

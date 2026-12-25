@@ -44,7 +44,7 @@ import androidx.compose.ui.zIndex
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import dev.fishpi.mobile.FishPiNotifier
-import dev.fishpi.mobile.compat.content.safeWebSource
+import dev.fishpi.mobile.shared.content.safeWebSource
 import dev.fishpi.mobile.compat.content.rememberLibraryController
 import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.ui.components.FishPiFullScreenDialog

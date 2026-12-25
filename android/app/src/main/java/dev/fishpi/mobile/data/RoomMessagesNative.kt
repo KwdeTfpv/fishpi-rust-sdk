@@ -29,6 +29,17 @@ internal object RoomMessagesNative {
     external fun claimPacket(handle: Long, body: String): String
 }
 
+internal suspend fun searchRoomUsers(handle: Long, prefix: String): List<ChatOnlineUser> =
+    RoomMessagesNative::mentions.read(handle, roomBody("prefix" to prefix))
+        .getJSONArray("list").mapObjects {
+            ChatOnlineUser(
+                userName = it.getString("name"),
+                avatarUrl = it.optString("avatar"),
+                id = it.optString("id"),
+                nickname = it.optString("nickname"),
+            )
+        }.filter { it.userName.isNotBlank() }
+
 internal typealias RoomCall = (Long, String) -> String
 internal fun roomBody(vararg fields: Pair<String, Any?>) = JSONObject().apply { fields.forEach { (name, value) -> if (value != null) put(name, value) } }
 internal suspend fun RoomCall.read(handle: Long, body: JSONObject = JSONObject()): JSONObject = withContext(Dispatchers.IO) { accountData(invoke(handle, body.toString())) }

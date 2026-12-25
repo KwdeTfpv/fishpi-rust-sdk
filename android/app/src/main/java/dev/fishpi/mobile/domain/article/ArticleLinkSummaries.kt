@@ -1,7 +1,6 @@
 package dev.fishpi.mobile.domain.article
 
 import android.util.LruCache
-import androidx.compose.runtime.staticCompositionLocalOf
 import dev.fishpi.mobile.utils.WhitespaceRegex
 import dev.fishpi.mobile.utils.toMeasuredMessageText
 
@@ -23,5 +22,3 @@ internal class ArticleLinkSummaries {
         entries.put(id, ArticleLinkSummary(label.ifEmpty { previous?.title.orEmpty() }, excerpt.ifEmpty { previous?.description.orEmpty() }))
     }
 }
-
-internal val LocalArticleLinkSummaries = staticCompositionLocalOf<ArticleLinkSummaries?> { null }

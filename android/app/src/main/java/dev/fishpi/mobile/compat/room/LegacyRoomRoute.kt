@@ -165,7 +165,6 @@ private class ChatRouteBridge(
 
     private val controllerState get() = states.chatState.value
     private val composerState get() = states.composer.value
-    private val interactionState get() = states.interaction.value
 
     override val input get() = states.draft.value
     override val messages get() = states.messages.value
@@ -201,30 +200,11 @@ private class ChatRouteBridge(
     override val favoriteEmojiUrl get() = composerState.favoriteEmojiUrl
     override val isFavoritingEmoji get() = composerState.isFavoritingEmoji
     override val attachmentPanelOpen get() = composerState.attachmentPanelOpen
-    override val redPacketComposerOpen get() = interactionState.redPacketComposerOpen
-    override val packetTypes get() = interactionState.packetTypes
-    override val packetCatalogStatus get() = interactionState.packetCatalogStatus
-    override val packetCatalogLoading get() = interactionState.packetCatalogLoading
-    override val redPacketType get() = interactionState.redPacketType
-    override val redPacketMoney get() = interactionState.redPacketMoney
-    override val redPacketCount get() = interactionState.redPacketCount
-    override val redPacketMessage get() = interactionState.redPacketMessage
-    override val redPacketReceivers get() = interactionState.redPacketReceivers
-    override val redPacketGesture get() = interactionState.redPacketGesture
-    override val isSendingRedPacket get() = interactionState.isSendingRedPacket
-    override val redPacketBalance get() = interactionState.redPacketBalance
-    override val redPacketMembershipActive get() = interactionState.redPacketMembershipActive
-    override val redPacketMembershipKnown get() = interactionState.redPacketMembershipKnown
-    override val redPacketMoneyError get() = interactionState.redPacketMoneyError
-    override val redPacketCountError get() = interactionState.redPacketCountError
-    override val redPacketReceiversError get() = interactionState.redPacketReceiversError
+    override val packets get() = states.packets.value
     override val atCandidates get() = composerState.atCandidates
     override val mentionQuery get() = composerState.atQuery
     override val mentionLoading get() = composerState.atLoading
     override val mentionError get() = composerState.atError
-    override val packetRiskPrompt get() = interactionState.packetRiskPrompt
-    override val redPacketResult get() = interactionState.redPacketResult
-    override val redPacketResultSource get() = interactionState.redPacketResultSource
     override val attachments get() = composerState.attachments.items
     override val composerCursorRequest get() = composerState.cursorRequest
     override val blockedMessagesOpen get() = overlays.blockedMessagesOpen.value

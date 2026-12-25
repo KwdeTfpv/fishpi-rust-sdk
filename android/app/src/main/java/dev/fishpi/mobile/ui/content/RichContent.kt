@@ -1,5 +1,6 @@
 package dev.fishpi.mobile.ui.content
 
+import dev.fishpi.mobile.shared.content.safeWebSource
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
 import android.text.Html

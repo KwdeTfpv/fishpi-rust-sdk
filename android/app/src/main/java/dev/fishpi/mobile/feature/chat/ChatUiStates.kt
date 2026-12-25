@@ -13,7 +13,7 @@ internal class ChatUiStates(controller: ChatController) {
     val chatState = mutableStateOf(controller.state.value)
     val messages = mutableStateOf(controller.legacyMessages.value)
     val renderModel = mutableStateOf(controller.renderModel.value)
-    val interaction = mutableStateOf(controller.legacyInteractionState.value)
+    val packets = mutableStateOf(controller.packetState.value)
     val composer = mutableStateOf(controller.legacyComposerState.value.withoutDraft())
     val draft = mutableStateOf(controller.legacyComposerState.value.input)
 }
@@ -28,7 +28,7 @@ internal fun rememberChatUiStates(controller: ChatController): ChatUiStates {
         launch { controller.state.collect { states.chatState.value = it } }
         launch { controller.legacyMessages.collect { states.messages.value = it } }
         launch { controller.renderModel.collect { states.renderModel.value = it } }
-        launch { controller.legacyInteractionState.collect { states.interaction.value = it } }
+        launch { controller.packetState.collect { states.packets.value = it } }
         launch {
             controller.legacyComposerState
                 .map { it.withoutDraft() }

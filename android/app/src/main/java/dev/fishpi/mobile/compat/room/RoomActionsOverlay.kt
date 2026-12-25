@@ -58,7 +58,7 @@ internal fun RoomActionsOverlay(
             KitActionRow(KitIcons.Refresh, "重连", null, onReconnect)
             KitActionRow(KitIcons.Palette, "聊天外观", null, onOpenAppearance)
             KitActionRow(KitIcons.VisibilityOff, "已屏蔽的消息", null, onOpenBlocked)
-            KitActionRow(KitIcons.Settings, "聊天过滤", null, onOpenFilters, showDivider = !pluginFloatAvailable)
+            KitActionRow(KitIcons.Settings, "消息屏蔽", null, onOpenFilters, showDivider = !pluginFloatAvailable)
             if (pluginFloatAvailable) {
                 KitActionRow(
                     KitIcons.Extension,

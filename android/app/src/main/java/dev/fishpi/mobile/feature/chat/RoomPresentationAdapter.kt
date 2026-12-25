@@ -5,14 +5,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import dev.fishpi.mobile.shared.message.ChatQuote
-import dev.fishpi.mobile.shared.message.renderSource
-import dev.fishpi.mobile.utils.toPlainMessageText
+import dev.fishpi.mobile.shared.message.blocksChatMessage
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.data.ChatFilterConfig
 import dev.fishpi.mobile.data.ChatOnlineUser
 import dev.fishpi.mobile.data.EmojiGroupView
 import dev.fishpi.mobile.data.EmojiItemView
-import dev.fishpi.mobile.data.RedPacketOpenResult
 import dev.fishpi.mobile.data.ComposerAttachment
 import dev.fishpi.mobile.data.AtUserCandidate
 import dev.fishpi.mobile.plugin.PluginToolbarEntry
@@ -53,30 +51,11 @@ internal interface DefaultChatUiBridge {
     val favoriteEmojiUrl: String?
     val isFavoritingEmoji: Boolean
     val attachmentPanelOpen: Boolean
-    val redPacketComposerOpen: Boolean
-    val packetTypes: Map<String, String>
-    val packetCatalogStatus: String
-    val packetCatalogLoading: Boolean
-    val redPacketType: String
-    val redPacketMoney: String
-    val redPacketCount: String
-    val redPacketMessage: String
-    val redPacketReceivers: String
-    val redPacketGesture: Int
-    val isSendingRedPacket: Boolean
-    val redPacketBalance: Long?
-    val redPacketMembershipActive: Boolean?
-    val redPacketMembershipKnown: Boolean
-    val redPacketMoneyError: String?
-    val redPacketCountError: String?
-    val redPacketReceiversError: String?
+    val packets: RoomPacketState
     val atCandidates: List<AtUserCandidate>
     val mentionQuery: String?
     val mentionLoading: Boolean
     val mentionError: String?
-    val packetRiskPrompt: ChatRoomMessage?
-    val redPacketResult: RedPacketOpenResult?
-    val redPacketResultSource: ChatRoomMessage?
     val attachments: List<ComposerAttachment>
     val composerCursorRequest: Int?
     val blockedMessagesOpen: Boolean
@@ -115,44 +94,6 @@ internal interface DefaultChatUiBridge {
     fun dismissMessageActions()
     fun dismissBlockedMessages()
     fun showMessageActions(message: ChatRoomMessage, revoked: Boolean)
-}
-
-internal fun ChatFilterConfig.blocksChatMessage(message: ChatRoomMessage): Boolean =
-    runCatching { blocksChatMessageInternal(message) }.getOrDefault(false)
-
-private fun ChatFilterConfig.blocksChatMessageInternal(message: ChatRoomMessage): Boolean {
-    val sender = message.userName.trim()
-    val author = message.displayName.trim()
-    blockedUsers.forEach { item ->
-        val blocked = item.trim()
-        if (blocked.isNotBlank() &&
-            (sender.equals(blocked, ignoreCase = true) || author.equals(blocked, ignoreCase = true))
-        ) {
-            return true
-        }
-    }
-
-    val plainText = message.renderSource.toPlainMessageText()
-    val content = plainText.lowercase()
-    blockedKeywords.forEach { item ->
-        val keyword = item.trim().lowercase()
-        if (keyword.isNotBlank() && content.contains(keyword)) {
-            return true
-        }
-    }
-
-    blockedPrefixKeywords.forEach { item ->
-        val prefix = item.trim().lowercase()
-        if (prefix.isNotBlank() && content.startsWith(prefix)) {
-            return true
-        }
-    }
-
-    if (matchesBlockedRegex(plainText)) {
-        return true
-    }
-
-    return false
 }
 
 @Composable

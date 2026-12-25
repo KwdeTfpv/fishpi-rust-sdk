@@ -1,5 +1,6 @@
 package dev.fishpi.mobile.compat.content
 
+import dev.fishpi.mobile.shared.content.safeWebSource
 import android.text.Html
 import dev.fishpi.mobile.utils.isDirectVideoUrl
 

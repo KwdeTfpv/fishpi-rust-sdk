@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.fishpi.mobile.compat.content.safeWebSource
+import dev.fishpi.mobile.shared.content.safeWebSource
 import dev.fishpi.mobile.compat.feed.FeedImage
 import dev.fishpi.mobile.ui.bottomBarContentPadding
 import dev.fishpi.mobile.ui.kit.Kit

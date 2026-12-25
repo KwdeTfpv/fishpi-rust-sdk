@@ -1,6 +1,5 @@
 package dev.fishpi.mobile.shared.content
 
-import dev.fishpi.mobile.compat.content.safeWebSource
 import dev.fishpi.mobile.utils.isFishPiHost
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 

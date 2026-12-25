@@ -1,6 +1,7 @@
 package dev.fishpi.mobile.feature.chat
 
 import dev.fishpi.mobile.data.ChatRoomMessage
+import dev.fishpi.mobile.feature.redpacket.RedPacketAction
 
 sealed interface ChatAction {
     data object Reconnect : ChatAction
@@ -45,15 +46,7 @@ sealed interface ChatAction {
     data class ClearBarrager(val id: String) : ChatAction
 
     data object OpenRedPacketComposer : ChatAction
-    data object DismissRedPacketComposer : ChatAction
-    data class ChangeRedPacketType(val value: String) : ChatAction
-    data class ChangeRedPacketMoney(val value: String) : ChatAction
-    data class ChangeRedPacketCount(val value: String) : ChatAction
-    data class ChangeRedPacketMessage(val value: String) : ChatAction
-    data class ChangeRedPacketReceivers(val value: String) : ChatAction
-    data class ChangeRedPacketGesture(val value: Int) : ChatAction
-    data class SendRedPacket(val form: dev.fishpi.mobile.feature.redpacket.RedPacketFormState, val acceptLoss: Boolean) : ChatAction
-    data object RetryPacketCatalog : ChatAction
+    data class PacketForm(val action: RedPacketAction) : ChatAction
     data class ClickRedPacket(val message: ChatRoomMessage) : ChatAction
     data class ConfirmGestureClaim(val message: ChatRoomMessage, val gesture: Int, val acceptLoss: Boolean) : ChatAction
     data class ConfirmHeartbeatRisk(val hideWarning: Boolean) : ChatAction

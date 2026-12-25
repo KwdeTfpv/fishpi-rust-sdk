@@ -1,7 +1,9 @@
 package dev.fishpi.mobile.feature.chat.ui
 
 import dev.fishpi.mobile.ui.theme.FishPiType
-import android.content.Context
+import dev.fishpi.mobile.platform.LivenessDockSide
+import dev.fishpi.mobile.platform.readLivenessOrbPosition
+import dev.fishpi.mobile.platform.saveLivenessOrbPosition
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,18 +38,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.fishpi.mobile.FishPiTheme
 import kotlin.math.roundToInt
-
-private enum class LivenessDockSide {
-    None,
-    Left,
-    Right,
-}
-
-private data class LivenessOrbPosition(
-    val x: Float,
-    val y: Float,
-    val dockSide: LivenessDockSide,
-)
 
 @Composable
 internal fun ChatLivenessFloatingOrb(
@@ -203,35 +193,3 @@ private fun Modifier.offsetPx(x: Float, y: Float): Modifier =
             IntOffset(x.roundToInt(), y.roundToInt())
         },
     )
-
-private fun Context.readLivenessOrbPosition(
-    positionKey: String,
-    defaultX: Float,
-    defaultY: Float,
-): LivenessOrbPosition {
-    val prefs = getSharedPreferences("fishpi-chat-liveness-orb", Context.MODE_PRIVATE)
-    val key = positionKey.hashCode().toString()
-    val side = runCatching {
-        LivenessDockSide.valueOf(prefs.getString("${key}_side", LivenessDockSide.None.name).orEmpty())
-    }.getOrDefault(LivenessDockSide.None)
-    return LivenessOrbPosition(
-        x = prefs.getFloat("${key}_x", defaultX),
-        y = prefs.getFloat("${key}_y", defaultY),
-        dockSide = side,
-    )
-}
-
-private fun Context.saveLivenessOrbPosition(
-    positionKey: String,
-    x: Float,
-    y: Float,
-    dockSide: LivenessDockSide,
-) {
-    val prefs = getSharedPreferences("fishpi-chat-liveness-orb", Context.MODE_PRIVATE)
-    val key = positionKey.hashCode().toString()
-    prefs.edit()
-        .putFloat("${key}_x", x)
-        .putFloat("${key}_y", y)
-        .putString("${key}_side", dockSide.name)
-        .apply()
-}

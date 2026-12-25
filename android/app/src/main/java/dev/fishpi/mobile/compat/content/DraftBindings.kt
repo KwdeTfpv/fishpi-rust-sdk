@@ -1,8 +1,12 @@
 package dev.fishpi.mobile.compat.content
 
+import dev.fishpi.mobile.shared.content.safeWebSource
 import androidx.compose.runtime.*
 import androidx.compose.ui.unit.Dp
-import dev.fishpi.mobile.data.*
+import dev.fishpi.mobile.data.AttachmentUpload
+import dev.fishpi.mobile.data.ComposerAttachment
+import dev.fishpi.mobile.data.EmojiGroupView
+import dev.fishpi.mobile.data.EmojiItemView
 import dev.fishpi.mobile.ui.content.*
 import dev.fishpi.mobile.ui.room.composer.DraftThumbnailStrip
 import dev.fishpi.mobile.ui.room.composer.EmojiChoiceTray

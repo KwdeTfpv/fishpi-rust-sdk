@@ -15,7 +15,7 @@ import dev.fishpi.mobile.data.read
 import dev.fishpi.mobile.data.roomBody
 import dev.fishpi.mobile.data.toChatRoomMessage
 import dev.fishpi.mobile.domain.notice.noticeRoomLink
-import dev.fishpi.mobile.feature.chat.blocksChatMessage
+import dev.fishpi.mobile.shared.message.blocksChatMessage
 import dev.fishpi.mobile.shared.message.toPlainSummary
 import dev.fishpi.mobile.utils.FishPiMentionRegex
 import kotlinx.coroutines.CancellationException

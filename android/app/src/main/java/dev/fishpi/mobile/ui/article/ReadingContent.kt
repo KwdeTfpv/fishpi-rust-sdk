@@ -21,7 +21,7 @@ import dev.fishpi.mobile.domain.article.ReadingComment
 import dev.fishpi.mobile.domain.article.ReadingArticle
 import dev.fishpi.mobile.domain.article.ArticleInteraction
 import dev.fishpi.mobile.domain.article.ArticleReader
-import dev.fishpi.mobile.domain.article.LocalArticleLinkSummaries
+import dev.fishpi.mobile.domain.article.ArticleLinkSummaries
 import dev.fishpi.mobile.shared.content.ContentLinkTarget
 import dev.fishpi.mobile.shared.content.contentLinkTarget
 import dev.fishpi.mobile.FishPiImageUrls
@@ -35,7 +35,9 @@ import dev.fishpi.mobile.utils.MarkdownImageRegex
 import dev.fishpi.mobile.utils.articleContentTokens
 import dev.fishpi.mobile.utils.cleanMarkdownUrl
 import dev.fishpi.mobile.utils.serverEmojiImages
-import dev.fishpi.mobile.compat.content.safeMarkdownUrl
+import dev.fishpi.mobile.shared.content.safeMarkdownUrl
+
+internal val LocalArticleLinkSummaries = staticCompositionLocalOf<ArticleLinkSummaries?> { null }
 
 internal fun ReadingComment.label() = author.ifBlank { displayName.ifBlank { userName.ifBlank { "匿名用户" } } }
 

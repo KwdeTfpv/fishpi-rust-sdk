@@ -24,7 +24,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
-import dev.fishpi.mobile.compat.content.safeWebSource
+import dev.fishpi.mobile.shared.content.safeWebSource
 import dev.fishpi.mobile.feature.pluginui.*
 import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.ui.content.RichContent

@@ -18,7 +18,7 @@ import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.domain.article.ArticleReader
 import dev.fishpi.mobile.plugin.PluginManager
 import dev.fishpi.mobile.ui.article.ArticleReaderPage
-import dev.fishpi.mobile.compat.content.safeMarkdownUrl
+import dev.fishpi.mobile.shared.content.safeMarkdownUrl
 import dev.fishpi.mobile.ui.content.ContentLinkPage
 import dev.fishpi.mobile.compat.content.ReportDialog
 import dev.fishpi.mobile.ui.kit.KitSpacing

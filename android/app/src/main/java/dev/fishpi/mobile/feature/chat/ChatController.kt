@@ -11,10 +11,7 @@ import dev.fishpi.mobile.feature.chat.barrage.ChatBarrageUiModel
 import dev.fishpi.mobile.feature.chat.model.ChatConnectionStatus
 import dev.fishpi.mobile.feature.chat.render.ChatRenderModel
 import dev.fishpi.mobile.feature.chat.render.ChatRenderModelReducer
-import dev.fishpi.mobile.feature.redpacket.DefaultRedPacketMessage
-import dev.fishpi.mobile.feature.redpacket.RedPacketFormState
-import dev.fishpi.mobile.feature.redpacket.RedPacketTypeRockPaperScissors
-import dev.fishpi.mobile.feature.redpacket.defaultRedPacketMessage
+import dev.fishpi.mobile.shared.message.blocksChatMessage
 import dev.fishpi.mobile.plugin.PluginManager
 import dev.fishpi.mobile.plugin.PluginMenuAction
 import dev.fishpi.mobile.plugin.PluginToolbarEntry
@@ -92,9 +89,6 @@ internal class ChatController(
     private val _legacyComposerState = MutableStateFlow(ChatLegacyComposerState())
     val legacyComposerState: StateFlow<ChatLegacyComposerState> = _legacyComposerState.asStateFlow()
 
-    private val _legacyInteractionState = MutableStateFlow(ChatLegacyInteractionState())
-    val legacyInteractionState: StateFlow<ChatLegacyInteractionState> = _legacyInteractionState.asStateFlow()
-
     val pluginToolbarEntries: List<PluginToolbarEntry>
         get() = pluginManager.toolbarEntries
     val pluginMenuActions: List<PluginMenuAction>
@@ -105,12 +99,14 @@ internal class ChatController(
     private var snapshotJob: Job? = null
     private var presenceJob: Job? = null
     private var pollingActive = false
-    private var redPacketMembershipJob: Job? = null
 
     private val timeline = RoomTimeline(sessionHandle, scope, _state, rawMessages, ::refreshRenderModel, { currentFilters.blocksChatMessage(it) }, ::setError)
     private val writes = RoomWrites(sessionHandle, scope, { prompt -> _state.update { it.copy(pendingWrite = prompt) } }, ::setError)
-    private val sessionStore = SessionStore(context.applicationContext)
-    private val packets = RoomPackets(sessionHandle, userId, scope, _legacyInteractionState, writes, { sessionStore.heartbeatRiskHidden(userId) }, { sessionStore.hideHeartbeatRisk(userId) }, ::setError, { emitEffect(ChatEffect.ShowMessage(it)) }, ::reconcileReceipt)
+    private val packets = RoomPackets(
+        sessionHandle, userId, scope, writes, SessionStore(context.applicationContext), appearanceRepository,
+        ::setError, { emitEffect(ChatEffect.ShowMessage(it)) }, ::reconcileReceipt,
+    )
+    val packetState = packets.state
     private var sceneToken: PluginManager.SceneToken? = null
 
     init {
@@ -250,16 +246,11 @@ internal class ChatController(
             is ChatAction.ChangeBarragerContent -> changeBarragerContent(action.value)
             ChatAction.SendBarrager -> sendBarrager()
             is ChatAction.ClearBarrager -> clearBarrager(action.id)
-            ChatAction.OpenRedPacketComposer -> openRedPacketComposer()
-            ChatAction.DismissRedPacketComposer -> dismissRedPacketComposer()
-            is ChatAction.ChangeRedPacketType -> changeRedPacketType(action.value)
-            is ChatAction.ChangeRedPacketMoney -> updateInteraction { it.copy(redPacketMoney = action.value, redPacketMoneyError = null) }
-            is ChatAction.ChangeRedPacketCount -> updateInteraction { it.copy(redPacketCounts = it.redPacketCounts + (it.redPacketType to action.value), redPacketCountError = null) }
-            is ChatAction.ChangeRedPacketMessage -> updateInteraction { it.copy(redPacketMessage = action.value) }
-            is ChatAction.ChangeRedPacketReceivers -> updateInteraction { it.copy(redPacketReceivers = action.value, redPacketReceiversError = null) }
-            is ChatAction.ChangeRedPacketGesture -> updateInteraction { it.copy(redPacketGesture = action.value) }
-            is ChatAction.SendRedPacket -> packets.send(action.form, action.acceptLoss)
-            ChatAction.RetryPacketCatalog -> packets.loadTypes()
+            ChatAction.OpenRedPacketComposer -> {
+                closeAttachmentPanel()
+                packets.composer.open()
+            }
+            is ChatAction.PacketForm -> packets.composer.dispatch(action.action)
             is ChatAction.ClickRedPacket -> packets.click(action.message)
             is ChatAction.ConfirmGestureClaim -> {
                 val current = rawMessages.value.firstOrNull { it.oId == action.message.oId }
@@ -427,7 +418,6 @@ internal class ChatController(
         livenessPollingJob = null
         renderJob?.cancel()
         renderJob = null
-        redPacketMembershipJob?.cancel()
         releasePluginScene()
         scope.cancel()
     }
@@ -933,11 +923,9 @@ internal class ChatController(
         mentionJob = scope.launch {
             delay(220)
             try {
-                val users = RoomMessagesNative::mentions.read(sessionHandle, roomBody("prefix" to query))
-                    .getJSONArray("list")
-                    .mapObjects { AtUserCandidate(it.getString("name"), it.optString("avatar"), it.optString("nickname")) }
-                    .filter { it.userName.isNotBlank() }
+                val users = searchRoomUsers(sessionHandle, target.second)
                     .distinctBy { it.userName }
+                    .map { AtUserCandidate(it.userName, it.avatarUrl, it.nickname) }
                 _legacyComposerState.update {
                     if (it.atQuery == query && it.atAnchor == anchor) it.copy(atCandidates = users, atLoading = false, atError = null) else it
                 }
@@ -1217,54 +1205,6 @@ internal class ChatController(
         }
     }
 
-    private fun openRedPacketComposer() {
-        updateInteraction { it.copy(attachmentPanelOpen = false, redPacketComposerOpen = true) }
-        _legacyComposerState.update { it.copy(attachmentPanelOpen = false) }
-        syncErrorFromLegacy()
-        packets.loadTypes()
-        loadRedPacketBalance()
-        loadRedPacketMembership()
-    }
-
-    private fun dismissRedPacketComposer() {
-        updateInteraction { if (it.isSendingRedPacket) it else it.copy(redPacketComposerOpen = false) }
-    }
-
-    private fun changeRedPacketType(value: String) {
-        updateInteraction { if (value in it.packetTypes && !it.isSendingRedPacket) it.withPacketType(value) else it }
-    }
-
-    private fun loadRedPacketBalance() {
-        scope.launch {
-            try {
-                val result = RoomMessagesNative::balance.read(sessionHandle)
-                updateInteraction { it.copy(redPacketBalance = result.takeUnless { it.isNull("balance") }?.getLong("balance")) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                setError(e.roomReason())
-            }
-        }
-    }
-
-    private fun loadRedPacketMembership() {
-        if (redPacketMembershipJob?.isActive == true) return
-        redPacketMembershipJob = scope.launch {
-            try {
-                val status = appearanceRepository.membership()
-                updateInteraction { it.copy(redPacketMembershipActive = status.active, redPacketMembershipKnown = true) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                updateInteraction { it.copy(redPacketMembershipKnown = false, redPacketMembershipActive = null) }
-            }
-        }
-    }
-
-    private fun updateInteraction(transform: (ChatLegacyInteractionState) -> ChatLegacyInteractionState) {
-        _legacyInteractionState.update(transform)
-    }
-
     private fun setError(reason: String) {
         _legacyComposerState.update { it.copy(error = reason) }
         _state.update { it.copy(error = reason) }
@@ -1334,85 +1274,6 @@ internal class ChatController(
         const val DefaultBarragerColor = "#ffffff"
         const val RealtimeLeaveGraceMs = 350L
     }
-}
-
-internal data class ChatLegacyComposerState(
-    val input: String = "",
-    val cursorPosition: Int = 0,
-    val cursorRequest: Int? = null,
-    val quote: ChatQuote? = null,
-    val focusInputAfterQuote: Boolean = false,
-    val inputResetKey: Int = 0,
-    val isSending: Boolean = false,
-    val attachments: ComposerAttachments = ComposerAttachments(),
-    val attachmentPanelOpen: Boolean = false,
-    val emojiPanelOpen: Boolean = false,
-    val emojiGroups: List<EmojiGroupView> = emptyList(),
-    val emojiItems: List<EmojiItemView> = emptyList(),
-    val selectedEmojiGroupId: String = "",
-    val isLoadingEmojiPack: Boolean = false,
-    val emojiPackError: String? = null,
-    val favoriteEmojiUrl: String? = null,
-    val isFavoritingEmoji: Boolean = false,
-    val atAnchor: Int? = null,
-    val atQuery: String? = null,
-    val atCandidates: List<AtUserCandidate> = emptyList(),
-    val atLoading: Boolean = false,
-    val atError: String? = null,
-    val error: String? = null,
-)
-
-internal data class ChatLegacyInteractionState(
-    val packetTypes: Map<String, String> = emptyMap(),
-    val packetCatalogStatus: String = "",
-    val packetCatalogLoading: Boolean = false,
-    val packetRiskPrompt: ChatRoomMessage? = null,
-    val redPacketComposerOpen: Boolean = false,
-    val redPacketType: String = "random",
-    val redPacketMoney: String = "32",
-    val redPacketCounts: Map<String, String> = emptyMap(),
-    val redPacketMessage: String = DefaultRedPacketMessage,
-    val redPacketReceivers: String = "",
-    val redPacketGesture: Int = 0,
-    val redPacketBalance: Long? = null,
-    val redPacketMembershipActive: Boolean? = null,
-    val redPacketMembershipKnown: Boolean = false,
-    val isSendingRedPacket: Boolean = false,
-    val redPacketMoneyError: String? = null,
-    val redPacketCountError: String? = null,
-    val redPacketReceiversError: String? = null,
-    val redPacketResult: RedPacketOpenResult? = null,
-    val redPacketResultSource: ChatRoomMessage? = null,
-    val attachmentPanelOpen: Boolean = false,
-) {
-    fun withPacketType(value: String) = if (value == redPacketType) this else copy(
-        redPacketType = value,
-        redPacketMoney = if (value == RedPacketTypeRockPaperScissors && (redPacketMoney.toIntOrNull() ?: 0) < 256) "256" else redPacketMoney,
-        redPacketMessage = if (redPacketMessage == defaultRedPacketMessage(redPacketType)) defaultRedPacketMessage(value) else redPacketMessage,
-        redPacketMoneyError = null,
-        redPacketCountError = null,
-        redPacketReceiversError = null,
-    )
-
-    val redPacketCount: String
-        get() = redPacketCounts[redPacketType] ?: if (redPacketType == RedPacketTypeRockPaperScissors) "1" else "5"
-
-    fun toRedPacketFormState(): RedPacketFormState =
-        RedPacketFormState(
-            type = redPacketType,
-            money = redPacketMoney,
-            count = redPacketCount,
-            message = redPacketMessage,
-            receivers = redPacketReceivers,
-            gesture = redPacketGesture,
-            balance = redPacketBalance,
-            membershipActive = redPacketMembershipActive,
-            membershipKnown = redPacketMembershipKnown,
-            isSending = isSendingRedPacket,
-            moneyError = redPacketMoneyError,
-            countError = redPacketCountError,
-            receiversError = redPacketReceiversError,
-        )
 }
 
 private data class RealtimeConnectConfig(

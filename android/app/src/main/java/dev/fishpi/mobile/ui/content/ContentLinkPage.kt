@@ -9,7 +9,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.compat.content.LocalContentNavigation
-import dev.fishpi.mobile.compat.content.safeWebSource
+import dev.fishpi.mobile.shared.content.safeWebSource
 import dev.fishpi.mobile.platform.isDownloadableFile
 import dev.fishpi.mobile.shared.content.ContentLinkTarget
 import dev.fishpi.mobile.shared.content.contentLinkTarget

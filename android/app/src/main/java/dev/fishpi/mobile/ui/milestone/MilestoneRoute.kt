@@ -57,7 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.fishpi.mobile.compat.content.safeWebSource
+import dev.fishpi.mobile.shared.content.safeWebSource
 import dev.fishpi.mobile.compat.feed.FeedImage
 import dev.fishpi.mobile.compat.feed.FeedRichContent
 import dev.fishpi.mobile.compat.feed.rememberFeedMediaPicker

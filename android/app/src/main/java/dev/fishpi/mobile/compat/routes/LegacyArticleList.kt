@@ -19,7 +19,7 @@ import dev.fishpi.mobile.AppSession
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.domain.article.ArticleFeed
 import dev.fishpi.mobile.domain.article.ArticleLinkSummaries
-import dev.fishpi.mobile.domain.article.LocalArticleLinkSummaries
+import dev.fishpi.mobile.ui.article.LocalArticleLinkSummaries
 import dev.fishpi.mobile.ui.article.ArticleWriterPage
 import dev.fishpi.mobile.domain.article.ArticleWriter
 import dev.fishpi.mobile.compat.article.ArticleReadersHost

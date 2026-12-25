@@ -1,6 +1,6 @@
 package dev.fishpi.mobile.domain.privatechat
 
-import dev.fishpi.mobile.compat.content.safeWebSource
+import dev.fishpi.mobile.shared.content.safeWebSource
 import dev.fishpi.mobile.data.ChatMedia
 import dev.fishpi.mobile.data.ChatMediaKind
 import dev.fishpi.mobile.utils.MarkdownMediaType

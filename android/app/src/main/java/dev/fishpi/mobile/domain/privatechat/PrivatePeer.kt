@@ -1,7 +1,7 @@
 package dev.fishpi.mobile.domain.privatechat
 
 import dev.fishpi.mobile.AppSession
-import dev.fishpi.mobile.compat.content.safeWebSource
+import dev.fishpi.mobile.shared.content.safeWebSource
 import dev.fishpi.mobile.data.AttachmentUploadQueue
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.realtime.RealtimeConnectionManager

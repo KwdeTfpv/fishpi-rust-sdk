@@ -1,59 +1,30 @@
 package dev.fishpi.mobile.compat.room
 
-import dev.fishpi.mobile.ui.kit.KitSurface
-
-import dev.fishpi.mobile.ui.kit.KitIcons
-import androidx.compose.ui.unit.dp
-
-import dev.fishpi.mobile.feature.chat.*
-import dev.fishpi.mobile.feature.chat.model.ChatConnectionState
-import dev.fishpi.mobile.ui.back.LocalBackLayer
-import dev.fishpi.mobile.ui.room.RoomHeader
-import dev.fishpi.mobile.ui.room.RoomContextStrip
-
-import dev.fishpi.mobile.FishPiTheme
-import dev.fishpi.mobile.compat.room.composer.ChatComposerDock
-import dev.fishpi.mobile.compat.room.composer.RoomTopicDraft
-import dev.fishpi.mobile.ui.room.composer.rememberKeyboardSlotHeight
-
-import dev.fishpi.mobile.ui.components.*
-import dev.fishpi.mobile.feature.chat.ui.ChatLivenessFloatingOrb
-
-import android.content.Context
-import android.content.SharedPreferences
-import dev.fishpi.mobile.ui.back.BackLayer
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -63,75 +34,69 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.zIndex
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import coil3.compose.SubcomposeAsyncImage
+import androidx.compose.ui.zIndex
 import coil3.request.ImageRequest
 import coil3.size.Size
 import dev.fishpi.mobile.*
-import dev.fishpi.mobile.compat.content.safeWebSource
-import androidx.compose.ui.layout.ContentScale
-import dev.fishpi.mobile.shared.message.*
-import dev.fishpi.mobile.shared.message.ui.MessageActionGroup
-import dev.fishpi.mobile.shared.message.ui.MessageActionSpec
-import dev.fishpi.mobile.ui.components.ErrorState
-import dev.fishpi.mobile.ui.components.LoadingScreen
-import dev.fishpi.mobile.ui.components.consumeTaps
-import dev.fishpi.mobile.ui.media.rememberChatAttachmentPicker
-import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
-import dev.fishpi.mobile.ui.content.ContentLinkPage
+import dev.fishpi.mobile.FishPiTheme
+import dev.fishpi.mobile.compat.content.ReportDialog
+import dev.fishpi.mobile.compat.looks.RoomLooks
+import dev.fishpi.mobile.compat.room.composer.ChatComposerDock
+import dev.fishpi.mobile.compat.room.composer.RoomTopicDraft
+import dev.fishpi.mobile.compat.room.render.RoomMessageList
+import dev.fishpi.mobile.data.ChatFilterConfig
 import dev.fishpi.mobile.data.ChatMediaKind
 import dev.fishpi.mobile.data.ChatRoomMessage
-import dev.fishpi.mobile.data.ChatFilterConfig
+import dev.fishpi.mobile.feature.chat.*
+import dev.fishpi.mobile.feature.chat.appearance.AppearanceShopUiState
 import dev.fishpi.mobile.feature.chat.barrage.ChatBarrageComposerState
 import dev.fishpi.mobile.feature.chat.barrage.ChatBarrageUiModel
 import dev.fishpi.mobile.feature.chat.barrage.ui.ChatBarrageOverlay
-import dev.fishpi.mobile.compat.looks.RoomLooks
-import dev.fishpi.mobile.compat.content.ReportDialog
-import dev.fishpi.mobile.feature.chat.appearance.AppearanceShopUiState
-import dev.fishpi.mobile.shared.message.native.MessageActionAnchor
-import dev.fishpi.mobile.compat.room.render.RoomMessageList
-import dev.fishpi.mobile.shared.message.native.rememberNativeMessageListController
+import dev.fishpi.mobile.feature.chat.model.ChatConnectionState
+import dev.fishpi.mobile.feature.chat.ui.ChatLivenessFloatingOrb
 import dev.fishpi.mobile.feature.redpacket.RedPacketAction
-import dev.fishpi.mobile.feature.redpacket.RedPacketFormState
-import dev.fishpi.mobile.feature.redpacket.toRedPacketResultUiModel
+import dev.fishpi.mobile.shared.message.*
+import dev.fishpi.mobile.shared.message.native.MessageActionAnchor
+import dev.fishpi.mobile.shared.message.native.rememberNativeMessageListController
+import dev.fishpi.mobile.shared.message.ui.MessageActionGroup
+import dev.fishpi.mobile.shared.message.ui.MessageActionSpec
+import dev.fishpi.mobile.ui.back.BackLayer
+import dev.fishpi.mobile.ui.back.LocalBackLayer
+import dev.fishpi.mobile.ui.components.*
 import dev.fishpi.mobile.ui.components.ChatToolAction
-import dev.fishpi.mobile.plugin.PluginToolbarAction
-import dev.fishpi.mobile.plugin.PluginToolbarEntry
+import dev.fishpi.mobile.ui.components.ErrorState
+import dev.fishpi.mobile.ui.components.LoadingScreen
+import dev.fishpi.mobile.ui.content.ContentLinkPage
+import dev.fishpi.mobile.ui.kit.KitIcons
+import dev.fishpi.mobile.ui.kit.KitSurface
+import dev.fishpi.mobile.ui.media.rememberChatAttachmentPicker
+import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
+import dev.fishpi.mobile.ui.room.RoomContextStrip
+import dev.fishpi.mobile.ui.room.RoomHeader
+import dev.fishpi.mobile.ui.room.composer.rememberKeyboardSlotHeight
 import dev.fishpi.mobile.utils.appendDraftBlock
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val ChatPluginFloatPrefsName = "chat_plugin_float"
-private const val ChatPluginFloatXKey = "x"
-private const val ChatPluginFloatYKey = "y"
-private const val ChatPluginFloatHiddenKey = "hidden"
-private const val ChatPluginFloatUnset = Int.MIN_VALUE
 private const val AUTO_HISTORY_LOAD_DEBOUNCE_MS = 300L
 private const val AUTO_HISTORY_LOAD_MAX_ATTEMPTS = 2
 
@@ -191,48 +156,15 @@ internal fun LegacyRoomScene(
     var qrScanner by remember { mutableStateOf<Any?>(null) }
     var topicEditorOpen by remember { mutableStateOf(false) }
     var topicDraft by remember { mutableStateOf("") }
-    val pluginFloatPrefs = remember(context) {
-        context.getSharedPreferences(ChatPluginFloatPrefsName, Context.MODE_PRIVATE)
-    }
-    var pluginFloatOpen by remember(pluginFloatPrefs) {
-        mutableStateOf(!pluginFloatPrefs.getBoolean(ChatPluginFloatHiddenKey, false))
-    }
-    var expandedPluginId by remember { mutableStateOf<String?>(null) }
-    var pluginFloatOffset by remember(pluginFloatPrefs) {
-        mutableStateOf(
-            pluginFloatPrefs.readPluginFloatOffset()
-        )
-    }
-    LaunchedEffect(pluginFloatPrefs, pluginFloatOffset) {
-        if (!pluginFloatOffset.isUnsetPluginOffset()) {
-            delay(220)
-            pluginFloatPrefs.edit().putInt(ChatPluginFloatXKey, pluginFloatOffset.x).putInt(ChatPluginFloatYKey, pluginFloatOffset.y).apply()
-        }
-    }
+    val pluginFloat = rememberPluginFloatState()
     val actionMessage = bridge.actionMessage
     val actionMessageRevoked = bridge.actionMessageRevoked
     val quote = bridge.quote
     val emojiPanelOpen = bridge.emojiPanelOpen
     val emojiGroups = bridge.emojiGroups
     val attachmentPanelOpen = bridge.attachmentPanelOpen
-    val redPacketComposerOpen = bridge.redPacketComposerOpen
-    val redPacketType = bridge.redPacketType
-    val redPacketMoney = bridge.redPacketMoney
-    val redPacketCount = bridge.redPacketCount
-    val redPacketMessage = bridge.redPacketMessage
-    val redPacketReceivers = bridge.redPacketReceivers
-    val redPacketGesture = bridge.redPacketGesture
-    val isSendingRedPacket = bridge.isSendingRedPacket
-    val redPacketBalance = bridge.redPacketBalance
-    val redPacketMembershipActive = bridge.redPacketMembershipActive
-    val redPacketMembershipKnown = bridge.redPacketMembershipKnown
-    val redPacketMoneyError = bridge.redPacketMoneyError
-    val redPacketCountError = bridge.redPacketCountError
-    val redPacketReceiversError = bridge.redPacketReceiversError
-
+    val packets = bridge.packets
     var gestureClaim by remember(session.handle, active) { mutableStateOf<Pair<ChatRoomMessage, Int>?>(null) }
-    val redPacketResult = bridge.redPacketResult
-    val redPacketResultSource = bridge.redPacketResultSource
     val blockedMessagesOpen = bridge.blockedMessagesOpen
     var chatListNearBottom by remember { mutableStateOf(true) }
     var chatListNearTop by remember { mutableStateOf(false) }
@@ -264,24 +196,6 @@ internal fun LegacyRoomScene(
     val visibleMessages = renderModel.visibleMessages
     val visibleMessageItems = renderModel.visibleItems
     val visibleItemEndMessageIndexes = renderModel.itemEndMessageIndexes
-    val pluginToolbarGroups = remember(bridge.pluginToolbarEntries) {
-        bridge.pluginToolbarEntries
-            .groupBy { it.pluginId }
-            .map { (pluginId, entries) ->
-                ChatPluginToolbarGroup(
-                    pluginId = pluginId,
-                    title = entries.firstOrNull { it.title.isNotBlank() }?.title?.trim()
-                        ?: pluginId.substringAfterLast('/').ifBlank { "插件" },
-                    icon = entries.firstOrNull { it.icon.isNotBlank() }?.icon.orEmpty(),
-                    entries = entries,
-                )
-            }
-    }
-    LaunchedEffect(pluginToolbarGroups) {
-        if (expandedPluginId != null && pluginToolbarGroups.none { it.pluginId == expandedPluginId }) {
-            expandedPluginId = null
-        }
-    }
 
     fun openUserProfile(username: String) {
         val target = username.trim()
@@ -610,7 +524,7 @@ internal fun LegacyRoomScene(
                         onTapBlankArea = {
                             bridge.closeAttachmentPanel()
                             dispatch(ChatAction.CloseEmojiPanel)
-                            expandedPluginId = null
+                            pluginFloat.expandedId = null
                             focusManager.clearFocus()
                             keyboardController?.hide()
                         },
@@ -678,29 +592,12 @@ internal fun LegacyRoomScene(
                         .matchParentSize()
                         .zIndex(4f),
                 )
-                if (pluginToolbarGroups.isNotEmpty()) {
-                    ChatPluginFloatingPanel(
-                        groups = pluginToolbarGroups,
-                        expandedPluginId = expandedPluginId,
-                        expanded = pluginFloatOpen,
-                        offset = pluginFloatOffset,
-                        onOffsetChange = { nextOffset ->
-                            pluginFloatOffset = nextOffset
-                        },
-                        onDismiss = {
-                            expandedPluginId = null
-                        },
-                        onSelectPlugin = { group ->
-                            expandedPluginId = if (expandedPluginId == group.pluginId) null else group.pluginId
-                        },
-                        onAction = { entry, action ->
-                            bridge.emitPluginToolbarAction(entry, action.id)
-                        },
-                        modifier = Modifier
-                            .matchParentSize()
-                            .zIndex(7f),
-                    )
-                }
+                ChatPluginFloatingPanel(
+                    entries = bridge.pluginToolbarEntries,
+                    state = pluginFloat,
+                    onAction = bridge::emitPluginToolbarAction,
+                    modifier = Modifier.matchParentSize().zIndex(7f),
+                )
                 }
             }
         }
@@ -811,8 +708,8 @@ internal fun LegacyRoomScene(
             RoomActionsOverlay(
                 onlineCount = chatOnlineCount,
                 noticeUnread = noticeUnread,
-                pluginFloatAvailable = pluginToolbarGroups.isNotEmpty(),
-                pluginFloatVisible = pluginFloatOpen,
+                pluginFloatAvailable = bridge.pluginToolbarEntries.isNotEmpty(),
+                pluginFloatVisible = pluginFloat.visible,
                 onDismiss = { chatActionsOpen = false },
                 onOpenNotice = {
                     chatActionsOpen = false
@@ -842,13 +739,7 @@ internal fun LegacyRoomScene(
                 },
                 onTogglePluginFloat = {
                     chatActionsOpen = false
-                    pluginFloatOpen = !pluginFloatOpen
-                    if (!pluginFloatOpen) {
-                        expandedPluginId = null
-                    }
-                    pluginFloatPrefs.edit()
-                        .putBoolean(ChatPluginFloatHiddenKey, !pluginFloatOpen)
-                        .apply()
+                    pluginFloat.toggle()
                 },
             )
         }
@@ -945,104 +836,7 @@ internal fun LegacyRoomScene(
             confirmLabel = "更改话题",
             hint = "当前话题：#${chatTopic.ifBlank { "暂无" }}#。话题写成 #话题# 形式，不合法字符由服务端过滤。",
         )
-        if (redPacketComposerOpen) {
-            FishPiFullScreenDialog(
-            onDismissRequest = { dispatch(ChatAction.DismissRedPacketComposer) },
-            
-        ) {
-            FishPiOverlayWindow {
-            RoomPacketForm(
-                catalog = bridge.packetTypes,
-                loading = bridge.packetCatalogLoading,
-                status = bridge.packetCatalogStatus,
-                form = RedPacketFormState(
-                    type = redPacketType,
-                    money = redPacketMoney,
-                    count = redPacketCount,
-                    message = redPacketMessage,
-                    receivers = redPacketReceivers,
-                    gesture = redPacketGesture,
-                    balance = redPacketBalance,
-                    membershipActive = redPacketMembershipActive,
-                    membershipKnown = redPacketMembershipKnown,
-                    isSending = isSendingRedPacket,
-                    moneyError = redPacketMoneyError,
-                    countError = redPacketCountError,
-                    receiversError = redPacketReceiversError,
-                ),
-                dispatch = { action ->
-                    when (action) {
-                        is RedPacketAction.ConfirmSend -> dispatch(ChatAction.SendRedPacket(action.form, action.acceptLoss))
-                        RedPacketAction.RetryCatalog -> dispatch(ChatAction.RetryPacketCatalog)
-                        RedPacketAction.Dismiss -> dispatch(ChatAction.DismissRedPacketComposer)
-                        is RedPacketAction.TypeChanged -> dispatch(ChatAction.ChangeRedPacketType(action.value))
-                        is RedPacketAction.MoneyChanged -> dispatch(ChatAction.ChangeRedPacketMoney(action.value))
-                        is RedPacketAction.CountChanged -> dispatch(ChatAction.ChangeRedPacketCount(action.value))
-                        is RedPacketAction.MessageChanged -> dispatch(ChatAction.ChangeRedPacketMessage(action.value))
-                        is RedPacketAction.ReceiversChanged -> dispatch(ChatAction.ChangeRedPacketReceivers(action.value))
-                        is RedPacketAction.GesturePicked -> dispatch(ChatAction.ChangeRedPacketGesture(action.value))
-                    }
-                },
-            )
-            }
-            }
-        }
-
-        redPacketResult?.let { result ->
-            FishPiFullScreenDialog(
-            onDismissRequest = { dispatch(ChatAction.ClearRedPacketResult) },
-            
-        ) {
-            FishPiOverlayWindow {
-                RoomPacketReceipt(
-                    state = result.toRedPacketResultUiModel(
-                        senderName = redPacketResultSource?.userName.orEmpty(),
-                        senderAvatar = redPacketResultSource?.userAvatarURL.orEmpty(),
-                        packetMessage = redPacketResultSource?.redPacket?.message.orEmpty(),
-                        selfUsername = session.user.userName,
-                        selfUserId = session.user.userId,
-                        finished = redPacketResultSource?.redPacket?.finished == true || result.count > 0L && result.got >= result.count,
-                        senderNickname = redPacketResultSource?.userNickname.orEmpty(),
-                    ),
-                    onBack = { dispatch(ChatAction.ClearRedPacketResult) },
-                )
-            }
-            }
-        }
-
-        gestureClaim?.let { (message, gesture) ->
-            val packet = message.redPacket
-            val current = messages.firstOrNull { it.oId == message.oId }
-            val own = message.authorId.isNotBlank() && message.authorId == session.user.userId
-            val available = !own && packet != null && current != null && current.redPacket == packet && !current.unavailable && packet.openable && !packet.finished
-            var accepted by remember(message, gesture) { mutableStateOf(false) }
-            dev.fishpi.mobile.ui.kit.KitDialog(
-                title = "确认猜拳领取？",
-                onDismissRequest = { gestureClaim = null },
-                confirmLabel = "确认出拳",
-                confirmEnabled = available && accepted,
-                onConfirm = {
-                    if (available && accepted && gestureClaim == (message to gesture)) {
-                        gestureClaim = null
-                        dispatch(ChatAction.ConfirmGestureClaim(message, gesture, accepted))
-                    }
-                },
-            ) {
-                if (own) Text("不能领取自己发出的猜拳红包。")
-                else if (!available) Text("红包状态已变更，请重新选择。") else {
-                    Text("${message.displayName} 的 ${packet.money} 积分红包（编号 ${packet.oId.ifBlank { message.oId }}）")
-                    Text("你将出${listOf("石头", "剪刀", "布").getOrNull(gesture)}。出拳后无法更改，输掉可能扣除你的积分。")
-                    dev.fishpi.mobile.ui.kit.KitCheckRow(checked = accepted, onCheckedChange = { accepted = it }, label = "我接受本次积分损失风险")
-                }
-            }
-        }
-
-        if (bridge.packetRiskPrompt != null) {
-            RoomPacketRiskPrompt(
-                onConfirm = { hide -> dispatch(ChatAction.ConfirmHeartbeatRisk(hide)) },
-                onDismiss = { dispatch(ChatAction.CancelHeartbeatRisk) },
-            )
-        }
+        RoomPacketOverlays(packets, messages, gestureClaim, { gestureClaim = null }, dispatch)
 
         if (bridge.favoriteEmojiUrl != null) {
             FishPiFullScreenDialog(
@@ -1162,13 +956,13 @@ internal fun LegacyRoomScene(
 
     BackLayer(
         key = "chat-red-packet-composer",
-        enabled = active && redPacketComposerOpen && !isSendingRedPacket,
-        onBack = { dispatch(ChatAction.DismissRedPacketComposer) },
+        enabled = active && packets.composerOpen && !packets.form.isSending,
+        onBack = { dispatch(ChatAction.PacketForm(RedPacketAction.Dismiss)) },
     )
 
     BackLayer(
         key = "chat-red-packet-result",
-        enabled = active && redPacketResult != null,
+        enabled = active && packets.redPacketResult != null,
         onBack = { dispatch(ChatAction.ClearRedPacketResult) },
     )
 
@@ -1218,413 +1012,6 @@ private fun insertMentionDraft(current: String, cursor: Int, username: String): 
     val inserted = prefix + mention + suffix
     val next = before + inserted + after
     return next to (insertAt + prefix.length + mention.length)
-}
-
-private data class ChatPluginToolbarGroup(
-    val pluginId: String,
-    val title: String,
-    val icon: String = "",
-    val entries: List<PluginToolbarEntry>,
-)
-
-@Composable
-private fun ChatPluginFloatingPanel(
-    groups: List<ChatPluginToolbarGroup>,
-    expandedPluginId: String?,
-    expanded: Boolean,
-    offset: IntOffset,
-    onOffsetChange: (IntOffset) -> Unit,
-    onDismiss: () -> Unit,
-    onSelectPlugin: (ChatPluginToolbarGroup) -> Unit,
-    onAction: (PluginToolbarEntry, PluginToolbarAction) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalFishPiPalette.current
-    val density = LocalDensity.current
-    val selectedGroup = groups.firstOrNull { it.pluginId == expandedPluginId }
-    var parentSize by remember { mutableStateOf(IntSize.Zero) }
-    var panelSize by remember { mutableStateOf(IntSize.Zero) }
-    val defaultMargin = with(density) { 14.dp.roundToPx() }
-    val bottomLift = with(density) { 94.dp.roundToPx() }
-    val bookmarkInset = with(density) { 8.dp.roundToPx() }
-    val snapThreshold = with(density) { 22.dp.roundToPx() }
-    if (!expanded) return
-    LaunchedEffect(offset, parentSize, panelSize, defaultMargin, bottomLift, bookmarkInset) {
-        if (
-            offset.isUnsetPluginOffset() &&
-            parentSize.width > 0 &&
-            parentSize.height > 0 &&
-            panelSize.width > 0 &&
-            panelSize.height > 0
-        ) {
-            onOffsetChange(
-                coercePluginFloatingOffset(
-                    offset = IntOffset(
-                        x = parentSize.width - panelSize.width - defaultMargin,
-                        y = parentSize.height - panelSize.height - bottomLift,
-                    ),
-                    parentSize = parentSize,
-                    panelSize = panelSize,
-                    edgeInset = bookmarkInset,
-                )
-            )
-        }
-    }
-    val clampedOffset = remember(offset, parentSize, panelSize, bookmarkInset) {
-        coercePluginFloatingOffset(
-            offset = if (offset.isUnsetPluginOffset()) IntOffset.Zero else offset,
-            parentSize = parentSize,
-            panelSize = panelSize,
-            edgeInset = bookmarkInset,
-        )
-    }
-    val latestClampedOffset by rememberUpdatedState(clampedOffset)
-    val expandUp = parentSize.height > 0 && clampedOffset.y + (panelSize.height / 2) > parentSize.height / 2
-    val actions = remember(selectedGroup) {
-        selectedGroup
-            ?.entries
-            ?.flatMap { entry -> entry.actions.map { entry to it } }
-            .orEmpty()
-    }
-    val stackActions = selectedGroup != null && (
-        actions.size > 2 ||
-            clampedOffset.x < with(density) { 56.dp.roundToPx() } ||
-            (parentSize.width > 0 && parentSize.width - (clampedOffset.x + panelSize.width) < with(density) { 56.dp.roundToPx() })
-        )
-    Box(
-        modifier = modifier
-            .onSizeChanged { parentSize = it },
-    ) {
-        val panelShape = RoundedCornerShape(FishPiTheme.radiusBox + 4.dp)
-        Box(
-            modifier = Modifier
-                .offset { clampedOffset }
-                .onSizeChanged { panelSize = it }
-                .widthIn(min = 116.dp, max = 260.dp)
-                .clip(panelShape)
-                .background(dev.fishpi.mobile.ui.kit.Kit.colors.surface)
-                .border(FishPiTheme.borderWidth, dev.fishpi.mobile.ui.kit.Kit.colors.outline, panelShape)
-                .pointerInput(parentSize, panelSize) {
-                    var dragOffset = IntOffset.Zero
-                    detectDragGestures(
-                        onDragStart = {
-                            dragOffset = latestClampedOffset
-                        },
-                        onDragEnd = {
-                            onOffsetChange(
-                                snapPluginFloatingOffset(
-                                    offset = dragOffset,
-                                    parentSize = parentSize,
-                                    panelSize = panelSize,
-                                    edgeInset = bookmarkInset,
-                                    threshold = snapThreshold,
-                                )
-                            )
-                        },
-                        onDragCancel = {
-                            onOffsetChange(
-                                coercePluginFloatingOffset(
-                                    offset = dragOffset,
-                                    parentSize = parentSize,
-                                    panelSize = panelSize,
-                                    edgeInset = bookmarkInset,
-                                )
-                            )
-                        },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        dragOffset = IntOffset(
-                            x = dragOffset.x + dragAmount.x.roundToInt(),
-                            y = dragOffset.y + dragAmount.y.roundToInt(),
-                        )
-                        onOffsetChange(
-                            coercePluginFloatingOffset(
-                                offset = dragOffset,
-                                parentSize = parentSize,
-                                panelSize = panelSize,
-                                edgeInset = bookmarkInset,
-                            )
-                        )
-                    }
-                }
-                .consumeTaps(),
-        ) {
-            PluginFloatingContent(
-                groups = groups,
-                selectedGroup = selectedGroup,
-                selectedActions = actions,
-                expandUp = expandUp,
-                stackActions = stackActions,
-                onDismiss = onDismiss,
-                onSelectPlugin = onSelectPlugin,
-                onAction = onAction,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PluginFloatingContent(
-    groups: List<ChatPluginToolbarGroup>,
-    selectedGroup: ChatPluginToolbarGroup?,
-    selectedActions: List<Pair<PluginToolbarEntry, PluginToolbarAction>>,
-    expandUp: Boolean,
-    stackActions: Boolean,
-    onDismiss: () -> Unit,
-    onSelectPlugin: (ChatPluginToolbarGroup) -> Unit,
-    onAction: (PluginToolbarEntry, PluginToolbarAction) -> Unit,
-) {
-    val palette = LocalFishPiPalette.current
-
-    @Composable
-    fun SelectedPluginRow() {
-        if (selectedGroup == null) return
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            PluginFloatingChip(
-                text = selectedGroup.title,
-                icon = selectedGroup.icon,
-                selected = true,
-                onClick = { onSelectPlugin(selectedGroup) },
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = KitIcons.Close,
-                    contentDescription = "收起插件动作",
-                    tint = palette.weakText,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-        }
-    }
-
-    @Composable
-    fun ChipFlow() {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (selectedGroup == null) {
-                groups.forEach { group ->
-                    val enabled = group.entries.any { entry -> entry.actions.any { it.enabled } }
-                    PluginFloatingChip(
-                        text = group.title,
-                        icon = group.icon,
-                        enabled = enabled,
-                        selected = false,
-                        onClick = { onSelectPlugin(group) },
-                    )
-                }
-            } else {
-                selectedActions.forEach { (entry, action) ->
-                    PluginFloatingChip(
-                        text = action.label,
-                        icon = action.icon,
-                        enabled = action.enabled,
-                        selected = false,
-                        onClick = { onAction(entry, action) },
-                    )
-                }
-            }
-        }
-    }
-
-    @Composable
-    fun ActionStack() {
-        Column(
-            horizontalAlignment = Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            selectedActions.forEach { (entry, action) ->
-                PluginFloatingChip(
-                    text = action.label,
-                    icon = action.icon,
-                    enabled = action.enabled,
-                    selected = false,
-                    onClick = { onAction(entry, action) },
-                    modifier = Modifier.widthIn(max = 172.dp),
-                )
-            }
-        }
-    }
-
-    Column(
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        if (selectedGroup != null && expandUp) {
-            if (stackActions) ActionStack() else ChipFlow()
-            SelectedPluginRow()
-        } else {
-            SelectedPluginRow()
-            if (stackActions) ActionStack() else ChipFlow()
-        }
-    }
-}
-
-@Composable
-private fun PluginFloatingChip(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: String = "",
-    enabled: Boolean = true,
-    selected: Boolean = false,
-) {
-    val palette = LocalFishPiPalette.current
-    val shape = RoundedCornerShape(FishPiTheme.radiusSelector)
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(if (selected) dev.fishpi.mobile.ui.kit.Kit.colors.outgoing else dev.fishpi.mobile.ui.kit.Kit.colors.raised)
-            .border(FishPiTheme.borderWidth, dev.fishpi.mobile.ui.kit.Kit.colors.outline, shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        if (icon.isNotBlank()) {
-            PluginFloatingIcon(icon, enabled, selected)
-        } else {
-            PluginFloatingDot(enabled, selected)
-        }
-        Text(
-            text = text,
-            color = when {
-                !enabled -> palette.weakText.copy(alpha = 0.50f)
-                selected -> palette.accent
-                else -> palette.onSurface
-            },
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun PluginFloatingIcon(icon: String, enabled: Boolean, selected: Boolean) {
-    val palette = LocalFishPiPalette.current
-    val source = remember(icon) {
-        if (icon.startsWith("http://") || icon.startsWith("https://")) safeWebSource(icon) else null
-    }
-    if (source != null) {
-        SubcomposeAsyncImage(
-            model = ImageRequest.Builder(LocalContext.current).data(source).size(Size(48, 48)).build(),
-            imageLoader = rememberFishPiImageLoader(),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(15.dp),
-            loading = {},
-            error = { PluginFloatingDot(enabled, selected) },
-        )
-        return
-    }
-    val symbol = icon.trim()
-    if (symbol.isNotEmpty()) {
-        Text(
-            text = symbol,
-            color = when {
-                !enabled -> palette.weakText.copy(alpha = 0.50f)
-                selected -> palette.accent
-                else -> palette.onSurface
-            },
-            style = MaterialTheme.typography.labelSmall,
-            maxLines = 1,
-        )
-    } else {
-        PluginFloatingDot(enabled, selected)
-    }
-}
-
-@Composable
-private fun PluginFloatingDot(enabled: Boolean, selected: Boolean) {
-    val palette = LocalFishPiPalette.current
-    Box(
-        modifier = Modifier
-            .size(5.dp)
-            .clip(CircleShape)
-            .background(
-                when {
-                    !enabled -> palette.weakText.copy(alpha = 0.30f)
-                    selected -> palette.accent
-                    else -> palette.accent.copy(alpha = 0.74f)
-                }
-            ),
-    )
-}
-
-private fun IntOffset.isUnsetPluginOffset(): Boolean =
-    x == ChatPluginFloatUnset || y == ChatPluginFloatUnset
-
-private fun SharedPreferences.readPluginFloatOffset(): IntOffset {
-    val hasX = contains(ChatPluginFloatXKey)
-    val hasY = contains(ChatPluginFloatYKey)
-    if (!hasX || !hasY) {
-        return IntOffset(ChatPluginFloatUnset, ChatPluginFloatUnset)
-    }
-    val x = getInt(ChatPluginFloatXKey, ChatPluginFloatUnset)
-    val y = getInt(ChatPluginFloatYKey, ChatPluginFloatUnset)
-    if (x == 0 && y == 0) {
-        edit()
-            .remove(ChatPluginFloatXKey)
-            .remove(ChatPluginFloatYKey)
-            .apply()
-        return IntOffset(ChatPluginFloatUnset, ChatPluginFloatUnset)
-    }
-    return IntOffset(x, y)
-}
-
-private fun coercePluginFloatingOffset(
-    offset: IntOffset,
-    parentSize: IntSize,
-    panelSize: IntSize,
-    edgeInset: Int,
-): IntOffset {
-    if (offset.isUnsetPluginOffset()) {
-        return offset
-    }
-    if (parentSize.width <= 0 || parentSize.height <= 0 || panelSize.width <= 0 || panelSize.height <= 0) {
-        return offset
-    }
-    val minX = -edgeInset
-    val maxX = (parentSize.width - panelSize.width + edgeInset).coerceAtLeast(minX)
-    val minY = edgeInset
-    val maxY = (parentSize.height - panelSize.height - edgeInset).coerceAtLeast(minY)
-    return IntOffset(
-        x = offset.x.coerceIn(minX, maxX),
-        y = offset.y.coerceIn(minY, maxY),
-    )
-}
-
-private fun snapPluginFloatingOffset(
-    offset: IntOffset,
-    parentSize: IntSize,
-    panelSize: IntSize,
-    edgeInset: Int,
-    threshold: Int,
-): IntOffset {
-    val clamped = coercePluginFloatingOffset(offset, parentSize, panelSize, edgeInset)
-    if (parentSize.width <= 0 || panelSize.width <= 0) {
-        return clamped
-    }
-    val rightBookmarkX = parentSize.width - panelSize.width + edgeInset
-    val snappedX = when {
-        clamped.x <= threshold -> -edgeInset
-        parentSize.width - (clamped.x + panelSize.width) <= threshold -> rightBookmarkX
-        else -> clamped.x
-    }
-    return clamped.copy(x = snappedX)
 }
 
 @Composable

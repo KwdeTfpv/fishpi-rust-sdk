@@ -38,7 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.fishpi.mobile.FishPiImageUrls
-import dev.fishpi.mobile.compat.content.safeMarkdownUrl
+import dev.fishpi.mobile.shared.content.safeMarkdownUrl
 import dev.fishpi.mobile.domain.article.ArticleInteraction
 import dev.fishpi.mobile.domain.article.ArticleReader
 import dev.fishpi.mobile.domain.article.ReadingArticle

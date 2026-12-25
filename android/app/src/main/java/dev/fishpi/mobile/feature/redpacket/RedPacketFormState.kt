@@ -14,7 +14,13 @@ data class RedPacketFormState(
     val moneyError: String? = null,
     val countError: String? = null,
     val receiversError: String? = null,
-)
+    val gestureReminderHidden: Boolean = false,
+    val canRememberGestureChoice: Boolean = false,
+) {
+    val directSend get() = type == RedPacketTypeRockPaperScissors && gestureReminderHidden
+    val requiresRiskAcceptance get() = type == RedPacketTypeRockPaperScissors || type == RedPacketTypeHeartbeat
+    val perShare get() = type == RedPacketTypeSpecify || type == RedPacketTypeAverage
+}
 
 const val RedPacketTypeRandom = "random"
 const val RedPacketTypeAverage = "average"

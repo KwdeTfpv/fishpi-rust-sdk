@@ -1,6 +1,6 @@
 package dev.fishpi.mobile.shared.message
 
-import dev.fishpi.mobile.compat.content.safeMarkdownUrl
+import dev.fishpi.mobile.shared.content.safeMarkdownUrl
 import dev.fishpi.mobile.data.ChatMediaKind
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.utils.MarkdownMediaToken

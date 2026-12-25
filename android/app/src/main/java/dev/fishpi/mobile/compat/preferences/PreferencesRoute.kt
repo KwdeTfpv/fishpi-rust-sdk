@@ -102,7 +102,7 @@ internal fun SettingsRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, on
             KitActionRow(KitIcons.Logout, "退出登录", "退出后需要重新登录", { logout = true }, danger = true, showDivider = false)
         } }
         item { PrefSection("聊天与通知") {
-            KitActionRow(KitIcons.FilterList, "聊天过滤", "用户、关键词、前缀和正则表达式", { filters = true })
+            KitActionRow(KitIcons.FilterList, "消息屏蔽", "隐藏匹配的聊天室消息并关闭其提醒", { filters = true })
             KitSwitchRow(KitIcons.Image, "显示聊天头像", chat.showAvatars, { bindings.onSaveChatFilters(chat.copy(showAvatars = it)) })
             KitSwitchRow(Icons.AutoMirrored.Rounded.KeyboardReturn, "按回车发送", chat.sendOnEnter, { bindings.onSaveChatFilters(chat.copy(sendOnEnter = it)) })
             KitActionRow(Icons.Rounded.SwapHoriz, "滑动消息引用", swipeDetail(chat.swipeQuote, triggerDp), openSwipe)

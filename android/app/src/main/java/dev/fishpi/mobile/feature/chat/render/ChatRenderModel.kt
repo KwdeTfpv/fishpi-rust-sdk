@@ -5,7 +5,7 @@ import dev.fishpi.mobile.data.ChatAppearanceSnapshot
 import dev.fishpi.mobile.data.ChatContentKind
 import dev.fishpi.mobile.data.ChatMediaKind
 import dev.fishpi.mobile.data.ChatRoomMessage
-import dev.fishpi.mobile.feature.chat.blocksChatMessage
+import dev.fishpi.mobile.shared.message.blocksChatMessage
 import dev.fishpi.mobile.shared.message.ChatListItem
 import dev.fishpi.mobile.shared.message.ChatMessageRenderHints
 import dev.fishpi.mobile.shared.message.RepeatStackInfo
