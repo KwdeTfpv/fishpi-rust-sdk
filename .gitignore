@@ -42,6 +42,7 @@ android/app/*
 !android/native/
 android/native/*
 !android/native/Cargo.toml
+!android/native/Cargo.lock
 !android/native/src/
 !android/native/src/**
 !android/version.properties

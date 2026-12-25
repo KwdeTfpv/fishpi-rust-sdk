@@ -158,7 +158,7 @@ val cargoBuildArm64 = tasks.register<Exec>("cargoBuildArm64") {
         "CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS",
         "-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384",
     )
-    commandLine("cargo", "build", "--release", "--target", "aarch64-linux-android")
+    commandLine("cargo", "build", "--locked", "--release", "--target", "aarch64-linux-android")
 }
 
 val copyRustArm64 = tasks.register<Copy>("copyRustArm64") {
@@ -207,6 +207,12 @@ tasks.named("preBuild") {
 }
 
 dependencies {
+    constraints {
+        implementation("org.jetbrains.compose.foundation:foundation:1.11.0")
+        implementation("androidx.savedstate:savedstate-compose:1.4.0")
+        implementation("org.jetbrains.kotlin:kotlin-stdlib:2.3.21")
+        implementation("org.jetbrains:annotations:26.1.0")
+    }
     implementation(platform(libs.androidx.compose.bom))
     implementation("androidx.javascriptengine:javascriptengine:1.0.0-alpha07")
     implementation(libs.androidx.appcompat)
@@ -214,13 +220,9 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.process)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
-    implementation(libs.blurview)
-    implementation(libs.kyant.backdrop)
-    implementation(libs.kyant.shapes)
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
     implementation(libs.coil.network.okhttp)
@@ -228,7 +230,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.markwon.core)
     implementation(libs.markwon.html)
-    implementation(libs.markwon.linkify)
     implementation(libs.markwon.ext.tables)
     implementation(libs.emoji.java)
     implementation(libs.androidx.media3.exoplayer)
