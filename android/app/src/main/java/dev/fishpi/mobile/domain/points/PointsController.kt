@@ -1,11 +1,6 @@
 package dev.fishpi.mobile.domain.points
 
 import android.content.Context
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
 import dev.fishpi.mobile.data.InvitationQuote
 import dev.fishpi.mobile.data.InvitationReceipt
 import dev.fishpi.mobile.data.InvitationStatusView
@@ -57,13 +52,6 @@ internal data class PointsState(
     val donationUrl: String? = null,
     val message: String? = null,
 )
-
-@Composable
-internal fun rememberPointsController(handle: Long): PointsController = key(handle) {
-    val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    remember(handle, scope) { PointsController(context, handle, scope) }
-}
 
 internal class PointsController(
     context: Context,

@@ -35,7 +35,7 @@ import dev.fishpi.mobile.data.MemberMedal
 import dev.fishpi.mobile.data.MemberProfiles
 import dev.fishpi.mobile.data.PointBagItem
 import dev.fishpi.mobile.domain.command.CommandKeyStore
-import dev.fishpi.mobile.domain.points.rememberPointsController
+import dev.fishpi.mobile.ui.points.rememberPointsController
 import dev.fishpi.mobile.feature.profile.ProfileMedalImages
 import dev.fishpi.mobile.feature.profile.presentation
 import dev.fishpi.mobile.ui.me.MedalTile

@@ -1,10 +1,5 @@
 package dev.fishpi.mobile.domain.member
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
 import android.content.Context
 import dev.fishpi.mobile.data.MemberLevel
 import dev.fishpi.mobile.data.MemberStatus
@@ -42,13 +37,6 @@ internal data class MembershipState(
     val styleSaving: Boolean = false,
     val message: String? = null,
 )
-
-@Composable
-internal fun rememberMembershipController(handle: Long): MembershipController = key(handle) {
-    val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    remember(handle, scope) { MembershipController(context, handle, scope) }
-}
 
 internal class MembershipController(
     context: Context,

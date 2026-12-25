@@ -24,8 +24,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,58 +43,41 @@ import dev.fishpi.mobile.data.InvitationStatusView
 import dev.fishpi.mobile.data.RenameQuote
 import dev.fishpi.mobile.data.RenameReceipt
 import dev.fishpi.mobile.domain.points.PendingRename
+import dev.fishpi.mobile.domain.points.PointsController
 import dev.fishpi.mobile.domain.points.PointsState
-import dev.fishpi.mobile.domain.points.rememberPointsController
 import dev.fishpi.mobile.ui.components.LedgerEntryRow
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.Kit
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitActionRow
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitBadge
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitButton
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitChip
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitDismissibleMessage
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitDialog
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitEmpty
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitErrorCard
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitFieldRow
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitHairline
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitIcons
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitInlineErrorCard
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitListPaging
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitReviewLine
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitSpacing
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitTextAction
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitTextField
-import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitTopBar
 import dev.fishpi.mobile.ui.shell.HomeLayout
 import dev.fishpi.mobile.ui.shell.LocalHomeLayout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+@Composable
+internal fun rememberPointsController(handle: Long): PointsController = key(handle) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    remember(handle, scope) { PointsController(context, handle, scope) }
+}
 
 @Composable
 internal fun PointsRoute(handle: Long, onBack: () -> Unit) {
