@@ -30,12 +30,19 @@ internal fun ChatListItem.orderedBlocks(findArticle: (String) -> ArticleLinkSumm
     val hints = renderHints
     val source = hints.markdownContent
     val share = hints.sharedArticle
+    val summary = share?.let {
+        findArticle(it.id)?.takeIf { card -> card.title.isNotBlank() }
+            ?: it.title.takeIf(String::isNotBlank)?.let { title -> ArticleLinkSummary(title, "") }
+    }
     val music = message.music
     val packet = message.redPacket
     fun text(segment: String) {
         val value = segment.cleanImageSplitTextSegment()
         if (value.isBlank()) return
-        if (share != null && share.coversText(value)) return
+        if (share != null && share.coversText(value)) {
+            if (summary == null) add(MessageBlock.Link(share.url))
+            return
+        }
         if (music != null && value in listOf(music.title, music.from, "音乐")) return
         if (packet != null && value in listOf(packet.summary, "【红包消息】")) return
         add(if (message.contentKind == ChatContentKind.Barrage) MessageBlock.Plain(value) else MessageBlock.Text(value))
@@ -51,11 +58,11 @@ internal fun ChatListItem.orderedBlocks(findArticle: (String) -> ArticleLinkSumm
     music?.let { add(MessageBlock.Music(it)) }; packet?.let { add(MessageBlock.Packet(it)) }
     for (url in hints.videoLinks) add(MessageBlock.Media(MarkdownMediaType.Video, url))
     val shareUrl = share?.url
-    val summary = share?.let {
-        findArticle(it.id) ?: it.title.takeIf(String::isNotBlank)?.let { title -> ArticleLinkSummary(title, "") }
+    if (share != null) {
+        if (summary != null) add(MessageBlock.ArticleLink(share.url, summary))
+        else if (isEmpty()) add(MessageBlock.Link(share.url))
     }
-    if (share != null && summary != null) add(MessageBlock.ArticleLink(share.url, summary))
     for (url in hints.attachmentLinks) {
-        if (summary == null || url != shareUrl) add(MessageBlock.Link(url))
+        if (url != shareUrl) add(MessageBlock.Link(url))
     }
 }

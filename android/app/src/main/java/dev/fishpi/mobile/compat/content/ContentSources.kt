@@ -2,7 +2,10 @@ package dev.fishpi.mobile.compat.content
 
 import android.net.Uri
 import androidx.compose.runtime.staticCompositionLocalOf
+import dev.fishpi.mobile.utils.cleanMarkdownUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+internal fun safeMarkdownUrl(raw: String) = safeWebSource(raw.cleanMarkdownUrl().removeSurrounding("<", ">"))
 
 internal fun safeWebSource(raw: String): String? {
     val text = raw.trim()

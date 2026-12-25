@@ -70,11 +70,13 @@ import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.media.cleanupSharedImageCache
 import dev.fishpi.mobile.ui.media.imageExtensionOf
 import dev.fishpi.mobile.ui.media.openImageStream
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.fishpi.mobile.ui.overlay.MediaOverlayRequest
 import dev.fishpi.mobile.ui.overlay.PlaybackSession
 import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import dev.fishpi.mobile.ui.kit.KitBrandLoading
 import android.Manifest
@@ -316,31 +318,81 @@ private fun Modifier.zoomable(
 @Composable
 private fun VideoDeck(src: String, borrowed: PlaybackSession?, dismiss: () -> Unit) {
     val context = LocalContext.current
-    val active = remember(src, borrowed) { borrowed ?: PlaybackSession(context) }
+    var revision by remember(src, borrowed) { mutableIntStateOf(0) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val active = remember(src, borrowed, revision, lifecycle) {
+        runCatching { borrowed?.takeUnless { it.isReleased } ?: PlaybackSession(context) }.getOrNull()
+    }
+    if (active == null) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("播放器初始化失败")
+            KitTextAction("重试", { revision++ })
+            KitTextAction("返回", dismiss)
+        }
+        return
+    }
+    key(active, revision, lifecycle) {
+        FullscreenPlayer(src, active, active !== borrowed, lifecycle, dismiss) { revision++ }
+    }
+}
+
+@Composable
+private fun FullscreenPlayer(src: String, active: PlaybackSession, owned: Boolean, lifecycle: Lifecycle, dismiss: () -> Unit, retry: () -> Unit) {
+    val context = LocalContext.current
+    var initialized by remember { mutableStateOf(false) }
     var problem by remember(active) { mutableStateOf<String?>(null) }
     var controls by remember { mutableStateOf(true) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var playing by remember { mutableStateOf(true) }
-    var buffering by remember { mutableStateOf(true) }
+    var playing by remember { mutableStateOf(active.player.isPlaying) }
+    var buffering by remember { mutableStateOf(active.player.playbackState == Player.STATE_BUFFERING) }
     var muted by remember(active) { mutableStateOf(active.player.volume <= 0f) }
     var drag by remember { mutableFloatStateOf(0f) }
     val dismissAt = with(LocalDensity.current) { 120.dp.toPx() }
     val scope = rememberCoroutineScope()
     DisposableEffect(active) {
-        active.enterFullscreen()
+        fun sync() {
+            playing = active.player.isPlaying
+            buffering = active.player.playbackState == Player.STATE_BUFFERING && active.player.playWhenReady
+            if (!playing && !buffering) controls = true
+        }
         val listener = object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) { problem = error.localizedMessage ?: "播放器出错" }
-            override fun onPlaybackStateChanged(state: Int) { buffering = state == Player.STATE_BUFFERING }
+            override fun onPlayerError(error: PlaybackException) { problem = error.localizedMessage ?: "播放器出错"; controls = true }
+            override fun onEvents(player: Player, events: Player.Events) = sync()
         }
-        active.player.addListener(listener)
-        if (borrowed == null) active.prepare(src) else active.play()
-        onDispose {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                active.player.pause()
+                controls = true
+            }
+        }
+        fun detach() {
+            lifecycle.removeObserver(observer)
             active.player.removeListener(listener)
-            if (borrowed == null) { active.player.pause(); active.release() }
+            if (owned) active.player.pause()
             active.exitFullscreen()
+            if (owned) active.release()
         }
+        try {
+            active.enterFullscreen()
+            active.player.addListener(listener)
+            lifecycle.addObserver(observer)
+            active.prepare(src, lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+            sync()
+            initialized = true
+        } catch (_: Exception) {
+            detach()
+            problem = "播放器初始化失败"
+        }
+        onDispose { if (initialized) detach() }
+    }
+    if (!initialized) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            problem?.let { Text(it); KitTextAction("重试", retry) }
+            KitTextAction("返回", dismiss)
+        }
+        return
     }
     LaunchedEffect(active) {
         while (isActive) {
@@ -365,12 +417,12 @@ private fun VideoDeck(src: String, borrowed: PlaybackSession?, dismiss: () -> Un
                     useController = false
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     player = active.player
-                    keepScreenOn = true
+                    keepScreenOn = active.player.isPlaying
                 }
             },
             modifier = Modifier.fillMaxSize(),
             onRelease = { it.player = null; it.keepScreenOn = false },
-            update = { it.player = active.player },
+            update = { it.player = active.player; it.keepScreenOn = playing },
         )
         Box(
             Modifier.fillMaxSize()
@@ -396,7 +448,7 @@ private fun VideoDeck(src: String, borrowed: PlaybackSession?, dismiss: () -> Un
                     Spacer(Modifier.weight(1f))
                     VideoLabel(if (muted) "取消静音" else "静音") { muted = !muted; active.player.volume = if (muted) 0f else 1f }
                     Spacer(Modifier.width(KitSpacing.xs))
-                    VideoLabel("系统播放器") { openWithSystem(context, src) { problem = it } }
+                    VideoLabel("系统播放器") { openWithSystem(context, src) { FishPiNotifier.error(it) } }
                 }
                 if (!playing && !buffering && problem == null) {
                     Box(
@@ -412,6 +464,10 @@ private fun VideoDeck(src: String, borrowed: PlaybackSession?, dismiss: () -> Un
                 ) {
                     KitSlider(progress.toDouble(), { fraction -> if (duration > 0L) active.player.seekTo((fraction * duration).toLong()) }, 0.0..1.0)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (playing || buffering) {
+                            VideoLabel("暂停") { active.player.pause() }
+                            Spacer(Modifier.width(KitSpacing.sm))
+                        }
                         Text(clockOf(position), color = Color.White, style = MaterialTheme.typography.labelSmall)
                         Spacer(Modifier.weight(1f))
                         Text(clockOf(duration), color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)

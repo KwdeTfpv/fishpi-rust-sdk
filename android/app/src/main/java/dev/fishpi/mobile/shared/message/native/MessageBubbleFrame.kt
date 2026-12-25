@@ -221,7 +221,7 @@ internal class NativeChatBubbleView(
         params.marginEnd = badge.marginStartPx
         params.bottomMargin = badge.marginBottomPx
         view.layoutParams = params
-        if (stickerUrl == badge.url) return
+        if (stickerUrl == badge.url && view.drawable != null) return
         stickerUrl = badge.url
         view.setImageDrawable(null)
         val request = ImageRequest.Builder(context)

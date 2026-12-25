@@ -70,13 +70,6 @@ internal class RoomRows(
         native.onBindViewHolder(holder, position)
         present(holder, position)
     }
-    override fun onBindViewHolder(holder: NativeMessageViewHolder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.isEmpty() || payloads.any { it !is dev.fishpi.mobile.shared.message.MessageRowChange }) { onBindViewHolder(holder, position); return }
-        native.onBindViewHolder(holder, position, payloads)
-        val mask = payloads.fold(0) { bits, p -> bits or (p as dev.fishpi.mobile.shared.message.MessageRowChange).bits }
-        val changes = dev.fishpi.mobile.shared.message.MessageRowChange
-        if (mask and (changes.Body or changes.Avatar or changes.Appearance or changes.Meta or changes.Separator) != 0) present(holder, position)
-    }
     private fun present(holder: NativeMessageViewHolder, position: Int) {
         val root = holder.itemView as LinearLayout
         val d = root.resources.displayMetrics.density

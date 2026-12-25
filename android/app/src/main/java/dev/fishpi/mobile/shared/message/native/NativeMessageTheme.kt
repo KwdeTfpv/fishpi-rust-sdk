@@ -51,7 +51,6 @@ internal data class NativeMessageTheme(
     val spacingTightDp: Float = 2f,
     val borderWidthDp: Float = 1f,
     val depth: Float = 0.1f,
-    val avatarSizeDp: Float = 38f,
     val stackedAvatarSizeDp: Float = 20f,
     val avatarFallbackTextSizeSp: Float = 15f,
     val bubbleTopMarginDp: Float = 2f,

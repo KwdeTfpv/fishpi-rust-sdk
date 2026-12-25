@@ -62,7 +62,7 @@ internal fun NativeMessageList(
     onRedPacketGestureClick: (ChatRoomMessage, Int) -> Unit = { _, _ -> },
     onReactionClick: (ChatRoomMessage, String) -> Unit,
     onRepeatClick: (ChatRoomMessage) -> Unit = {},
-    onVideoFullscreenClick: (String, PlaybackSession) -> Unit = { _, _ -> },
+    onVideoFullscreenClick: ((String, PlaybackSession) -> Unit)? = null,
     onTapBlankArea: () -> Unit = {},
     controller: NativeMessageListController = rememberNativeMessageListController(),
 ) {
@@ -172,6 +172,8 @@ internal fun NativeMessageList(
                 }
             }
         },
+        onReset = null,
+        onRelease = { view -> view.adapter = null },
         update = { view ->
             val chatAdapter = view.adapter as NativeMessageAdapter
             val presentationChanged = chatAdapter.updatePresentation(

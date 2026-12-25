@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.Typeface
@@ -47,20 +46,18 @@ import coil3.request.ImageRequest
 import coil3.size.Precision
 import coil3.size.Size
 import dev.fishpi.mobile.shared.message.ChatListItem
-import dev.fishpi.mobile.shared.message.MessageRowChange
+import dev.fishpi.mobile.shared.message.MessageUpdateKind
+import dev.fishpi.mobile.shared.message.MessageUpdatePlanner
 import dev.fishpi.mobile.shared.message.stableNativeKey
 import dev.fishpi.mobile.shared.message.allRenderableImageUrls
 import dev.fishpi.mobile.shared.motion.systemMotionReduced
 import dev.fishpi.mobile.R
-import dev.fishpi.mobile.apphost.AppClientTag
 import dev.fishpi.mobile.chatui.MarkwonChatRenderer
 import dev.fishpi.mobile.data.ChatContentKind
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.domain.article.ArticleLinkSummary
 import dev.fishpi.mobile.ui.overlay.PlaybackSession
 import dev.fishpi.mobile.utils.adaptiveImageBoxSize
-import dev.fishpi.mobile.utils.cleanImageSplitTextSegment
-import dev.fishpi.mobile.utils.WhitespaceRegex
 import dev.fishpi.mobile.utils.MarkdownMediaType
 import dev.fishpi.mobile.utils.toFishPiGeneratedBadgeOrNull
 import kotlin.math.roundToInt
@@ -80,7 +77,7 @@ internal class NativeMessageAdapter(
     private val onRedPacketGestureClick: (ChatRoomMessage, Int) -> Unit,
     private val onReactionClick: (ChatRoomMessage, String) -> Unit,
     private val onRepeatClick: (ChatRoomMessage) -> Unit,
-    private val onVideoFullscreenClick: (String, PlaybackSession) -> Unit,
+    private val onVideoFullscreenClick: ((String, PlaybackSession) -> Unit)?,
     private val findArticle: (String) -> ArticleLinkSummary? = { null },
 ) : RecyclerView.Adapter<NativeMessageViewHolder>() {
     var currentItems: List<ChatListItem> = emptyList()
@@ -204,12 +201,6 @@ internal class NativeMessageAdapter(
         }
         return structure * 2 + if (msg.userName.equals(selfUsername, true)) 1 else 0
     }
-    override fun onBindViewHolder(holder: NativeMessageViewHolder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.isEmpty() || payloads.any { it !is MessageRowChange }) { onBindViewHolder(holder, position); return }
-        val item = currentItems[position]
-        holder.bind(item, item.message.userName.equals(selfUsername, true), showAvatars,
-            MessageRowChange(payloads.fold(0) { bits, p -> bits or (p as MessageRowChange).bits }))
-    }
     override fun getItemCount(): Int = currentItems.size
 
     override fun onBindViewHolder(holder: NativeMessageViewHolder, position: Int) {
@@ -286,9 +277,6 @@ private class ChatItemDiff(
             newItems[newItemPosition].stableNativeKey()
     }
 
-    override fun getChangePayload(oldItemPosition: Int, newItemPosition: Int): Any? =
-        MessageRowChange.between(oldItems[oldItemPosition], newItems[newItemPosition])
-
     override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
         return oldItems[oldItemPosition] == newItems[newItemPosition]
     }
@@ -320,7 +308,8 @@ private class ChatVideoCard(
     private var playerView: PlayerView? = null
     private var controlsVisible = true
     private var videoUrl: String = ""
-    private var fullscreenCallback: (PlaybackSession) -> Unit = {}
+    private var fullscreenCallback: ((PlaybackSession) -> Unit)? = null
+    private var inlineListener: Player.Listener? = null
     private val hideControlsRunnable = Runnable { setControlsVisible(false) }
     private val placeholder = TextView(context).apply {
         text = "视频"
@@ -371,7 +360,7 @@ private class ChatVideoCard(
         })
     }
 
-    fun bind(url: String, onFullscreen: (PlaybackSession) -> Unit) {
+    fun bind(url: String, onFullscreen: ((PlaybackSession) -> Unit)?) {
         releasePlayer()
         videoUrl = url
         fullscreenCallback = onFullscreen
@@ -387,10 +376,20 @@ private class ChatVideoCard(
             startPlayer(playImmediately = true)
         }
         fullscreen.setOnClickListener {
-            startPlayer(playImmediately = false, restart = false)
-            val activeSession = session ?: return@setOnClickListener
-            activeSession.enterFullscreen()
-            fullscreenCallback(activeSession)
+            val open = fullscreenCallback ?: return@setOnClickListener
+            val existing = session
+            try {
+                startPlayer(playImmediately = false, restart = false)
+                session?.let(open)
+            } catch (_: RuntimeException) {
+                if (existing == null) {
+                    releasePlayer()
+                    loading.visibility = GONE
+                    placeholder.visibility = VISIBLE
+                }
+                setControlsVisible(true)
+                Toast.makeText(context, "无法进入全屏，请重试", Toast.LENGTH_SHORT).show()
+            }
         }
         openExternal.setOnClickListener { context.openSystemVideo(videoUrl) }
         setOnClickListener {
@@ -412,8 +411,9 @@ private class ChatVideoCard(
         val current = session
         if (current != null) return current
         return PlaybackSession(context).also { active ->
+            session = active
             active.setSource(videoUrl)
-            active.player.addListener(object : Player.Listener {
+            val listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     loading.visibility = if (playbackState == Player.STATE_BUFFERING) VISIBLE else GONE
                     if (playbackState == Player.STATE_READY && active.player.isPlaying) {
@@ -432,8 +432,9 @@ private class ChatVideoCard(
                     this@ChatVideoCard.error.visibility = VISIBLE
                     setControlsVisible(true)
                 }
-            })
-            session = active
+            }
+            inlineListener = listener
+            active.player.addListener(listener)
         }
     }
 
@@ -483,6 +484,8 @@ private class ChatVideoCard(
     fun releasePlayer() {
         removeCallbacks(hideControlsRunnable)
         val activeSession = session
+        inlineListener?.let { activeSession?.player?.removeListener(it) }
+        inlineListener = null
         val activeView = playerView
         if (activeView != null) {
             activeSession?.unbindInline(activeView)
@@ -497,7 +500,7 @@ private class ChatVideoCard(
         controlsVisible = visible
         val visibility = if (visible) VISIBLE else GONE
         openExternal.visibility = visibility
-        fullscreen.visibility = visibility
+        fullscreen.visibility = if (fullscreenCallback != null) visibility else GONE
         if (session?.player?.isPlaying != true && error.visibility != VISIBLE) {
             play.visibility = VISIBLE
         } else if (session?.player?.isPlaying == true) {
@@ -540,10 +543,9 @@ internal class NativeMessageViewHolder(
     private val onRedPacketGestureClick: (ChatRoomMessage, Int) -> Unit,
     private val onReactionClick: (ChatRoomMessage, String) -> Unit,
     private val onRepeatClick: (ChatRoomMessage) -> Unit,
-    private val onVideoFullscreenClick: (String, PlaybackSession) -> Unit,
+    private val onVideoFullscreenClick: ((String, PlaybackSession) -> Unit)?,
     private val findArticle: (String) -> ArticleLinkSummary?,
 ) : RecyclerView.ViewHolder(view) {
-    private var renderedBlocks = emptyList<Pair<MessageBlock, View>>()
     private var sourcePopup: PopupWindow? = null
     private var boundItem: ChatListItem? = null
     private var boundMine = false
@@ -582,7 +584,6 @@ internal class NativeMessageViewHolder(
     fun recycle() {
         stopHighlight()
         stopSakuraArrival()
-        renderedBlocks = emptyList()
         bodyRenderer.cancel()
         boundItem = null
         view.stopAnimatedDrawables()
@@ -706,38 +707,31 @@ internal class NativeMessageViewHolder(
         item: ChatListItem,
         isMine: Boolean,
         showAvatars: Boolean,
-        supplied: MessageRowChange? = null,
     ) {
         val currentTheme = theme
-        if (
-            boundItem === item &&
-            boundMine == isMine &&
-            boundAvatars == showAvatars &&
-            boundTheme === currentTheme &&
-            view.childCount > 0
-        ) {
-            return
-        }
-        val previous = boundItem
-        val changes = if (previous != null && boundMine == isMine && boundAvatars == showAvatars && boundTheme === currentTheme) {
-            supplied ?: MessageRowChange.between(previous, item)
-        } else null
         val row = rowView
-        if (changes != null && row != null && row.parent === view && item.message.contentKind != ChatContentKind.System) {
+        val update = MessageUpdatePlanner.plan(
+            boundItem, item,
+            sameContext = boundMine == isMine && boundAvatars == showAvatars && boundTheme === currentTheme &&
+                row?.parent === view && item.message.contentKind != ChatContentKind.System,
+        )
+        if (row != null && update != MessageUpdateKind.Full) {
             boundItem = item
-            if (MessageRowChange.Separator in changes) {
-                if (view.getChildAt(0) is TextView) view.removeViewAt(0)
-                item.separator?.let { view.addView(serviceText(it), 0) }
+            when (update) {
+                MessageUpdateKind.SeparatorOnly -> {
+                    if (view.getChildAt(0) is TextView) view.removeViewAt(0)
+                    item.separator?.let { view.addView(serviceText(it), 0) }
+                }
+                MessageUpdateKind.AppearanceOnly -> applyAppearanceOnly(item, isMine)
+                MessageUpdateKind.AvatarOnly -> {
+                    applyAvatarOnly(item, isMine)
+                    row.bindAuthor(item.message.authorLabel)
+                }
+                MessageUpdateKind.ReactionsOnly -> applyReactionsOnly(item, isMine)
+                MessageUpdateKind.MetaOnly -> row.bindMeta(messageMetaLine(item, isMine))
+                MessageUpdateKind.RepeatOnly -> row.bindRepeat(item.repeatStack?.let { repeatRow(item.message, it, isMine) })
+                MessageUpdateKind.Full -> Unit
             }
-            if (MessageRowChange.Appearance in changes || MessageRowChange.Body in changes) applyAppearanceOnly(item, isMine)
-            if (MessageRowChange.Avatar in changes) {
-                if (MessageRowChange.Appearance !in changes && MessageRowChange.Body !in changes) applyAvatarOnly(item, isMine)
-                row.bindAuthor(item.message.authorLabel)
-            }
-            if (MessageRowChange.Reactions in changes) applyReactionsOnly(item, isMine)
-            if (MessageRowChange.Meta in changes) row.bindMeta(messageMetaLine(item, isMine))
-            if (MessageRowChange.Repeat in changes) row.bindRepeat(item.repeatStack?.let { repeatRow(item.message, it, isMine) })
-            if (MessageRowChange.Body in changes) reconcileBlocks(row.bubble, item, isMine, boundBodyColor)
             return
         }
         stopHighlight()
@@ -746,7 +740,6 @@ internal class NativeMessageViewHolder(
         boundAvatars = showAvatars
         boundTheme = currentTheme
         val message = item.message
-        renderedBlocks = emptyList()
         bodyRenderer.cancel()
         dismissSourcePopup()
         view.stopAnimatedDrawables()
@@ -903,38 +896,21 @@ internal class NativeMessageViewHolder(
             imageLoader = imageLoaderProvider,
         )
         boundBodyColor = bodyColor
-        reconcileBlocks(frame, item, isMine, bodyColor)
-    }
-
-    private fun reconcileBlocks(frame: NativeChatBubbleView, item: ChatListItem, mine: Boolean, color: Int) {
         val host = frame.content
-        val message = item.message
-        val next = item.orderedBlocks(findArticle)
-        val pool = renderedBlocks.groupBy({ it.first }, { it.second }).mapValues { it.value.toMutableList() }
-        val keep = next.map { block -> block to pool[block]?.removeFirstOrNull() }
-        val survivors = keep.mapNotNull { it.second }.toHashSet()
-        for ((_, old) in renderedBlocks) if (old !in survivors) {
-            bodyRenderer.release(old); old.stopAnimatedDrawables(); old.stopVideoViews(); host.removeView(old)
-        }
-        renderedBlocks = keep.mapIndexed { index, (block, reused) ->
-            val child = reused ?: run {
-                when (block) {
-                    is MessageBlock.Text -> host.addMarkdownText(message, item, block.markdown, frame, mine, color, ":block$index")
-                    is MessageBlock.Plain -> host.addText(block.value, theme.bodyTextSizeSp, color)
-                    is MessageBlock.Link -> host.addLink(block.url, message, mine, frame)
-                    is MessageBlock.ArticleLink -> host.addArticleLink(block.url, block.summary, message, mine, frame)
-                    is MessageBlock.Packet -> host.addRedPacket(message, mine, frame)
-                    is MessageBlock.Music -> with(block.card) { host.addMusicCard(NativeMusicCard(coverUrl, source, title, from), message, mine, frame) }
-                    is MessageBlock.Media -> when (block.kind) {
-                        MarkdownMediaType.Video -> host.addVideo(block.url, message, mine, frame)
-                        MarkdownMediaType.Image -> host.addImage(block.url, message, mine, frame)
-                        MarkdownMediaType.FishPiGeneratedBadge -> host.addFishPiGeneratedBadge(block.url, message, mine, frame)
-                    }
+        item.orderedBlocks(findArticle).forEachIndexed { index, block ->
+            when (block) {
+                is MessageBlock.Text -> host.addMarkdownText(message, item, block.markdown, frame, isMine, bodyColor, ":block$index")
+                is MessageBlock.Plain -> host.addText(block.value, theme.bodyTextSizeSp, bodyColor)
+                is MessageBlock.Link -> host.addLink(block.url, message, isMine, frame)
+                is MessageBlock.ArticleLink -> host.addArticleLink(block.url, block.summary, message, isMine, frame)
+                is MessageBlock.Packet -> host.addRedPacket(message, isMine, frame)
+                is MessageBlock.Music -> with(block.card) { host.addMusicCard(NativeMusicCard(coverUrl, source, title, from), message, isMine, frame) }
+                is MessageBlock.Media -> when (block.kind) {
+                    MarkdownMediaType.Video -> host.addVideo(block.url, message, isMine, frame)
+                    MarkdownMediaType.Image -> host.addImage(block.url, message, isMine, frame)
+                    MarkdownMediaType.FishPiGeneratedBadge -> host.addFishPiGeneratedBadge(block.url, message, isMine, frame)
                 }
-                host.getChildAt(host.childCount - 1)
             }
-            if (host.indexOfChild(child) != index) { host.removeView(child); host.addView(child, index) }
-            block to child
         }
     }
 
@@ -1260,9 +1236,11 @@ internal class NativeMessageViewHolder(
             addView(ChatVideoCard(context, theme).apply {
                 bind(
                     url = url,
-                    onFullscreen = { session ->
-                        dismissSourcePopup()
-                        onVideoFullscreenClick(url, session)
+                    onFullscreen = onVideoFullscreenClick?.let { open ->
+                        { session ->
+                            dismissSourcePopup()
+                            open(url, session)
+                        }
                     },
                 )
             }, FrameLayout.LayoutParams(

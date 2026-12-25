@@ -94,7 +94,12 @@ internal class NativeChatAvatarView(
             isMine = state.mine,
         )
         val oldVisual = frame
-        frame = visual
+        if (visual !== oldVisual) {
+            releaseFrame()
+            frame = visual
+            if (isAttachedToWindow) attachFrame()
+            invalidate()
+        }
         val inner = state.themedInnerSizePx
         innerSizePx = inner
         val geometry = visual?.geometry(inner)
@@ -151,11 +156,6 @@ internal class NativeChatAvatarView(
         val innerBackground = if (visual != null) visual.innerBackground ?: state.innerBackground else null
         if (avatar.background !== innerBackground) avatar.background = innerBackground
         if (avatar.clipToOutline != (visual != null)) avatar.clipToOutline = visual != null
-        if (visual !== oldVisual) avatarClipSize = 0
-        if (visual != null && visual !== oldVisual) {
-            ((oldVisual?.background) as? SakuraDuoDrawable)?.playing = false
-            (visual.background as? SakuraDuoDrawable)?.playing = visual.sakura && isAttachedToWindow
-        }
         if (state.avatarUrl.isBlank()) {
             avatar.setAvatarUrl("")
             avatar.visibility = INVISIBLE
@@ -166,8 +166,27 @@ internal class NativeChatAvatarView(
         visibility = VISIBLE
     }
 
-    fun recycle() {
+    private fun releaseFrame() {
+        detachFrame()
+        frame = null
+        avatarClipSize = 0
+    }
+
+    private fun detachFrame() {
         stopSakuraArrival()
+        frame?.background?.callback = null
+    }
+
+    private fun attachFrame() {
+        val visual = frame ?: return
+        visual.background.callback = this
+        if (visual.sakura) playSakuraArrival()
+    }
+
+    override fun verifyDrawable(who: Drawable): Boolean = who === frame?.background || super.verifyDrawable(who)
+
+    fun recycle() {
+        releaseFrame()
         avatar.setAvatarUrl("")
         avatar.visibility = INVISIBLE
         label.visibility = VISIBLE
@@ -184,12 +203,11 @@ internal class NativeChatAvatarView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        val visual = frame ?: return
-        if (visual.sakura) (visual.background as? SakuraDuoDrawable)?.playing = true
+        attachFrame()
     }
 
     override fun onDetachedFromWindow() {
-        stopSakuraArrival()
+        detachFrame()
         super.onDetachedFromWindow()
     }
 

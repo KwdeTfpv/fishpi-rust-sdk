@@ -1,5 +1,6 @@
 package dev.fishpi.mobile.shared.message
 
+import dev.fishpi.mobile.compat.content.safeMarkdownUrl
 import dev.fishpi.mobile.data.ChatMediaKind
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.utils.MarkdownMediaToken
@@ -41,7 +42,7 @@ internal fun ChatRoomMessage.toRenderHints(
     val inlineLinks = if (previewLinks.isEmpty()) emptySet() else inlineMessageLinks(markdownContent)
     val hints = ChatMessageRenderHints(
         previewLinks = previewLinks,
-        attachmentLinks = previewLinks.mapNotNull { it.messageLinkUrl() }.distinct().filterNot(inlineLinks::contains),
+        attachmentLinks = previewLinks.mapNotNull(::safeMarkdownUrl).distinct().filterNot(inlineLinks::contains),
         videoLinks = videoLinks,
         clientLabel = client.cleanClientType(),
         timeLabel = time.toMessageTimeLabelOrNull().orEmpty(),

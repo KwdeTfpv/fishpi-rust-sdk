@@ -28,6 +28,7 @@ internal class PlaybackSession(context: Context) {
     private var fullscreen = false
     private var currentUrl: String? = null
     private var released = false
+    val isReleased: Boolean get() = released
     private val lifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStop(owner: LifecycleOwner) {
             player.pause()
@@ -86,11 +87,9 @@ internal class PlaybackSession(context: Context) {
 
     fun exitFullscreen() {
         fullscreen = false
-        val view = inlineView
-        if (view != null && view.isAttachedToWindow) {
+        inlineView?.let { view ->
+            if (!view.isAttachedToWindow) player.pause()
             view.player = player
-        } else {
-            inlineView = null
         }
         releaseIfIdle()
     }

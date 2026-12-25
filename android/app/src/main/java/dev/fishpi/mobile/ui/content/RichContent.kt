@@ -41,11 +41,9 @@ import dev.fishpi.mobile.FishPiOriginalImage
 import dev.fishpi.mobile.compat.content.*
 import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.ui.kit.Kit
-import dev.fishpi.mobile.ui.kit.KitButton
 import dev.fishpi.mobile.ui.kit.KitRadius
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
-import dev.fishpi.mobile.utils.isDirectVideoUrl
 import dev.fishpi.mobile.utils.renderFishPiEmojiShortcodes
 import dev.fishpi.mobile.utils.toFishPiMemberNameOrNull
 import io.noties.markwon.AbstractMarkwonPlugin
@@ -106,8 +104,6 @@ internal fun VideoCard(label: String, modifier: Modifier = Modifier, onClick: ()
 private val PlayTriangle: ImageVector = ImageVector.Builder("Play", 24.dp, 24.dp, 24f, 24f)
     .addPath(addPathNodes("M8 5v14l11-7z"), fill = SolidColor(Color.White))
     .build()
-
-private val inlineTag = Regex("""<img\b[^>]*?\s(?:src|data-src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>""", RegexOption.IGNORE_CASE)
 
 @Composable
 private fun RichBody(source: String, markdown: Boolean, open: (String) -> Unit, textSize: TextUnit, emojiImages: Map<String, String>) {
