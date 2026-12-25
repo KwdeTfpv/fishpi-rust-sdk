@@ -26,6 +26,7 @@ internal data class FishPiNotice(
     val durationMs: Long = 2_200L,
     val avatarUrl: String = "",
     val id: Long,
+    val onLocate: (() -> Unit)? = null,
 )
 
 internal const val FISHPI_NOTICE_MAX_VISIBLE = 3
@@ -48,6 +49,7 @@ internal object FishPiNotifier {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _notices = MutableStateFlow<List<FishPiNotice>>(emptyList())
     val notices: StateFlow<List<FishPiNotice>> = _notices.asStateFlow()
+    private val noticeIds = java.util.concurrent.atomic.AtomicLong()
     private val timers = mutableMapOf<Long, Job>()
 
     fun show(
@@ -55,6 +57,7 @@ internal object FishPiNotifier {
         type: FishPiNoticeType = FishPiNoticeType.Info,
         durationMs: Long? = null,
         avatarUrl: String = "",
+        onLocate: (() -> Unit)? = null,
     ) {
         val text = message?.trim().orEmpty()
         if (text.isBlank()) return
@@ -64,7 +67,8 @@ internal object FishPiNotifier {
             type = type,
             durationMs = duration,
             avatarUrl = avatarUrl.trim(),
-            id = FishPiOverlayRegistry.nextId(),
+            id = noticeIds.incrementAndGet(),
+            onLocate = onLocate,
         )
         scope.launch {
             _notices.update { FishPiNoticeReducer.add(it, notice) }

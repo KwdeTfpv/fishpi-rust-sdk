@@ -114,7 +114,6 @@ internal data class NoticeDetailState(
     val notice: CommunityNotice? = null,
     val loading: Boolean = false,
     val error: String? = null,
-    val busy: Boolean = false,
     val message: String? = null,
 )
 
@@ -139,7 +138,26 @@ internal class NoticeController(private val owner: Long) {
     val detail = detailFlow.asStateFlow()
     private var countJob: Job? = null
     private var listJob: Job? = null
-    private var moreJob: Job? = null
+    private var listGeneration = 0L
+    private var refreshQueued = false
+    private var detailGeneration = 0L
+    private var cacheGeneration = 0L
+    private val confirmedRead = mutableSetOf<String>()
+    private val marking = mutableSetOf<String>()
+
+    private fun invalidateCache() {
+        ++cacheGeneration
+        prefetched.clear()
+    }
+
+    private fun CommunityNotice.currentRead(): CommunityNotice =
+        if (unread && id in confirmedRead) copy(unread = false) else this
+
+    private fun invalidateWindow() {
+        refreshQueued = true
+        invalidateCache()
+        if (active && center && !mutable.value.clearing && listJob?.isActive != true) loadFirstPage()
+    }
     private var detailJob: Job? = null
     private val prefetched = LinkedHashMap<String, CommunityNotice>()
     private val prefetching = mutableSetOf<String>()
@@ -161,7 +179,8 @@ internal class NoticeController(private val owner: Long) {
                 if (snapshot.version != version) {
                     version = snapshot.version
                     val groups = groupUnread(snapshot.categories)
-                    val grew = snapshot.unread > mutable.value.unread
+                    countJob?.cancel()
+                    snapshot.rows.filter { it.read }.forEach { confirmRead(it.id) }
                     mutable.update {
                         it.copy(
                             unread = snapshot.unread,
@@ -170,7 +189,7 @@ internal class NoticeController(private val owner: Long) {
                             groupUnread = groups,
                         )
                     }
-                    if (grew && center && !mutable.value.loading && active) loadFirstPage()
+                    invalidateWindow()
                 }
                 if (stream.error != null && !stream.refreshing && active) {
                     mutable.update { it.copy(countError = stream.error) }
@@ -231,38 +250,14 @@ internal class NoticeController(private val owner: Long) {
         val current = mutable.value
         if (!active || !center || current.loading || current.clearing || !current.loaded) return
         if (current.nextPage > current.pages) return
-        if (moreJob?.isActive == true) return
-        val page = current.nextPage
-        val group = current.group
-        val status = current.status
-        moreJob = scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    accountData(NoticeNative.page(owner, group.wire, status.wire, page))
-                }
-                val array = result.getJSONArray("rows")
-                val appended = array.mapObjects { it.toCommunityNotice() }
-                    .sortedByDescending { it.at }
-                mutable.update { latest ->
-                    if (latest.nextPage != page || latest.group != group || latest.status != status) latest
-                    else latest.copy(
-                        rows = (latest.rows + appended).distinctBy { it.id }.sortedByDescending { it.at },
-                        pages = result.getInt("pageCount"),
-                        total = result.optLong("total"),
-                        nextPage = page + 1,
-                        listError = null,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                mutable.update { it.copy(listError = noticeError(e)) }
-            }
-        }
+        if (current.listError != null || listJob?.isActive == true) return
+        loadWindow(current.nextPage, current.nextPage)
     }
 
-    fun openDetail(summary: CommunityNotice) {
+    fun openDetail(item: CommunityNotice) {
+        val ticket = ++detailGeneration
         detailJob?.cancel()
+        val summary = item.currentRead()
         if (summary.id.isBlank()) {
             detailFlow.value = NoticeDetailState(
                 summary = summary,
@@ -272,9 +267,10 @@ internal class NoticeController(private val owner: Long) {
             return
         }
         val id = summary.id
-        val cached = prefetched.remove(id)
+        val cached = prefetched.remove(id)?.currentRead()
         detailFlow.value = NoticeDetailState(summary = summary, notice = cached ?: summary, loading = cached == null)
-        if (summary.unread) readQuietly(id)
+        if ((cached ?: summary).unread) readOne(id)
+        else if (id !in confirmedRead) { confirmRead(id); invalidateWindow() }
         if (cached != null) {
             mutable.update { state -> state.copy(rows = state.rows.map { row -> if (row.id == id) cached else row }) }
             return
@@ -282,7 +278,10 @@ internal class NoticeController(private val owner: Long) {
         detailJob = scope.launch {
             try {
                 val row = withContext(Dispatchers.IO) { accountData(NoticeNative.detail(owner, id)) }
-                val notice = row.toCommunityNotice()
+                if (ticket != detailGeneration) return@launch
+                val notice = row.toCommunityNotice().currentRead()
+                check(notice.id == id)
+                if (!notice.unread && id !in confirmedRead) { confirmRead(id); invalidateWindow() }
                 detailFlow.update {
                     if (it.summary?.id != id) it
                     else it.copy(summary = notice, notice = notice, loading = false, error = null)
@@ -304,12 +303,13 @@ internal class NoticeController(private val owner: Long) {
     fun prefetchDetail(summary: CommunityNotice) {
         val id = summary.id
         if (id.isBlank() || id in prefetched || !prefetching.add(id)) return
+        val ticket = cacheGeneration
         scope.launch {
             try {
                 val row = withContext(Dispatchers.IO) { accountData(NoticeNative.detail(owner, id)) }
                 val notice = row.toCommunityNotice()
-                if (notice.id.isNotBlank()) {
-                    prefetched[id] = notice
+                if (notice.id == id && ticket == cacheGeneration) {
+                    prefetched[id] = notice.currentRead()
                     while (prefetched.size > 4) prefetched.remove(prefetched.keys.first())
                 }
             } catch (e: CancellationException) {
@@ -321,103 +321,49 @@ internal class NoticeController(private val owner: Long) {
         }
     }
 
-    private fun readQuietly(id: String) {
+    private fun confirmRead(id: String) {
+        if (!confirmedRead.add(id)) return
+        prefetched.remove(id)
+        detailFlow.update { current ->
+            if (current.summary?.id != id) current
+            else current.copy(summary = current.summary.currentRead(), notice = current.notice?.currentRead())
+        }
+    }
+
+    private fun readOne(id: String) {
+        if (!marking.add(id)) return
+        val ticket = detailGeneration
         scope.launch {
             try {
-                val changed = withContext(Dispatchers.IO) {
+                withContext(Dispatchers.IO) {
                     accountData(NoticeNative.change(owner, "read-one", id, UUID.randomUUID().toString())).getLong("changed")
                 }
+                confirmRead(id)
                 mutable.update { state ->
-                    state.copy(
-                        rows = state.rows.mapNotNull { row ->
-                            when {
-                                row.id != id -> row
-                                state.status == NoticeStatus.Unread -> null
-                                else -> row.copy(unread = false)
-                            }
-                        },
-                        unread = (state.unread - changed).coerceAtLeast(0),
-                    )
+                    state.copy(rows = state.rows.mapNotNull { row ->
+                        if (row.id != id) row else row.currentRead().takeUnless { state.status == NoticeStatus.Unread }
+                    })
                 }
-                detailFlow.update { it.copy(notice = it.notice?.copy(unread = false), summary = it.summary?.copy(unread = false)) }
+                loadCounts()
+                invalidateWindow()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (ticket == detailGeneration && detailFlow.value.summary?.id == id && id !in confirmedRead) {
+                    detailFlow.update { it.copy(message = "标记失败：${noticeError(e)}，请重新打开通知重试。") }
+                }
+                loadCounts()
+                invalidateWindow()
+            } finally {
+                marking.remove(id)
             }
         }
     }
 
     fun closeDetail() {
+        ++detailGeneration
         detailJob?.cancel()
         detailFlow.value = NoticeDetailState()
-    }
-
-    fun markDetailRead() {
-        val current = detailFlow.value
-        val notice = current.notice ?: return
-        if (notice.id.isBlank() || current.busy || !notice.unread) return
-        detailFlow.update { it.copy(busy = true, message = null) }
-        scope.launch {
-            try {
-                val changed = withContext(Dispatchers.IO) {
-                    accountData(NoticeNative.change(owner, "read-one", notice.id, UUID.randomUUID().toString()))
-                        .getLong("changed")
-                }
-                val read = notice.copy(unread = false)
-                detailFlow.update {
-                    if (it.notice?.id != notice.id) it
-                    else it.copy(summary = it.summary?.copy(unread = false), notice = read, busy = false, message = "变更 $changed 条")
-                }
-                mutable.update {
-                    it.copy(
-                        rows = it.rows.map { row -> if (row.id == notice.id) row.copy(unread = false) else row },
-                        actionMessage = "变更 $changed 条",
-                    )
-                }
-                loadCounts()
-                if (center) loadFirstPage()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                detailFlow.update {
-                    if (it.notice?.id != notice.id) it
-                    else it.copy(busy = false, message = "标记失败：${noticeError(e)}")
-                }
-            }
-        }
-    }
-
-    fun deleteDetail() {
-        val current = detailFlow.value
-        val notice = current.notice ?: current.summary ?: return
-        if (notice.id.isBlank() || current.busy) return
-        detailFlow.update { it.copy(busy = true, message = null) }
-        scope.launch {
-            try {
-                val changed = withContext(Dispatchers.IO) {
-                    accountData(NoticeNative.change(owner, "delete-one", notice.id, UUID.randomUUID().toString()))
-                        .getLong("changed")
-                }
-                mutable.update {
-                    it.copy(
-                        rows = it.rows.filterNot { row -> row.id == notice.id },
-                        actionMessage = "变更 $changed 条",
-                    )
-                }
-                detailFlow.update {
-                    if (it.notice?.id == notice.id || it.summary?.id == notice.id) NoticeDetailState() else it
-                }
-                loadCounts()
-                if (center) loadFirstPage()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                detailFlow.update {
-                    if (it.notice?.id != notice.id) it
-                    else it.copy(busy = false, message = "删除失败：${noticeError(e)}")
-                }
-            }
-        }
     }
 
     fun markRead() = markRead(NoticeGroup.All)
@@ -425,16 +371,17 @@ internal class NoticeController(private val owner: Long) {
     fun markRead(group: NoticeGroup) {
         val current = mutable.value
         if (current.clearing || !retryable(current, group)) return
+        ++listGeneration
         listJob?.cancel()
-        moreJob?.cancel()
-        mutable.update { it.copy(clearing = true, actionMessage = null) }
+        mutable.update { it.copy(loading = false, clearing = true, actionMessage = null) }
         scope.launch {
             try {
                 val changed = withContext(Dispatchers.IO) {
                     accountData(NoticeNative.change(owner, "read-group", group.wire, UUID.randomUUID().toString()))
                         .getLong("changed")
                 }
-                val unread = if (group == NoticeGroup.All) 0L else (current.groupUnread[group] ?: 0L)
+                current.rows.filter { group == NoticeGroup.All || it.group == group }.forEach { confirmRead(it.id) }
+                val unread = if (group == NoticeGroup.All) current.unread else (current.groupUnread[group] ?: 0L)
                 mutable.update {
                     it.copy(
                         unread = (it.unread - unread).coerceAtLeast(0L),
@@ -442,19 +389,18 @@ internal class NoticeController(private val owner: Long) {
                         countError = null,
                         groupUnread = if (group == NoticeGroup.All) it.groupUnread.mapValues { 0L }
                         else it.groupUnread + (group to 0L),
-                        rows = if (group == NoticeGroup.All) it.rows.map { row -> row.copy(unread = false) }
-                        else it.rows.map { row -> if (row.group == group) row.copy(unread = false) else row },
+                        rows = it.rows.map { row -> row.currentRead() }.filter { row -> it.status != NoticeStatus.Unread || row.unread },
                         actionMessage = "变更 $changed 条",
                     )
                 }
                 loadCounts()
-                if (center) loadFirstPage()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 mutable.update { it.copy(actionMessage = "标记失败：${noticeError(e)}") }
             } finally {
                 mutable.update { it.copy(clearing = false) }
+                invalidateWindow()
             }
         }
     }
@@ -463,9 +409,9 @@ internal class NoticeController(private val owner: Long) {
         if (group == NoticeGroup.All) return
         val current = mutable.value
         if (current.clearing) return
+        ++listGeneration
         listJob?.cancel()
-        moreJob?.cancel()
-        mutable.update { it.copy(clearing = true, actionMessage = null) }
+        mutable.update { it.copy(loading = false, clearing = true, actionMessage = null) }
         scope.launch {
             try {
                 val changed = withContext(Dispatchers.IO) {
@@ -481,13 +427,13 @@ internal class NoticeController(private val owner: Long) {
                     )
                 }
                 loadCounts()
-                if (current.group == group) loadFirstPage()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 mutable.update { it.copy(actionMessage = "删除失败：${noticeError(e)}") }
             } finally {
                 mutable.update { it.copy(clearing = false) }
+                invalidateWindow()
             }
         }
     }
@@ -525,37 +471,47 @@ internal class NoticeController(private val owner: Long) {
     }
 
     private fun loadFirstPage() {
+        loadWindow(1, (mutable.value.nextPage - 1).coerceAtLeast(1))
+    }
+
+    private fun loadWindow(first: Int, through: Int) {
+        val ticket = ++listGeneration
         listJob?.cancel()
-        moreJob?.cancel()
-        val group = mutable.value.group
-        val status = mutable.value.status
+        refreshQueued = false
+        val current = mutable.value
+        val group = current.group
+        val status = current.status
         mutable.update { it.copy(loading = true, listError = null) }
         listJob = scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
-                    accountData(NoticeNative.page(owner, group.wire, status.wire, 1))
-                }
-                val array = result.getJSONArray("rows")
-                val rows = array.mapObjects { it.toCommunityNotice() }
-                    .sortedByDescending { it.at }
-                mutable.update { latest ->
-                    if (latest.group != group || latest.status != status) latest
-                    else latest.copy(
-                        rows = rows,
-                        loaded = true,
-                        loading = false,
-                        listError = null,
-                        total = result.optLong("total"),
-                        pages = result.getInt("pageCount"),
-                        nextPage = 2,
-                    )
-                }
+                val rows = if (first == 1) mutableListOf<CommunityNotice>() else current.rows.toMutableList()
+                var page = first
+                var pages: Int
+                var total: Long
+                do {
+                    val result = withContext(Dispatchers.IO) {
+                        accountData(NoticeNative.page(owner, group.wire, status.wire, page))
+                    }
+                    if (ticket != listGeneration) return@launch
+                    rows.addAll(result.getJSONArray("rows").mapObjects { it.toCommunityNotice() })
+                    pages = result.getInt("pageCount")
+                    total = result.getLong("total")
+                    ++page
+                } while (page <= through && page <= pages)
+                if (mutable.value.group != group || mutable.value.status != status) return@launch
+                rows.filterNot { it.unread }.forEach { confirmRead(it.id) }
+                val visible = rows.map { it.currentRead() }.filter { status != NoticeStatus.Unread || it.unread }
+                    .distinctBy { it.id }.sortedByDescending { it.at }
+                mutable.update { it.copy(rows = visible, loaded = true, loading = false, listError = null,
+                    total = total, pages = pages, nextPage = page) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                mutable.update {
-                    if (it.group != group || it.status != status) it
-                    else it.copy(loading = false, listError = noticeError(e))
+                if (ticket == listGeneration) mutable.update { it.copy(loading = false, listError = noticeError(e)) }
+            } finally {
+                if (ticket == listGeneration) {
+                    listJob = null
+                    if (refreshQueued && active && center && !mutable.value.clearing) loadFirstPage()
                 }
             }
         }
@@ -664,11 +620,14 @@ private fun noticeKind(category: String): String = when (category) {
     else -> "通知"
 }
 
+internal fun noticeRoomLink(url: String?): NoticeLink.Room? = noticeUri(url)?.let(::noticeRoomLink)
+
+private fun noticeRoomLink(uri: URI): NoticeLink.Room? =
+    if (noticeChatRoom(uri)) NoticeLink.Room(noticeRoomMessageId(uri)) else null
+
 private fun noticeLink(item: CommunityNotice, legacyArticleId: String): NoticeLink? {
     val uri = noticeUri(item.url)
-    if (uri != null && noticeChatRoom(uri)) {
-        return NoticeLink.Room(noticeRoomMessageId(uri))
-    }
+    uri?.let(::noticeRoomLink)?.let { return it }
     val article = item.article?.id?.takeIf { it.isNotBlank() }
         ?: legacyArticleId.takeIf { it.isNotBlank() }
         ?: item.comment?.articleId?.takeIf { it.isNotBlank() }

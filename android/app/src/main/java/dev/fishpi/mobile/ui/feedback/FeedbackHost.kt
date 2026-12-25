@@ -65,14 +65,18 @@ private fun FeedbackCard(notice: FishPiNotice) {
     val copy = { clipboard.setText(AnnotatedString(notice.message)); close(); FishPiNotifier.success("已复制通知内容") }
     val label = when (notice.type) { FishPiNoticeType.Success -> "成功"; FishPiNoticeType.Error -> "错误"; FishPiNoticeType.Warning -> "提醒"; FishPiNoticeType.Info -> "消息" }
     KitSurface(modifier = Modifier.widthIn(max = KitSpacing.touch * 8).clip(MaterialTheme.shapes.medium)
-        .combinedClickable(onClickLabel = "关闭通知", onClick = close, onLongClickLabel = "复制通知内容", onLongClick = copy)
+        .combinedClickable(
+            onClickLabel = if (notice.onLocate != null) "定位聊天室消息" else "关闭通知",
+            onClick = { close(); notice.onLocate?.invoke() },
+            onLongClickLabel = "复制通知内容", onLongClick = copy,
+        )
         .pointerInput(notice.id) {
             val threshold = KitSpacing.touch.toPx(); var dragged = 0f
             detectVerticalDragGestures(onDragStart = { dragged = 0f }, onVerticalDrag = { change, dy -> change.consume(); dragged += dy }, onDragEnd = { if (kotlin.math.abs(dragged) >= threshold) close() })
         }.semantics(mergeDescendants = true) { liveRegion = if (notice.type == FishPiNoticeType.Error) LiveRegionMode.Assertive else LiveRegionMode.Polite },
         shape = MaterialTheme.shapes.medium, color = colors.text, contentColor = colors.surface,
         border = BorderStroke(Kit.sizes.border, colors.outline), shadowElevation = Kit.sizes.depth) {
-        Row(Modifier.padding(horizontal = KitSpacing.md, vertical = KitSpacing.sm), horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = KitSpacing.touch).padding(horizontal = KitSpacing.md, vertical = KitSpacing.sm), horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(KitSpacing.xl), contentAlignment = Alignment.Center) {
                 if (notice.avatarUrl.isBlank()) TypeIcon(notice.type, label, colors.surface)
                 else SubcomposeAsyncImage(model = notice.avatarUrl, imageLoader = rememberFishPiImageLoader(), contentDescription = label,
@@ -80,6 +84,7 @@ private fun FeedbackCard(notice: FishPiNotice) {
                     error = { TypeIcon(notice.type, label, colors.surface) }, loading = { TypeIcon(notice.type, label, colors.surface) })
             }
             Text(notice.message, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, maxLines = 8, overflow = TextOverflow.Ellipsis)
+            if (notice.onLocate != null) Text("定位", style = MaterialTheme.typography.labelLarge)
         }
     }
 }

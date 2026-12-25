@@ -59,7 +59,7 @@ internal fun NoticeCenterRoute(controller: NoticeController, onBack: () -> Unit,
     }
     KitListPaging(
         listState = list,
-        enabled = state.loaded && !state.loading,
+        enabled = state.loaded && !state.loading && !state.clearing && state.listError == null && state.nextPage <= state.pages,
         revision = state.nextPage,
         onLoadMore = controller::loadMore,
     )
@@ -330,10 +330,10 @@ private fun NoticeDetail(
     val uriHandler = LocalUriHandler.current
     var openError by remember(item.id) { mutableStateOf<String?>(null) }
     val target = remember(item) { noticeTarget(item) }
-    val openWeb: (String) -> Unit = { url ->
-        runCatching { uriHandler.openUri(url) }.onFailure { openError = "没有可用的浏览器打开此链接。" }
-    }
-    Dialog(onDismissRequest = { if (!state.busy) onDismiss() }) {
+    fun openWeb(url: String): Boolean = runCatching { uriHandler.openUri(url) }
+        .onFailure { openError = "没有可用的浏览器打开此链接。" }
+        .isSuccess
+    Dialog(onDismissRequest = onDismiss) {
         KitCard(
             modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
         ) {
@@ -378,7 +378,7 @@ private fun NoticeDetail(
                     KitInlineLoading("正在加载详情…")
                 }
                 if (showDescription) {
-                    RichContent(item.descriptionHtml, onOpenUser = {}, onOpenLink = openWeb)
+                    RichContent(item.descriptionHtml, onOpenUser = {}, onOpenLink = { openWeb(it) })
                 } else if (showPlainDetail) {
                     Text(item.detail, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.muted)
                 }
@@ -403,7 +403,7 @@ private fun NoticeDetail(
                 }
                 item.comment?.let { comment ->
                     if (comment.contentHtml.isNotBlank()) {
-                        RichContent(comment.contentHtml, onOpenUser = {}, onOpenLink = openWeb)
+                        RichContent(comment.contentHtml, onOpenUser = {}, onOpenLink = { openWeb(it) })
                     } else if (comment.content.isNotBlank()) {
                         Text(comment.content, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.text)
                     }
@@ -455,33 +455,16 @@ private fun NoticeDetail(
                             is NoticeTarget.Web -> "打开链接"
                         },
                         onClick = {
-                            if (!state.busy) {
-                                when (target) {
-                                    is NoticeTarget.Article -> {
-                                        onArticle(target.id)
-                                        onDismiss()
-                                    }
-                                    is NoticeTarget.Room -> {
-                                        onRoom(target.messageId)
-                                        onDismiss()
-                                    }
-                                    is NoticeTarget.User -> {
-                                        onUser(target.name)
-                                        onDismiss()
-                                    }
-                                    NoticeTarget.Points -> {
-                                        onPoints()
-                                        onDismiss()
-                                    }
-                                    is NoticeTarget.Web -> {
-                                        if (runCatching { uriHandler.openUri(target.url) }.isSuccess) onDismiss()
-                                        else openError = "没有可用的浏览器打开此链接。"
-                                    }
-                                }
+                            when (target) {
+                                is NoticeTarget.Article -> onArticle(target.id)
+                                is NoticeTarget.Room -> onRoom(target.messageId)
+                                is NoticeTarget.User -> onUser(target.name)
+                                NoticeTarget.Points -> onPoints()
+                                is NoticeTarget.Web -> if (!openWeb(target.url)) return@KitButton
                             }
+                            onDismiss()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        enabled = !state.busy,
                     )
                 }
             }
