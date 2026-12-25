@@ -28,23 +28,32 @@ data class ChatAppearanceUiState(
     val isSaving: Boolean = phase == ChatAppearancePhase.Submitting || phase == ChatAppearancePhase.Verifying,
 )
 
+data class RoomWritePrompt(val id: String, val title: String, val detail: String, val action: String?)
+
+data class RoomLocation(
+    val messageId: String,
+    val request: Int,
+    val ready: Boolean = false,
+    val failure: String? = null,
+    val retryable: Boolean = false,
+)
+
 data class ChatState(
+    val pendingWrite: RoomWritePrompt? = null,
     val connection: ChatConnectionState = ChatConnectionState(),
     val isLoading: Boolean = true,
     val isLoadingMore: Boolean = false,
-    val nextHistoryPage: Int = 2,
+    val loadingLater: Boolean = false,
     val hasMoreHistory: Boolean = true,
     val historyLoaded: Boolean = false,
-    val duplicateHistoryPageStreak: Int = 0,
     val hasLaterHistory: Boolean = false,
     val contextWindow: Boolean = false,
+    val windowRevision: Long = 0L,
     val error: String? = null,
     val scrollToBottomRequest: Int = 0,
     val scrollToBottomMinItems: Int = 0,
-    val keepPositionAfterPrependCount: Int = 0,
     val redPacketJumpTargetId: String? = null,
-    val locateMessageId: String? = null,
-    val locateMessageRequest: Int = 0,
+    val location: RoomLocation? = null,
     val unreadNewMessages: Int = 0,
     val shouldFollowBottom: Boolean = true,
     val liveness: Double? = null,

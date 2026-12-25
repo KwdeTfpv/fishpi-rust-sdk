@@ -14,7 +14,7 @@ import dev.fishpi.mobile.data.EmojiGroupView
 import dev.fishpi.mobile.data.EmojiItemView
 import dev.fishpi.mobile.data.RedPacketOpenResult
 import dev.fishpi.mobile.data.ComposerAttachment
-import dev.fishpi.mobile.feature.chat.model.ChatMentionCandidateUiModel
+import dev.fishpi.mobile.data.AtUserCandidate
 import dev.fishpi.mobile.plugin.PluginToolbarEntry
 import dev.fishpi.mobile.plugin.PluginMenuAction
 
@@ -26,18 +26,18 @@ internal interface DefaultChatUiBridge {
     val isLoadingMore: Boolean
     val hasMoreHistory: Boolean
     val historyLoaded: Boolean
-    val duplicateHistoryPageStreak: Int
+    val contextWindow: Boolean
+    val windowRevision: Long
+    val hasLaterHistory: Boolean
+    val loadingLater: Boolean
     val isSending: Boolean
-    val connectionLabel: String
-    val chatNodeName: String
     val chatTopic: String
     val chatOnlineCount: Int
     val chatOnlineUsers: List<ChatOnlineUser>
     val error: String?
     val unreadNewMessages: Int
     val redPacketJumpTargetId: String?
-    val locateMessageId: String?
-    val locateMessageRequest: Int
+    val location: RoomLocation?
     val previewLinkUrl: String?
     val actionMessage: ChatRoomMessage?
     val actionMessageRevoked: Boolean
@@ -67,9 +67,7 @@ internal interface DefaultChatUiBridge {
     val redPacketMoneyError: String?
     val redPacketCountError: String?
     val redPacketReceiversError: String?
-    val isUploadingAttachment: Boolean
-    val atCandidates: List<ChatMentionCandidateUiModel>
-    val mentionAnchor: Int?
+    val atCandidates: List<AtUserCandidate>
     val mentionQuery: String?
     val mentionLoading: Boolean
     val mentionError: String?
@@ -81,7 +79,6 @@ internal interface DefaultChatUiBridge {
     val blockedMessagesOpen: Boolean
     val scrollToBottomRequest: Int
     val scrollToBottomMinItems: Int
-    val keepPositionAfterPrependCount: Int
     val pluginToolbarEntries: List<PluginToolbarEntry>
     val pluginMenuActions: List<PluginMenuAction>
 
@@ -91,13 +88,12 @@ internal interface DefaultChatUiBridge {
     fun clearError()
     fun showError(reason: String)
     fun closeAttachmentPanel()
-    fun refreshHistory(skipIfLoaded: Boolean = false, onSuccess: (List<ChatRoomMessage>) -> Unit = {}, onFailure: (String) -> Unit = {}, onFinally: () -> Unit = {})
-    fun loadMoreHistory(onSuccess: (page: Int, older: List<ChatRoomMessage>, addedCount: Int) -> Unit = { _, _, _ -> }, onFailure: (String) -> Unit = {}, onFinally: () -> Unit = {})
-    fun finishInitialLoading()
+    fun refreshHistory()
+    fun loadMoreHistory(later: Boolean, done: (HistoryResult) -> Unit)
     fun requestJumpToLatest()
-    fun onLocateMessageHandled()
+    fun cancelLocation(request: Int)
+    fun onLocateMessageHandled(request: Int): Boolean
     fun showBlockedMessages()
-    fun clearKeepPositionAfterPrependCount()
     fun onNearBottomChanged(nearBottom: Boolean)
     fun showLinkPreview(url: String)
     fun replaceDraft(value: String, requestFocus: Boolean = false, resetInput: Boolean = false)

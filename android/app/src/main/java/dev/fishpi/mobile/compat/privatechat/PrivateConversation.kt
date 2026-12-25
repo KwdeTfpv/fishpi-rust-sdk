@@ -134,7 +134,7 @@ internal fun PrivateConversation(session: AppSession, peer: PrivatePeer, visible
         state.readError?.let { PrivateHint("已读回执：$it", "重试", peer::retryRead) }
         state.actionError?.let { PrivateHint(it, "关闭") { peer.errorMessage(null) } }
         Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
-            RoomMessageList(render, session.user.userName, true, state.scroll, !restoring, null, null, 0, {}, visible, Modifier.fillMaxSize(),
+            RoomMessageList(render, session.user.userName, true, state.scroll, !restoring, null, active = visible, modifier = Modifier.fillMaxSize(),
                 onNearBottomChanged = { reportViewport() }, onNearTopChanged = { near ->
                     if (near && !restoring && state.pageError == null) peer.older(controller::capturePrependAnchor)
                 }, onVisibleRangeChanged = { _, _, _ -> reportViewport() },

@@ -3,8 +3,6 @@ package dev.fishpi.mobile.feature.chat
 import dev.fishpi.mobile.data.ChatRoomMessage
 
 sealed interface ChatAction {
-    data object RefreshHistory : ChatAction
-    data object LoadMoreHistory : ChatAction
     data object Reconnect : ChatAction
     data object LoadChatAppearance : ChatAction
     data class SelectChatBubble(val bubbleId: String) : ChatAction
@@ -16,13 +14,13 @@ sealed interface ChatAction {
     data object RetryAppearancePurchase : ChatAction
     data object DismissAppearancePurchase : ChatAction
     data object JumpToBottom : ChatAction
-    data object MarkUnreadMessagesRead : ChatAction
     data class FollowBottomChanged(val value: Boolean) : ChatAction
     data class NewMessagesRemainingChanged(val remaining: Int) : ChatAction
 
     data class ChangeInput(val value: String) : ChatAction
     data class ChangeCursor(val position: Int) : ChatAction
-    data class SendText(val content: String) : ChatAction
+    data class SendText(val content: String, val attempt: Long, val finished: (Long, Boolean) -> Unit) : ChatAction
+    data class ResolveWrite(val promptId: String, val proceed: Boolean) : ChatAction
     data class SetTopic(val topic: String) : ChatAction
     data class PickAttachment(val uri: android.net.Uri, val isVideo: Boolean) : ChatAction
     data class RemoveAttachment(val index: Int) : ChatAction
@@ -37,7 +35,7 @@ sealed interface ChatAction {
     data object CloseEmojiPanel : ChatAction
     data class SelectEmojiGroup(val groupId: String) : ChatAction
     data class PickEmoji(val name: String, val url: String) : ChatAction
-    data class SearchMention(val anchor: Int?, val query: String?) : ChatAction
+    data object SearchMention : ChatAction
     data class PickMention(val username: String) : ChatAction
 
     data object OpenBarragerComposer : ChatAction

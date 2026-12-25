@@ -8,7 +8,6 @@ import dev.fishpi.mobile.feature.chat.appearance.AppearancePurchaseUiState
 import dev.fishpi.mobile.feature.chat.appearance.AppearanceShopPhase
 import dev.fishpi.mobile.feature.chat.appearance.AppearanceShopUiState
 import dev.fishpi.mobile.feature.chat.barrage.ChatBarrageUiModel
-import dev.fishpi.mobile.feature.chat.model.ChatConnectionState
 import dev.fishpi.mobile.feature.chat.model.ChatConnectionStatus
 import dev.fishpi.mobile.feature.chat.render.ChatRenderModel
 import dev.fishpi.mobile.feature.chat.render.ChatRenderModelReducer
@@ -41,7 +40,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -110,8 +108,8 @@ internal class ChatController(
     private var pollingActive = false
     private var redPacketMembershipJob: Job? = null
 
-    private val timeline = RoomTimeline(sessionHandle, scope, _state, rawMessages, ::refreshRenderModel, { currentFilters.blocksChatMessage(it) }, ::setError, { emitEffect(ChatEffect.ShowError(it)) })
-    private val writes = RoomWrites(sessionHandle, scope, { notice -> notice?.let { emitEffect(ChatEffect.ShowMessage(it)) } }, ::setError)
+    private val timeline = RoomTimeline(sessionHandle, scope, _state, rawMessages, ::refreshRenderModel, { currentFilters.blocksChatMessage(it) }, ::setError)
+    private val writes = RoomWrites(sessionHandle, scope, { prompt -> _state.update { it.copy(pendingWrite = prompt) } }, ::setError)
     private val sessionStore = SessionStore(context.applicationContext)
     private val packets = RoomPackets(sessionHandle, userId, scope, _legacyInteractionState, writes, { sessionStore.heartbeatRiskHidden(userId) }, { sessionStore.hideHeartbeatRisk(userId) }, ::setError, { emitEffect(ChatEffect.ShowMessage(it)) }, ::reconcileReceipt)
     private var sceneToken: PluginManager.SceneToken? = null
@@ -148,17 +146,14 @@ internal class ChatController(
     }
 
     private fun refreshRenderModel() {
-        scheduleRenderModel { filters ->
-            renderReducer.recompute(rawMessages.value, filters, emptySet(), timeline.echoKeys)
-        }
-    }
-
-    private fun scheduleRenderModel(compute: (ChatFilterConfig) -> ChatRenderModel) {
+        val revision = timeline.historyRevision
+        val messages = rawMessages.value
+        val keys = timeline.echoKeys
         val filters = currentFilters
         renderJob?.cancel()
         renderJob = scope.launch(Dispatchers.Default) {
             val model = renderMutex.withLock {
-                compute(filters).also { _renderModel.value = it }
+                renderReducer.recompute(messages, filters, keys, revision).also { _renderModel.value = it }
             }
             settleFollowMessage(model)
         }
@@ -166,6 +161,10 @@ internal class ChatController(
 
     private fun settleFollowMessage(model: ChatRenderModel) {
         val pending = followMessageId ?: return
+        if (state.value.location?.ready == true) {
+            followMessageId = null
+            return
+        }
         val matched = { message: ChatRoomMessage -> message.oId == pending }
         when {
             model.visibleMessages.any(matched) -> {
@@ -185,8 +184,6 @@ internal class ChatController(
 
     override fun dispatch(action: ChatAction) {
         when (action) {
-            ChatAction.RefreshHistory -> refreshHistory()
-            ChatAction.LoadMoreHistory -> loadMoreHistory()
             ChatAction.Reconnect -> reconnectRealtime()
             ChatAction.LoadChatAppearance -> loadChatAppearance()
             is ChatAction.SelectChatBubble -> selectChatBubble(action.bubbleId)
@@ -198,7 +195,13 @@ internal class ChatController(
             ChatAction.RetryAppearancePurchase -> retryAppearancePurchase()
             ChatAction.DismissAppearancePurchase -> dismissAppearancePurchase()
             ChatAction.JumpToBottom -> {
-                timeline.latest()
+                if (!timeline.latest()) {
+                    val revision = timeline.historyRevision
+                    refreshHistory(onSuccess = {
+                        if (timeline.inContext && timeline.historyRevision == revision && state.value.location == null) dispatch(ChatAction.JumpToBottom)
+                    })
+                    return
+                }
                 _state.update {
                     it.copy(
                         unreadNewMessages = 0,
@@ -208,15 +211,9 @@ internal class ChatController(
                     )
                 }
             }
-            ChatAction.MarkUnreadMessagesRead -> _state.update {
-                it.copy(
-                    unreadNewMessages = 0,
-                    shouldFollowBottom = true,
-                )
-            }
             is ChatAction.NewMessagesRemainingChanged -> _state.update {
                 val remaining = action.remaining.coerceAtLeast(0)
-                if (remaining >= it.unreadNewMessages) {
+                if (remaining >= it.unreadNewMessages || it.location?.ready == true) {
                     it
                 } else {
                     it.copy(
@@ -226,6 +223,7 @@ internal class ChatController(
                 }
             }
             is ChatAction.FollowBottomChanged -> _state.update {
+                if (it.contextWindow || it.location?.ready == true) return@update it
                 it.copy(
                     shouldFollowBottom = action.value,
                     unreadNewMessages = if (action.value) 0 else it.unreadNewMessages,
@@ -233,7 +231,8 @@ internal class ChatController(
             }
             is ChatAction.ChangeInput -> replaceDraft(action.value)
             is ChatAction.ChangeCursor -> changeCursor(action.position)
-            is ChatAction.SendText -> sendText(action.content)
+            is ChatAction.SendText -> sendText(action)
+            is ChatAction.ResolveWrite -> writes.resolve(action.promptId, action.proceed)
             is ChatAction.SetTopic -> setTopic(action.topic)
             is ChatAction.PickAttachment -> pickAttachment(action.uri, action.isVideo)
             is ChatAction.RemoveAttachment -> removeAttachment(action.index)
@@ -246,7 +245,7 @@ internal class ChatController(
             ChatAction.CloseEmojiPanel -> closeEmojiPanel()
             is ChatAction.SelectEmojiGroup -> selectEmojiGroup(action.groupId)
             is ChatAction.PickEmoji -> pickEmoji(action.name, action.url)
-            is ChatAction.SearchMention -> searchMention(action.anchor, action.query)
+            ChatAction.SearchMention -> searchMention()
             is ChatAction.PickMention -> pickMention(action.username)
             ChatAction.OpenBarragerComposer -> openBarragerComposer()
             ChatAction.DismissBarragerComposer -> dismissBarragerComposer()
@@ -341,9 +340,9 @@ internal class ChatController(
                     pending.boundId = m.oId
                     timeline.bindEcho(pending.localId, m.oId)
                 }
-                if (visible && !config.shouldFollowBottom().not() && (m.authorId == userId || config.shouldFollowBottom())) followMessageId = m.oId
+                if (visible && !timeline.inContext && config.shouldFollowBottom()) followMessageId = m.oId
                 timeline.event(m, event.created)
-                if (visible && !config.shouldFollowBottom() && m.authorId != userId) {
+                if (visible && (timeline.inContext || !config.shouldFollowBottom()) && m.authorId != userId) {
                     _state.update { it.copy(unreadNewMessages = it.unreadNewMessages + 1) }
                 }
             }
@@ -388,8 +387,11 @@ internal class ChatController(
         }
     }
 
+    private var reconnectJob: Job? = null
+
     fun reconnectRealtime() {
-        if (!RealtimeConnectionManager.leaveRoom(sessionHandle)) {
+        if (reconnectJob?.isActive == true) return
+        if (!RealtimeConnectionManager.prepareRoomReconnect(sessionHandle)) {
             val reason = "当前会话未连接聊天室"
             setError(reason)
             emitEffect(ChatEffect.ShowError(reason))
@@ -397,7 +399,7 @@ internal class ChatController(
         }
         updateConnectionStatus(RealtimeStatus.Connecting, "正在重新连接聊天室")
         emitEffect(ChatEffect.ShowMessage("正在重新连接聊天室…"))
-        scope.launch {
+        reconnectJob = scope.launch {
             delay(RealtimeLeaveGraceMs)
             if (!RealtimeConnectionManager.reconnectRoom(sessionHandle)) {
                 val reason = "当前会话未连接聊天室"
@@ -447,10 +449,6 @@ internal class ChatController(
     fun clearError() {
         _legacyComposerState.update { it.copy(error = null) }
         _state.update { it.copy(error = null) }
-    }
-
-    fun clearKeepPositionAfterPrependCount() {
-        _state.update { it.copy(keepPositionAfterPrependCount = 0) }
     }
 
     fun setQuote(quote: ChatQuote?) {
@@ -595,103 +593,53 @@ internal class ChatController(
         syncErrorFromLegacy()
     }
 
-    fun selectMentionCandidate(nextInput: String) {
-        _legacyComposerState.update {
-            it.copy(
-                input = nextInput,
-                atAnchor = null,
-                atQuery = null,
-                atCandidates = emptyList(),
-                atLoading = false,
-                atError = null,
-            )
-        }
-        syncErrorFromLegacy()
+    fun locateMessage(oId: String, request: Int) {
+        followMessageId = null
+        timeline.locate(oId, request)
     }
 
+    fun clearLocateMessage(request: Int) = timeline.releaseLocate(request)
 
-    fun locateMessage(oId: String) = timeline.locate(oId)
+    fun confirmLocation(request: Int) = timeline.confirmLocation(request)
 
-    fun clearLocateMessage() = timeline.releaseLocate()
+    fun locationTimedOut(request: Int) = timeline.locationTimedOut(request)
 
     fun resumeLatest() {
         if (timeline.inContext) timeline.latest()
     }
 
     fun refreshHistory(
-        skipIfLoaded: Boolean = false,
-        onSuccess: (List<ChatRoomMessage>) -> Unit = {},
+        onSuccess: () -> Unit = {},
         onFailure: (String) -> Unit = {},
-        onFinally: () -> Unit = {},
     ) {
-        if (skipIfLoaded && _state.value.historyLoaded && rawMessages.value.isNotEmpty()) {
-            onSuccess(rawMessages.value)
-            onFinally()
-            return
-        }
+        val before = snapshotVersion.value
         if (!RealtimeConnectionManager.refreshRoom(sessionHandle)) {
+            _state.update { it.copy(isLoading = false) }
             val reason = "当前会话未连接聊天室"
             setError(reason)
             onFailure(reason)
-            onFinally()
             return
         }
         if (!_state.value.historyLoaded) _state.update { it.copy(isLoading = true) }
-        val before = snapshotVersion.value
         scope.launch {
             val refreshed = withTimeoutOrNull(12_000) { snapshotVersion.first { it > before } }
             if (refreshed == null) {
                 val reason = "刷新超时，请检查网络后重试"
+                _state.update { it.copy(isLoading = false) }
                 setError(reason)
                 onFailure(reason)
             } else {
                 val failure = _state.value.error
-                if (failure != null && rawMessages.value.isEmpty()) onFailure(failure) else onSuccess(rawMessages.value)
+                if (failure != null && rawMessages.value.isEmpty()) onFailure(failure) else onSuccess()
             }
-            onFinally()
         }
     }
 
-    fun loadMoreHistory(
-        onSuccess: (page: Int, older: List<ChatRoomMessage>, addedCount: Int) -> Unit = { _, _, _ -> },
-        onFailure: (String) -> Unit = {},
-        onFinally: () -> Unit = {},
-    ) {
-        val snapshot = _state.value
-        if (snapshot.isLoadingMore) {
-            onFailure("正在加载更早的消息")
-            onFinally()
-            return
-        }
-        if (!snapshot.hasMoreHistory) {
-            onFailure("没有更多更早的消息")
-            onFinally()
-            return
-        }
-        val known = rawMessages.value.mapTo(HashSet()) { it.oId }
-        _state.update { it.copy(isLoadingMore = true) }
-        timeline.more()
-        scope.launch {
-            withTimeoutOrNull(20_000) {
-                rawMessages.drop(1).first { rows -> rows.any { it.oId !in known } || !_state.value.isLoadingMore }
-            }
-            val added = rawMessages.value.filter { it.oId !in known }
-            _state.update {
-                it.copy(
-                    isLoadingMore = false,
-                    nextHistoryPage = it.nextHistoryPage + 1,
-                    duplicateHistoryPageStreak = if (added.isEmpty()) it.duplicateHistoryPageStreak + 1 else 0,
-                )
-            }
-            onSuccess(_state.value.nextHistoryPage, added, added.size)
-            onFinally()
-        }
-    }
+    fun loadMoreHistory(later: Boolean, done: (HistoryResult) -> Unit) = timeline.more(later, done)
 
     private val snapshotVersion = MutableStateFlow(0L)
 
     private fun applySnapshot(snapshot: ChatRoomSnapshot) {
-        if (snapshot.version > snapshotVersion.value) snapshotVersion.value = snapshot.version
         timeline.snapshot(snapshot)
         _state.update {
             it.copy(
@@ -708,6 +656,7 @@ internal class ChatController(
                 ),
             )
         }
+        if (snapshot.version > snapshotVersion.value) snapshotVersion.value = snapshot.version
     }
 
     private fun updateConnectionStatus(status: RealtimeStatus, label: String) {
@@ -733,14 +682,16 @@ internal class ChatController(
         timeline.reconcile(id) { refreshHistory() }
     }
 
-    private fun sendText(content: String) {
+    private fun sendText(action: ChatAction.SendText) {
+        val content = action.content
+        fun finish(success: Boolean) = action.finished(action.attempt, success)
         val draft = _legacyComposerState.value
         if (draft.isSending || writes.busy) {
             setError("请先处理未决操作")
-            return
+            return finish(false)
         }
         val refs = draft.attachments.syncReferences(content)
-        if (content.isBlank() && draft.quote == null && !refs.hasSendableAttachment) return
+        if (content.isBlank() && draft.quote == null && !refs.hasSendableAttachment) return finish(false)
         _legacyComposerState.update { it.copy(isSending = true) }
         scope.launch {
             var echo: PendingEcho? = null
@@ -775,6 +726,7 @@ internal class ChatController(
                     true,
                 ) { receipt ->
                     val id = receipt?.optString("id")?.takeIf { it.isNotBlank() }
+                    finish(receipt != null)
                     if (pendingEcho === created) {
                         if (id == null) {
                             timeline.dropEcho(created.localId)
@@ -800,6 +752,7 @@ internal class ChatController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                finish(false)
                 echo?.let { if (pendingEcho === it) { timeline.dropEcho(it.localId); pendingEcho = null } }
                 _legacyComposerState.update { it.copy(isSending = false) }
                 setError(e.roomReason())
@@ -962,19 +915,23 @@ internal class ChatController(
 
     private var mentionJob: Job? = null
 
-    private fun searchMention(anchor: Int?, query: String?) {
+    private fun searchMention() {
+        val state = _legacyComposerState.value
+        val target = extractAtQuery(state.input)
+        if (target == null && state.atAnchor == null) return
         mentionJob?.cancel()
-        val active = anchor != null && !query.isNullOrBlank()
+        val anchor = target?.first
+        val query = target?.second
         _legacyComposerState.update {
             it.copy(
                 atAnchor = anchor,
                 atQuery = query,
-                atLoading = active,
+                atLoading = target != null,
                 atError = null,
-                atCandidates = if (active) it.atCandidates else emptyList(),
+                atCandidates = emptyList(),
             )
         }
-        if (!active) return
+        if (target == null) return
         mentionJob = scope.launch {
             delay(220)
             try {
@@ -1001,8 +958,18 @@ internal class ChatController(
     }
 
     private fun pickMention(username: String) {
-        val anchor = _legacyComposerState.value.atAnchor ?: return
-        selectMentionCandidate(applyAtCandidate(_legacyComposerState.value.input, anchor, username))
+        val state = _legacyComposerState.value
+        val anchor = state.atAnchor ?: return
+        if (state.atCandidates.none { it.userName == username } || extractAtQuery(state.input) != (anchor to state.atQuery)) return
+        val input = state.input.take(anchor) + "@$username "
+        mentionJob?.cancel()
+        _legacyComposerState.update {
+            it.copy(
+                input = input, attachments = it.attachments.syncReferences(input),
+                atAnchor = null, atQuery = null, atCandidates = emptyList(), atLoading = false, atError = null,
+            )
+        }
+        syncErrorFromLegacy()
     }
 
     private fun reactToMessage(message: ChatRoomMessage, value: String) {
@@ -1327,13 +1294,15 @@ internal class ChatController(
         _state.update { if (it.error == error) it else it.copy(error = error) }
     }
 
-    private fun applyAtCandidate(input: String, anchor: Int, username: String): String {
-        val safeAnchor = anchor.coerceIn(0, input.length)
-        val before = input.substring(0, safeAnchor)
-        val tail = input.substring(safeAnchor)
-        val queryEnd = tail.indexOfFirst { it.isWhitespace() }.let { if (it < 0) tail.length else it }
-        val after = tail.substring(queryEnd)
-        return before + "@$username " + after.trimStart()
+    private fun extractAtQuery(input: String): Pair<Int, String>? {
+        if (input.lastOrNull()?.isWhitespace() == true) return null
+        val atIndex = maxOf(input.lastIndexOf('@'), input.lastIndexOf('＠'))
+        if (atIndex < 0) return null
+        val before = input.getOrNull(atIndex - 1)
+        if (before != null && !before.isWhitespace() && before !in "([{<\"'，。！？、；：") return null
+        val query = input.substring(atIndex + 1).trim()
+        if (query.isEmpty() || query.any { it.isWhitespace() }) return null
+        return atIndex to query
     }
 
     private fun ChatRoomMessage.toBarrageUiModel(now: Long): ChatBarrageUiModel =

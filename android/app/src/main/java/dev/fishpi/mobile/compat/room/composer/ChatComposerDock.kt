@@ -53,7 +53,7 @@ internal fun ChatComposerDock(
                 loading = bridge.mentionLoading,
                 error = bridge.mentionError,
                 onPick = { dispatch(ChatAction.PickMention(it)) },
-                onRetry = { dispatch(ChatAction.SearchMention(bridge.mentionAnchor, bridge.mentionQuery)) },
+                onRetry = { dispatch(ChatAction.SearchMention) },
             )
         }, panel = { maxHeight ->
             Box(Modifier.fillMaxWidth().height(maxHeight)) {

@@ -9,7 +9,12 @@ pub(super) async fn history(s: Session, _: i64, b: Value) -> NativeResult<Value>
         (None, Some(v)) => HistoryCursor::After(MessageId::new(v)?),
         _ => return Err(NativeError::invalid("历史游标不能同时前后翻页")),
     };
-    let p = s.chatroom().history(&cursor, Some(50)).await?;
+    let p = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        s.chatroom().history(&cursor, Some(50)),
+    )
+    .await
+    .map_err(|_| NativeError::protocol("历史消息加载超时，请重试"))??;
     Ok(
         json!({"list":p.list.iter().map(view).collect::<Vec<_>>(),"hasMore":p.has_more,"nextBefore":p.next_before,"nextAfter":p.next_after}),
     )

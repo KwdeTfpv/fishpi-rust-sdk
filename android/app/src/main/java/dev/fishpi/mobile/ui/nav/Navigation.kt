@@ -55,7 +55,10 @@ internal class Navigation private constructor(root: Destination.Root, pages: Lis
     val current: NavEntry
         get() = pages.lastOrNull() ?: NavEntry(root.entryNumber, root)
 
-    fun show(destination: Destination, preserveSource: Boolean = false): List<NavEntry> {
+    fun show(target: Destination, preserveSource: Boolean = false): List<NavEntry> {
+        val destination = if (target is Destination.Room && !target.messageId.isNullOrBlank()) {
+            target.copy(request = ++sequence)
+        } else target
         if (destination is Destination.Root) {
             val removed = pages
             pages = emptyList()
@@ -81,13 +84,26 @@ internal class Navigation private constructor(root: Destination.Root, pages: Lis
         return next.dropLast(pages.size)
     }
 
+    fun finishLocation(entry: NavEntry) {
+        val room = entry.destination as? Destination.Room ?: return
+        if (current == entry) pages = pages.dropLast(1) + entry.copy(destination = room.copy(messageId = null))
+    }
+
     fun pop(): NavEntry? = pages.lastOrNull()?.also { pages = pages.dropLast(1) }
 
     companion object {
         private const val MaxPages = 12
 
         val Saver = listSaver<Navigation, String>(
-            save = { nav -> listOf(nav.root.routeKey(), nav.sequence.toString()) + nav.pages.flatMap { listOf(it.number.toString(), it.destination.routeKey()) } },
+            save = { nav ->
+                listOf(nav.root.routeKey(), nav.sequence.toString()) + nav.pages.flatMap { entry ->
+                    val dest = entry.destination
+                    val key = if (dest is Destination.Room && dest.messageId != null) {
+                        "room:${dest.request}:${dest.messageId}"
+                    } else dest.routeKey()
+                    listOf(entry.number.toString(), key)
+                }
+            },
             restore = { saved ->
                 var root = saved.firstOrNull()?.let(::decode) as? Destination.Root ?: Destination.Home
                 val pages = mutableListOf<NavEntry>()
@@ -128,9 +144,14 @@ internal class Navigation private constructor(root: Destination.Root, pages: Lis
             "bag" -> Destination.Bag
             "accountSecurity" -> Destination.AccountSecurity
             "milestones" -> Destination.Milestones
+            "admin" -> Destination.Admin
             "displayPreferences" -> Destination.DisplayPreferences
             "chats" -> Destination.Chats
-            "room" -> Destination.Room()
+            "room" -> {
+                val parts = key.split(':', limit = 3)
+                val request = parts.getOrNull(1)?.toIntOrNull()
+                if (request != null && parts.size == 3) Destination.Room(parts[2], request) else Destination.Room()
+            }
             "private" -> Destination.Private(key.substringAfter(':', "").ifBlank { null })
             "article" -> key.substringAfter(':', "").takeIf { it.isNotBlank() }?.let(Destination::Article)
             "user" -> key.substringAfter(':', "").takeIf { it.isNotBlank() }?.let(Destination::User)

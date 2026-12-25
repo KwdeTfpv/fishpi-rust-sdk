@@ -2,6 +2,7 @@ package dev.fishpi.mobile.feature.chat
 
 import android.os.SystemClock
 import dev.fishpi.mobile.data.*
+import dev.fishpi.mobile.data.account.AccountFailure
 import dev.fishpi.mobile.realtime.ChatRoomSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -9,6 +10,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+internal sealed interface HistoryResult {
+    data class Page(val added: List<ChatRoomMessage>, val exhausted: Boolean, val revision: Long) : HistoryResult
+    data class Failure(val reason: String) : HistoryResult
+    data object Cancelled : HistoryResult
+}
 
 private typealias RoomPatch = (ChatRoomMessage) -> ChatRoomMessage?
 
@@ -20,7 +27,6 @@ internal class RoomTimeline(
     private val render: () -> Unit,
     private val blocked: (ChatRoomMessage) -> Boolean,
     private val error: (String) -> Unit,
-    private val locateError: (String) -> Unit,
 ) {
     private val numeric = compareBy<ChatRoomMessage>({ it.oId.trimStart('0').length }, { it.oId.trimStart('0') })
     private var snapshot: ChatRoomSnapshot? = null
@@ -30,7 +36,6 @@ internal class RoomTimeline(
     private var after: String? = null
     private var request: Job? = null
     private var locateJob: Job? = null
-    private var holding: String? = null
     private var locateHoldUntil = 0L
     private val receipts = mutableMapOf<String, Job>()
     private val inFlight = mutableSetOf<Journal>()
@@ -132,9 +137,9 @@ internal class RoomTimeline(
         val previous = snapshot; snapshot = next
         if (!next.initialized) return
         if (previous == null || next.version != previous.version) {
-            if (context || SystemClock.elapsedRealtime() < locateHoldUntil) return
-            receipts.values.forEach { it.cancel() }; receipts.clear(); removed.clear(); latest()
-            holding?.let(::locate)
+            if (context || state.value.location?.ready == true || (page.isNotEmpty() && SystemClock.elapsedRealtime() < locateHoldUntil)) return
+            receipts.values.forEach { it.cancel() }; receipts.clear(); removed.clear()
+            applyHead(next)
             return
         }
         if (!context && next.messages != previous.messages) {
@@ -144,11 +149,18 @@ internal class RoomTimeline(
             publish(trim = true)
         }
     }
-    fun latest() {
-        val head = snapshot?.takeIf { it.initialized } ?: return
+    fun latest(): Boolean {
+        state.value.location?.let { releaseLocate(it.request) }
+        val head = snapshot?.takeIf { it.initialized } ?: return false
+        locateHoldUntil = 0L
+        applyHead(head)
+        return true
+    }
+    private fun applyHead(head: ChatRoomSnapshot) {
         request?.cancel(); request = null; context = false; after = null; before = head.nextBefore
+        historyRevision++
         page = head.messages.filterNot { it.oId in removed }.associateBy { it.oId }; publish()
-        state.update { it.copy(hasMoreHistory = head.hasMore && before != null, hasLaterHistory = false, contextWindow = false, isLoadingMore = false, locateMessageId = null) }
+        state.update { it.copy(hasMoreHistory = head.hasMore, hasLaterHistory = false, contextWindow = false, isLoadingMore = false, loadingLater = false, windowRevision = historyRevision) }
     }
     fun event(m: ChatRoomMessage, created: Boolean) {
         note(m.oId) { m }
@@ -158,11 +170,7 @@ internal class RoomTimeline(
             publish(trim = created)
             return
         }
-        if (!created) return
-        if (context) {
-            val tail = page.values.maxWithOrNull(numeric) ?: return
-            if (numeric.compare(m, tail) <= 0) return
-        }
+        if (!created || context) return
         page = page + (m.oId to m)
         publish(trim = true)
     }
@@ -186,78 +194,125 @@ internal class RoomTimeline(
         if (extras.size > 60) extras.removeAt(0)
         publish()
     }
-    fun clearSystem() { if (extras.isNotEmpty()) { extras.clear(); publish() } }
     fun update(id: String, change: (ChatRoomMessage) -> ChatRoomMessage) {
         note(id, change); page[id]?.let { page = page + (id to change(it)); publish() }
     }
-    fun remove(id: String) { removed += id; note(id) { null }; page = page - id; publish() }
-    fun locate(id: String) {
-        if (!id.matches(Regex("[0-9]{1,32}"))) { fail("消息 ID 无效"); return }
-        if (holding == id && locateJob?.isActive == true) return
-        holding = id
-        locateHoldUntil = SystemClock.elapsedRealtime() + LOCATE_HOLD_MS
-        fun found() {
-            val m = page[id]
-            when {
-                m == null || m.unavailable -> fail("目标消息已不可见")
-                blocked(m) -> fail("目标消息已被过滤")
-                else -> {
-                    locateHoldUntil = SystemClock.elapsedRealtime() + LOCATE_HOLD_MS
-                    val follow = page.values.maxWithOrNull(numeric)?.oId == id
-                    state.update { it.copy(locateMessageId = id, locateMessageRequest = it.locateMessageRequest + 1, isLoading = false, shouldFollowBottom = follow) }
-                }
-            }
+    fun remove(id: String) {
+        removed += id; note(id) { null }; page = page - id; publish()
+        if (state.value.location?.messageId == id) {
+            locateJob?.cancel()
+            fail("目标消息已撤回")
         }
+    }
+    fun locate(id: String, serial: Int) {
+        locateJob?.cancel(); locateJob = null
         request?.cancel(); request = null
-        locateJob?.cancel()
-        if (id in page) { locateJob = null; state.update { it.copy(isLoadingMore = false) }; found(); return }
+        val target = RoomLocation(id, serial)
+        state.update { it.copy(isLoadingMore = false, loadingLater = false, location = target) }
+        if (!id.matches(Regex("[0-9]{1,32}"))) return fail("消息 ID 无效")
+        if (id in removed) return fail("目标消息已撤回")
+        fun found() {
+            if (!available(page[id])) return
+            state.update { it.copy(location = target.copy(ready = true), isLoading = false, shouldFollowBottom = false) }
+        }
+        if (id in page) return found()
         locateJob = scope.launch {
             val j = Journal(); inFlight.add(j)
             try {
                 val p = RoomMessagesNative::context.read(handle, roomBody("id" to id)); require(p.getString("anchorId") == id) { "定位编号不匹配" }
-                context = true; extras.clear(); page = p.roomRows().filterNot { it.oId in removed }.mapNotNull(j::apply).associateBy { it.oId }
-                before = p.getString("nextBefore"); after = p.getString("nextAfter"); publish()
-                state.update { it.copy(hasMoreHistory = p.getBoolean("hasMoreBefore"), hasLaterHistory = p.getBoolean("hasMoreAfter"), contextWindow = true) }; found()
+                val window = p.roomRows().filterNot { it.oId in removed }.mapNotNull(j::apply).associateBy { it.oId }
+                if (state.value.location != target || !available(window[id])) return@launch
+                val older = p.getString("nextBefore")
+                val newer = p.getString("nextAfter")
+                val hasOlder = p.getBoolean("hasMoreBefore")
+                val hasNewer = p.getBoolean("hasMoreAfter")
+                context = true; extras.clear(); page = window; historyRevision++
+                before = older; after = newer; publish()
+                state.update { it.copy(hasMoreHistory = hasOlder, hasLaterHistory = hasNewer, contextWindow = true, windowRevision = historyRevision) }; found()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val reason = e.roomReason(); holding = null; error(reason); locateError(reason)
+                if (state.value.location == target) {
+                    val status = (e as? AccountFailure)?.status
+                    val retryable = status == null || status == 408 || status == 429 || status >= 500
+                    fail(e.roomReason(), retryable)
+                }
             } finally {
                 inFlight.remove(j); if (locateJob === coroutineContext[Job]) locateJob = null
             }
         }
     }
-    fun releaseLocate() {
+    fun releaseLocate(serial: Int) {
+        if (state.value.location?.request != serial) return
         locateJob?.cancel(); locateJob = null
-        holding = null
-        state.update { it.copy(locateMessageId = null) }
+        state.update { it.copy(location = null) }
     }
-    private fun fail(reason: String) {
-        holding = null
-        error(reason)
-        locateError(reason)
+    fun confirmLocation(serial: Int): Boolean {
+        val target = state.value.location ?: return false
+        if (target.request != serial || !target.ready || !available(page[target.messageId])) return false
+        locateHoldUntil = SystemClock.elapsedRealtime() + LOCATE_HOLD_MS
+        val follow = !context && page.values.maxWithOrNull(numeric)?.oId == target.messageId
+        state.update { it.copy(shouldFollowBottom = follow) }
+        releaseLocate(serial)
+        return true
     }
-    fun more(later: Boolean = false) {
-        val cursor = (if (later) after else before) ?: return
-        if (request?.isActive == true || (if (later) !state.value.hasLaterHistory else !state.value.hasMoreHistory)) return
-        load { j ->
-            val p = RoomMessagesNative::history.read(handle, roomBody((if (later) "after" else "before") to cursor))
-            val list = p.roomRows().filterNot { it.oId in page || it.oId in removed }.mapNotNull(j::apply).distinctBy { it.oId }
-            val next = p.opt(if (later) "nextAfter" else "nextBefore") as? String
-            val more = p.getBoolean("hasMore") && next != null && next != cursor
-            page = page + list.associateBy { it.oId }; publish()
-            if (later) after = next else before = next
-            state.update { if (later) it.copy(hasLaterHistory = more) else it.copy(hasMoreHistory = more, keepPositionAfterPrependCount = list.size) }
+    fun locationTimedOut(serial: Int) {
+        val target = state.value.location ?: return
+        if (target.request == serial && target.ready && available(page[target.messageId])) {
+            fail("未能显示目标消息，请重试", retryable = true)
         }
     }
-    private fun load(block: suspend (Journal) -> Unit) {
-        state.update { it.copy(isLoadingMore = true) }
+    private fun available(message: ChatRoomMessage?): Boolean {
+        when {
+            message == null || message.unavailable -> fail("目标消息已不可见或已撤回")
+            blocked(message) -> fail("目标消息已被过滤")
+            else -> return true
+        }
+        return false
+    }
+    private fun fail(reason: String, retryable: Boolean = false) {
+        state.update { it.copy(location = it.location?.copy(ready = false, failure = reason, retryable = retryable)) }
+    }
+    var historyRevision = 0L
+        private set
+
+    fun more(later: Boolean, done: (HistoryResult) -> Unit) {
+        if (request?.isActive == true || locateJob?.isActive == true) return done(HistoryResult.Failure("正在加载历史消息"))
+        val available = if (later) state.value.hasLaterHistory else state.value.hasMoreHistory
+        if (!available) {
+            return done(HistoryResult.Page(emptyList(), true, historyRevision))
+        }
+        val cursor = (if (later) after else before) ?: return done(HistoryResult.Failure("缺少历史游标，请刷新重试"))
+        state.update { it.copy(isLoadingMore = true, loadingLater = later) }
         request = scope.launch {
-            val j = Journal(); inFlight.add(j)
-            try { block(j) } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                error(e.roomReason())
+            val journal = Journal()
+            inFlight.add(journal)
+            var result: HistoryResult = HistoryResult.Cancelled
+            try {
+                val p = RoomMessagesNative::history.read(handle, roomBody((if (later) "after" else "before") to cursor))
+                val more = p.getBoolean("hasMore")
+                val next = p.opt(if (later) "nextAfter" else "nextBefore") as? String
+                if (more) {
+                    require(!next.isNullOrBlank()) { "历史游标缺失，请重试" }
+                    val order = compareValuesBy(next, cursor, { it.trimStart('0').length }, { it.trimStart('0') })
+                    require(if (later) order > 0 else order < 0) { "历史游标未推进，请重试" }
+                }
+                val added = p.roomRows().filterNot { it.oId in page || it.oId in removed }.mapNotNull(journal::apply).distinctBy { it.oId }
+                if (later) after = next else before = next
+                state.update { if (later) it.copy(hasLaterHistory = more) else it.copy(hasMoreHistory = more) }
+                if (added.isNotEmpty()) {
+                    historyRevision++
+                    page = page + added.associateBy { it.oId }
+                    publish()
+                }
+                result = HistoryResult.Page(added, !more, historyRevision)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                result = HistoryResult.Failure(e.roomReason())
+            } finally {
+                inFlight.remove(journal)
+                if (coroutineContext[Job]?.isActive == true) state.update { it.copy(isLoadingMore = false, loadingLater = false) }
+                done(result)
             }
-            finally { inFlight.remove(j); if (coroutineContext[Job]?.isActive == true) state.update { it.copy(isLoadingMore = false) } }
         }
     }
 }

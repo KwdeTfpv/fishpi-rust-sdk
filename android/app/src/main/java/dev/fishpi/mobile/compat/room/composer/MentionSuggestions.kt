@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,7 +38,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.fishpi.mobile.feature.chat.model.ChatMentionCandidateUiModel
+import dev.fishpi.mobile.data.AtUserCandidate
 import dev.fishpi.mobile.ui.components.FishPiAvatar
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitHairline
@@ -53,7 +51,7 @@ import dev.fishpi.mobile.ui.motion.FishPiMotion
 
 @Composable
 internal fun MentionSuggestions(
-    candidates: List<ChatMentionCandidateUiModel>,
+    candidates: List<AtUserCandidate>,
     query: String?,
     loading: Boolean,
     error: String?,
@@ -61,7 +59,7 @@ internal fun MentionSuggestions(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (!loading && error == null && candidates.isEmpty()) return
+    if (query.isNullOrBlank() && !loading && error == null && candidates.isEmpty()) return
     val colors = Kit.colors
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { shown = true }
@@ -89,15 +87,6 @@ internal fun MentionSuggestions(
                 liveRegion = LiveRegionMode.Polite
             },
         ) {
-            if (loading && candidates.isNotEmpty()) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                    color = colors.link,
-                    trackColor = colors.raised,
-                )
-            }
             when {
                 candidates.isNotEmpty() -> Column(
                     Modifier
@@ -121,7 +110,7 @@ internal fun MentionSuggestions(
 
 @Composable
 private fun MentionRow(
-    user: ChatMentionCandidateUiModel,
+    user: AtUserCandidate,
     query: String?,
     accent: Color,
     onPick: (String) -> Unit,
@@ -131,7 +120,7 @@ private fun MentionRow(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clickable(role = Role.Button, onClickLabel = "提及 ${user.displayName}") { onPick(user.username) }
+            .clickable(role = Role.Button, onClickLabel = "提及 ${user.displayName}") { onPick(user.userName) }
             .padding(horizontal = KitSpacing.md, vertical = KitSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm),
@@ -150,9 +139,9 @@ private fun MentionRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (user.displayName != user.username) {
+            if (user.displayName != user.userName) {
                 Text(
-                    text = highlightMatch("@${user.username}", query, accent),
+                    text = highlightMatch("@${user.userName}", query, accent),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.muted,
                     maxLines = 1,

@@ -64,6 +64,13 @@ pub(super) async fn prepare_barrage(s: Session, h: i64, b: Value) -> NativeResul
         )?),
     )
 }
+fn confirmation(reason: fishpi_sdk::Error) -> Value {
+    let message = match reason {
+        fishpi_sdk::Error::Api { message, .. } => message,
+        _ => String::new(),
+    };
+    json!({"confirmation":true,"message":message})
+}
 pub(super) async fn submit(_: Session, h: i64, b: Value) -> NativeResult<Value> {
     let k = (h, field(&b, "key")?.to_owned());
     let slot = PENDING
@@ -85,7 +92,7 @@ pub(super) async fn submit(_: Session, h: i64, b: Value) -> NativeResult<Value> 
             m.send().await
         }? {
             SendOutcome::Sent(r) => json!({"id":r.id,"createdAt":r.created_at}),
-            SendOutcome::ConfirmationRequired(_) => return Ok(json!({"confirmation":true})),
+            SendOutcome::ConfirmationRequired(reason) => return Ok(confirmation(reason)),
         },
         Prepared::Topic(t) => match if confirm {
             t.confirm().await
@@ -95,9 +102,7 @@ pub(super) async fn submit(_: Session, h: i64, b: Value) -> NativeResult<Value> 
             AnnouncementOutcome::Accepted(r) => {
                 json!({"cost":r.cost,"revision":r.revision,"text":r.text})
             }
-            AnnouncementOutcome::ConfirmationRequired(_) => {
-                return Ok(json!({"confirmation":true}));
-            }
+            AnnouncementOutcome::ConfirmationRequired(reason) => return Ok(confirmation(reason)),
         },
         Prepared::Barrage(m) => match if confirm {
             m.confirm().await
@@ -107,15 +112,13 @@ pub(super) async fn submit(_: Session, h: i64, b: Value) -> NativeResult<Value> 
             AnnouncementOutcome::Accepted(r) => {
                 json!({"id":r.id,"createdAt":r.created_at,"cost":r.cost,"unit":r.unit})
             }
-            AnnouncementOutcome::ConfirmationRequired(_) => {
-                return Ok(json!({"confirmation":true}));
-            }
+            AnnouncementOutcome::ConfirmationRequired(reason) => return Ok(confirmation(reason)),
         },
     };
     PENDING.lock().unwrap_or_else(|p| p.into_inner()).remove(&k);
     Ok(receipt)
 }
-pub(super) async fn discard(_: Session, h: i64, b: Value) -> NativeResult<Value> {
+pub(super) fn discard(h: i64, b: Value) -> NativeResult<Value> {
     let k = (h, field(&b, "key")?.to_owned());
     let mut map = PENDING.lock().unwrap_or_else(|p| p.into_inner());
     if map.get(&k).is_some_and(|slot| slot.try_lock().is_err()) {

@@ -46,7 +46,9 @@ entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_prepareMessage, commands::
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_prepareTopic, commands::prepare_topic);
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_prepareBarrage, commands::prepare_barrage);
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_submit, commands::submit);
-entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_discard, commands::discard);
+call!(Java_dev_fishpi_mobile_data_RoomMessagesNative_discard, env, handle, body: jstr => {
+    commands::discard(handle, parse(env, &body)?)
+});
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_packetTypes, packets::types);
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_packetDetail, packets::detail);
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_createPacket, packets::create);

@@ -4,8 +4,17 @@ import dev.fishpi.mobile.feature.chat.*
 
 import dev.fishpi.mobile.ui.back.BackLayer
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.fishpi.mobile.ui.kit.KitDialog
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.TextButton
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.LocalAppSession
 import dev.fishpi.mobile.data.ChatFilterConfig
@@ -26,6 +35,7 @@ internal fun LegacyRoomRoute(
     onOpenNotice: () -> Unit,
     onOpenUserProfile: (String) -> Unit,
     onBack: () -> Unit,
+    onLocate: (String) -> Unit,
 ) {
     val uiStates = rememberChatUiStates(chatController)
     val overlays = remember { ChatRouteOverlayState() }
@@ -39,7 +49,6 @@ internal fun LegacyRoomRoute(
             when (effect) {
                 is ChatEffect.ShowError -> FishPiNotifier.error(effect.message)
                 is ChatEffect.ShowMessage -> FishPiNotifier.show(effect.message)
-                else -> Unit
             }
         }
     }
@@ -57,12 +66,14 @@ internal fun LegacyRoomRoute(
     }
 
     val state = uiStates.chatState.value
+    val reviewOpen = remember(chatController, state.pendingWrite?.id) { mutableStateOf(true) }
     LegacyRoomScene(
+        reviewWrite = if (state.pendingWrite == null) null else ({ reviewOpen.value = true }),
         chatFilters = chatFilters,
         onSaveChatFilters = onSaveChatFilters,
         active = active,
         bridge = bridge,
-        onLocate = { id -> chatController.locateMessage(id) },
+        onLocate = onLocate,
         topicReference = dev.fishpi.mobile.compat.room.composer.rememberRoomTopicDraft(chatController),
         connection = state.connection,
         noticeUnread = noticeUnread,
@@ -78,6 +89,43 @@ internal fun LegacyRoomRoute(
         appearanceShop = state.appearanceShop,
         dispatch = dispatch,
     )
+
+    val location = state.location
+    LaunchedEffect(active, location) {
+        if (active && location?.ready == true) {
+            kotlinx.coroutines.delay(5_000L)
+            chatController.locationTimedOut(location.request)
+        }
+    }
+    if (active && location?.failure != null) {
+        KitDialog(
+            title = "无法定位消息",
+            onDismissRequest = { chatController.clearLocateMessage(location.request) },
+            dismissLabel = if (location.retryable) "取消" else "知道了",
+            confirmLabel = if (location.retryable) "重试" else null,
+            onConfirm = {
+                if (chatController.state.value.location == location) onLocate(location.messageId)
+            },
+        ) {
+            Text(location.failure, Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()))
+        }
+    } else if (active && reviewOpen.value) state.pendingWrite?.let { prompt ->
+        KitDialog(
+            title = prompt.title,
+            onDismissRequest = { reviewOpen.value = false },
+            actions = {
+                TextButton(onClick = { reviewOpen.value = false }) { Text("稍后") }
+                TextButton(onClick = { dispatch(ChatAction.ResolveWrite(prompt.id, false)) }) {
+                    Text(if (prompt.action == null) "重试释放" else "放弃")
+                }
+                prompt.action?.let { label ->
+                    TextButton(onClick = { dispatch(ChatAction.ResolveWrite(prompt.id, true)) }) { Text(label) }
+                }
+            },
+        ) {
+            Text(prompt.detail, Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()))
+        }
+    }
 
     BackLayer(
         key = "chat-plugin-manager",
@@ -126,18 +174,18 @@ private class ChatRouteBridge(
     override val isLoadingMore get() = controllerState.isLoadingMore
     override val hasMoreHistory get() = controllerState.hasMoreHistory
     override val historyLoaded get() = controllerState.historyLoaded
-    override val duplicateHistoryPageStreak get() = controllerState.duplicateHistoryPageStreak
+    override val contextWindow get() = controllerState.contextWindow
+    override val windowRevision get() = controllerState.windowRevision
+    override val hasLaterHistory get() = controllerState.hasLaterHistory
+    override val loadingLater get() = controllerState.loadingLater
     override val isSending get() = composerState.isSending
-    override val connectionLabel get() = controllerState.connection.label
-    override val chatNodeName get() = controllerState.connection.nodeName
     override val chatTopic get() = controllerState.connection.topic
     override val chatOnlineCount get() = controllerState.connection.onlineCount.toInt()
     override val chatOnlineUsers get() = controllerState.connection.onlineUsers
-    override val error get() = overlays.routeError.value ?: controllerState.error ?: composerState.error
+    override val error get() = controllerState.error ?: composerState.error
     override val unreadNewMessages get() = controllerState.unreadNewMessages
     override val redPacketJumpTargetId get() = controllerState.redPacketJumpTargetId
-    override val locateMessageId get() = controllerState.locateMessageId
-    override val locateMessageRequest get() = controllerState.locateMessageRequest
+    override val location get() = controllerState.location
     override val previewLinkUrl get() = overlays.previewLinkUrl.value
     override val actionMessage get() = overlays.actionMessage.value
     override val actionMessageRevoked get() = overlays.actionMessageRevoked.value
@@ -167,9 +215,7 @@ private class ChatRouteBridge(
     override val redPacketMoneyError get() = interactionState.redPacketMoneyError
     override val redPacketCountError get() = interactionState.redPacketCountError
     override val redPacketReceiversError get() = interactionState.redPacketReceiversError
-    override val isUploadingAttachment get() = composerState.attachments.hasPendingUpload
-    override val atCandidates get() = states.mentionCandidates.value
-    override val mentionAnchor get() = composerState.atAnchor
+    override val atCandidates get() = composerState.atCandidates
     override val mentionQuery get() = composerState.atQuery
     override val mentionLoading get() = composerState.atLoading
     override val mentionError get() = composerState.atError
@@ -181,7 +227,6 @@ private class ChatRouteBridge(
     override val blockedMessagesOpen get() = overlays.blockedMessagesOpen.value
     override val scrollToBottomRequest get() = controllerState.scrollToBottomRequest
     override val scrollToBottomMinItems get() = controllerState.scrollToBottomMinItems
-    override val keepPositionAfterPrependCount get() = controllerState.keepPositionAfterPrependCount
     override val pluginToolbarEntries get() = chatController.pluginToolbarEntries
     override val pluginMenuActions get() = chatController.pluginMenuActions
 
@@ -192,10 +237,7 @@ private class ChatRouteBridge(
     override fun setPluginSystemMessageHandler(shouldFollowBottom: () -> Boolean) =
         chatController.setPluginSystemMessageHandler(shouldFollowBottom)
 
-    override fun clearError() {
-        overlays.routeError.value = null
-        chatController.clearError()
-    }
+    override fun clearError() = chatController.clearError()
 
     override fun showError(reason: String) {
         FishPiNotifier.error(reason)
@@ -203,35 +245,20 @@ private class ChatRouteBridge(
 
     override fun closeAttachmentPanel() = chatController.closeAttachmentPanel()
 
-    override fun refreshHistory(
-        skipIfLoaded: Boolean,
-        onSuccess: (List<ChatRoomMessage>) -> Unit,
-        onFailure: (String) -> Unit,
-        onFinally: () -> Unit,
-    ) = chatController.refreshHistory(skipIfLoaded, onSuccess, onFailure, onFinally)
+    override fun refreshHistory() = chatController.refreshHistory(onFailure = ::showError)
 
-    override fun loadMoreHistory(
-        onSuccess: (Int, List<ChatRoomMessage>, Int) -> Unit,
-        onFailure: (String) -> Unit,
-        onFinally: () -> Unit,
-    ) = chatController.loadMoreHistory(onSuccess, onFailure, onFinally)
-
-    override fun finishInitialLoading() = Unit
+    override fun loadMoreHistory(later: Boolean, done: (HistoryResult) -> Unit) = chatController.loadMoreHistory(later, done)
 
     override fun requestJumpToLatest() {
         chatController.dispatch(ChatAction.JumpToBottom)
     }
 
-    override fun onLocateMessageHandled() {
-        chatController.clearLocateMessage()
-    }
+    override fun cancelLocation(request: Int) = chatController.clearLocateMessage(request)
+    override fun onLocateMessageHandled(request: Int) = chatController.confirmLocation(request)
 
     override fun showBlockedMessages() {
         overlays.blockedMessagesOpen.value = true
     }
-
-    override fun clearKeepPositionAfterPrependCount() =
-        chatController.clearKeepPositionAfterPrependCount()
 
     override fun onNearBottomChanged(nearBottom: Boolean) {
         chatController.dispatch(ChatAction.FollowBottomChanged(nearBottom))

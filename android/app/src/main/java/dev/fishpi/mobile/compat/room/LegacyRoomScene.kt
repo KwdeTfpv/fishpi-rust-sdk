@@ -3,9 +3,6 @@ package dev.fishpi.mobile.compat.room
 import dev.fishpi.mobile.ui.kit.KitSurface
 
 import dev.fishpi.mobile.ui.kit.KitIcons
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 import dev.fishpi.mobile.feature.chat.*
@@ -160,6 +157,7 @@ internal fun LegacyRoomScene(
     chatAppearance: ChatAppearanceUiState,
     appearanceShop: AppearanceShopUiState,
     dispatch: (ChatAction) -> Unit,
+    reviewWrite: (() -> Unit)?,
 ) {
     val session = LocalAppSession.current
     val chatListController = rememberNativeMessageListController()
@@ -174,7 +172,8 @@ internal fun LegacyRoomScene(
     val isLoading = bridge.isLoading
     val isLoadingMore = bridge.isLoadingMore
     val hasMoreHistory = bridge.hasMoreHistory
-    val duplicateHistoryPageStreak = bridge.duplicateHistoryPageStreak
+    val contextWindow = bridge.contextWindow
+    val loadingLater = bridge.loadingLater
     val chatTopic = bridge.chatTopic
     val chatOnlineCount = bridge.chatOnlineCount
     val chatOnlineUsers = bridge.chatOnlineUsers
@@ -182,15 +181,14 @@ internal fun LegacyRoomScene(
 
     val unreadNewMessages = bridge.unreadNewMessages
     val redPacketJumpTargetId = bridge.redPacketJumpTargetId
-    val locateMessageId = bridge.locateMessageId
-    val locateMessageRequest = bridge.locateMessageRequest
+    val location = bridge.location
     val imageViewer = LocalMediaOverlay.current
     val previewLinkUrl = bridge.previewLinkUrl
     var onlineUsersOpen by remember { mutableStateOf(false) }
     var chatActionsOpen by remember { mutableStateOf(false) }
     var filtersOpen by remember { mutableStateOf(false) }
     var chatAppearanceOpen by remember { mutableStateOf(false) }
-    var qrScannerOpen by remember { mutableStateOf(false) }
+    var qrScanner by remember { mutableStateOf<Any?>(null) }
     var topicEditorOpen by remember { mutableStateOf(false) }
     var topicDraft by remember { mutableStateOf("") }
     val pluginFloatPrefs = remember(context) {
@@ -242,7 +240,6 @@ internal fun LegacyRoomScene(
     var reportTarget by remember { mutableStateOf<String?>(null) }
     val scrollToBottomRequest = bridge.scrollToBottomRequest
     val scrollToBottomMinItems = bridge.scrollToBottomMinItems
-    val keepPositionAfterPrependCount = bridge.keepPositionAfterPrependCount
     val preloadedImageUrls = remember { LinkedHashSet<String>() }
 
     DisposableEffect(bridge, active) {
@@ -365,7 +362,7 @@ internal fun LegacyRoomScene(
                 dispatch(ChatAction.CloseEmojiPanel)
                 focusManager.clearFocus(force = true)
                 keyboardController?.hide()
-                qrScannerOpen = true
+                qrScanner = Any()
             },
         ),
         ChatToolAction(
@@ -418,30 +415,30 @@ internal fun LegacyRoomScene(
         ),
     )
 
-    fun refresh() {
-        bridge.refreshHistory(
-            onFailure = { reason ->
-                bridge.showError(reason)
-            },
-            onFinally = {
-                bridge.finishInitialLoading()
-            },
-        )
-    }
-
-    fun loadMoreHistory() {
-        chatListController.capturePrependAnchor()
-        bridge.loadMoreHistory(
-            onFailure = { reason ->
-                bridge.showError(reason)
-            },
-        )
-    }
-
     var autoHistoryAttempts by remember { mutableStateOf(0) }
+    var failedDirection by remember(bridge, bridge.windowRevision) { mutableStateOf<Boolean?>(null) }
 
-    LaunchedEffect(chatListNearTop, active, isLoadingMore) {
-        if (!chatListNearTop || !active) {
+    fun loadMoreHistory(later: Boolean = false) {
+        if (bridge.isLoadingMore) return
+        val ticket = chatListController.beginRoomPrepend()
+        failedDirection = null
+        bridge.loadMoreHistory(later) { result ->
+            when (result) {
+                is HistoryResult.Page -> if (!later && result.added.isNotEmpty()) {
+                    chatListController.completeRoomPrepend(ticket, result.revision, result.added.mapTo(HashSet()) { it.oId })
+                }
+                is HistoryResult.Failure -> {
+                    failedDirection = later
+                    autoHistoryAttempts = AUTO_HISTORY_LOAD_MAX_ATTEMPTS
+                    bridge.showError(result.reason)
+                }
+                HistoryResult.Cancelled -> Unit
+            }
+        }
+    }
+
+    LaunchedEffect(chatListNearTop, active, isLoadingMore, location) {
+        if (!chatListNearTop || !active || location != null) {
             if (!chatListNearTop) autoHistoryAttempts = 0
             return@LaunchedEffect
         }
@@ -451,8 +448,7 @@ internal fun LegacyRoomScene(
         if (
             !bridge.isLoading &&
             messages.isNotEmpty() &&
-            bridge.hasMoreHistory &&
-            bridge.duplicateHistoryPageStreak < 6
+            bridge.hasMoreHistory && failedDirection == null && !loadingLater
         ) {
             autoHistoryAttempts += 1
             loadMoreHistory()
@@ -460,20 +456,7 @@ internal fun LegacyRoomScene(
     }
 
     LaunchedEffect(session.user.userName, active) {
-        if (!active) return@LaunchedEffect
-        if (!bridge.historyLoaded) {
-            refresh()
-        } else {
-            bridge.finishInitialLoading()
-        }
-    }
-
-    LaunchedEffect(keepPositionAfterPrependCount) {
-        if (keepPositionAfterPrependCount > 0) {
-            chatListController.keepPositionAfterPrepend(keepPositionAfterPrependCount)
-            bridge.clearKeepPositionAfterPrependCount()
-            chatListNearTop = false
-        }
+        if (active && !bridge.historyLoaded) bridge.refreshHistory()
     }
 
     LaunchedEffect(active, visibleMessages.lastOrNull()) {
@@ -505,8 +488,6 @@ internal fun LegacyRoomScene(
             }
         }
     }
-
-    ChatMentionQueryEffect(bridge = bridge, dispatch = dispatch)
 
     Column(
         modifier = Modifier
@@ -540,9 +521,15 @@ internal fun LegacyRoomScene(
             },
             onOpenOnlineUsers = { onlineUsersOpen = true },
         )
+        if (location != null && !location.ready && location.failure == null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                Text("正在定位消息…", style = MaterialTheme.typography.labelLarge)
+                androidx.compose.material3.TextButton(onClick = { bridge.cancelLocation(location.request) }) { Text("取消") }
+            }
+        }
         when {
             isLoading && messages.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { LoadingScreen("加载聊天室历史...") }
-            error != null && messages.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { ErrorState(error.orEmpty(), onRetry = { refresh() }) }
+            error != null && messages.isEmpty() -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { ErrorState(error.orEmpty(), onRetry = bridge::refreshHistory) }
             else -> Column(
                 modifier = Modifier
                     .weight(1f)
@@ -557,6 +544,8 @@ internal fun LegacyRoomScene(
                 ) {
                     RoomMessageList(
                         items = visibleMessageItems,
+                        historyRevision = renderModel.historyRevision,
+                        representativeId = renderModel::representativeId,
                         selfUsername = session.user.userName,
                         showAvatars = chatFilters.showAvatars,
                         swipeQuote = chatFilters.swipeQuote,
@@ -564,11 +553,10 @@ internal fun LegacyRoomScene(
                         onSwipeQuote = { message -> bridge.setQuote(message.toQuote()) },
                         scrollToBottomRequest = scrollToBottomRequest,
                         scrollToBottomMinItems = scrollToBottomMinItems,
-                        allowScrollToBottom = actionAnchor == null,
+                        allowScrollToBottom = actionAnchor == null && !contextWindow && location == null && renderModel.historyRevision >= bridge.windowRevision,
                         redPacketJumpTargetId = redPacketJumpTargetId,
-                        locateMessageId = locateMessageId,
-                        locateMessageRequest = locateMessageRequest,
-                        onLocateMessageHandled = { bridge.onLocateMessageHandled() },
+                        location = location?.takeIf { it.ready && renderModel.historyRevision >= bridge.windowRevision },
+                        onLocateMessageHandled = bridge::onLocateMessageHandled,
                         active = active,
                         modifier = Modifier.fillMaxSize(),
                         onNearBottomChanged = { nearBottom ->
@@ -581,7 +569,7 @@ internal fun LegacyRoomScene(
                             chatListNearTop = nearTop
                         },
                         onVisibleRangeChanged = { _, lastVisible, _ ->
-                            if (active && !viewport.restoring && unreadNewMessages > 0 && visibleMessages.isNotEmpty() && lastVisible >= 0) {
+                            if (active && !contextWindow && !viewport.restoring && unreadNewMessages > 0 && visibleMessages.isNotEmpty() && lastVisible >= 0) {
                                 val lastReadMessageIndex = visibleItemEndMessageIndexes
                                     .getOrNull(lastVisible)
                                     ?: return@RoomMessageList
@@ -631,7 +619,7 @@ internal fun LegacyRoomScene(
                         viewport = viewport,
                         controller = chatListController,
                         listVisible = active && visibleMessageItems.isNotEmpty(),
-                        explicitTarget = locateMessageId != null,
+                        explicitTarget = location != null,
                         onNearBottom = { nearBottom ->
                             chatListNearBottom = nearBottom
                             bridge.onNearBottomChanged(nearBottom)
@@ -654,12 +642,13 @@ internal fun LegacyRoomScene(
                     ) {
                         ChatOverlayPill(
                             text = when {
-                                isLoadingMore -> "正在加载更早消息..."
-                                !hasMoreHistory || duplicateHistoryPageStreak >= 6 -> "已经到最早消息了"
-                                else -> "加载更多"
+                                isLoadingMore && !loadingLater -> "正在加载更早消息…"
+                                !hasMoreHistory -> "已经到最早消息了"
+                                failedDirection == false -> "重试更早消息"
+                                else -> "加载更早消息"
                             },
                             onClick = {
-                                if (!isLoadingMore && hasMoreHistory && duplicateHistoryPageStreak < 6) {
+                                if (!isLoadingMore && hasMoreHistory) {
                                     loadMoreHistory()
                                 }
                             },
@@ -712,6 +701,27 @@ internal fun LegacyRoomScene(
                     )
                 }
                 }
+            }
+        }
+
+        if (reviewWrite != null) {
+            androidx.compose.material3.TextButton(modifier = Modifier.fillMaxWidth(), onClick = reviewWrite) {
+                Text("处理未决操作")
+            }
+        }
+        if (contextWindow) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                Text("历史消息", style = MaterialTheme.typography.labelLarge)
+                if (bridge.hasLaterHistory) {
+                    androidx.compose.material3.TextButton(onClick = { loadMoreHistory(later = true) }, enabled = !isLoadingMore) {
+                        Text(when {
+                            loadingLater -> "加载中…"
+                            failedDirection == true -> "重试后续消息"
+                            else -> "加载后续消息"
+                        })
+                    }
+                }
+                androidx.compose.material3.TextButton(onClick = bridge::requestJumpToLatest) { Text("回到最新") }
             }
         }
 
@@ -876,22 +886,21 @@ internal fun LegacyRoomScene(
                 onDismissPurchase = { dispatch(ChatAction.DismissAppearancePurchase) },
             )
         }
-        if (qrScannerOpen) {
-            FishPiFullScreenDialog(
-                onDismissRequest = { qrScannerOpen = false },
-                
-            ) {
-                QrScannerScreen(
-                    onResult = { raw ->
-                        val scannedText = raw.trim()
-                        qrScannerOpen = false
-                        if (scannedText.isNotBlank()) {
-                            val nextInput = appendDraftBlock(bridge.input, scannedText)
-                            bridge.replaceDraft(nextInput, requestFocus = true, resetInput = true)
-                        }
-                    },
-                    onClose = { qrScannerOpen = false },
-                )
+        if (active) qrScanner?.let { instance ->
+            key(instance) {
+                val close = { if (qrScanner === instance) qrScanner = null }
+                FishPiFullScreenDialog(onDismissRequest = close) {
+                    QrScannerScreen(
+                        onResult = { raw ->
+                            if (qrScanner === instance && active && raw.isNotBlank()) {
+                                close()
+                                val nextInput = appendDraftBlock(bridge.input, raw.trim())
+                                bridge.replaceDraft(nextInput, requestFocus = true, resetInput = true)
+                            }
+                        },
+                        onClose = close,
+                    )
+                }
             }
         }
         reportTarget?.let { id -> ReportDialog(handle = session.handle, targetType = 3, targetId = id, targetTitle = "聊天消息", onDismiss = { reportTarget = null }) }
@@ -1117,8 +1126,8 @@ internal fun LegacyRoomScene(
 
     BackLayer(
         key = "chat-qr-scanner",
-        enabled = active && qrScannerOpen,
-        onBack = { qrScannerOpen = false },
+        enabled = active && qrScanner != null,
+        onBack = { qrScanner = null },
     )
 
     BackLayer(
@@ -1163,27 +1172,6 @@ private fun ChatRoomMessage.preloadImages(): List<ChatPreloadImage> {
 private fun String.isAnimatedListImageUrl(): Boolean {
     val path = substringBefore('?').substringBefore('#').lowercase()
     return path.endsWith(".gif") || contains("image/gif", ignoreCase = true)
-}
-
-private fun extractAtQuery(input: String): Pair<Int, String>? {
-    if (input.lastOrNull()?.isWhitespace() == true) {
-        return null
-    }
-    val text = input.trimEnd()
-    val atIndex = maxOf(text.lastIndexOf('@'), text.lastIndexOf('＠'))
-    if (atIndex < 0) {
-        return null
-    }
-    val prefix = text.substring(0, atIndex)
-    val before = prefix.lastOrNull()
-    if (before != null && !before.isWhitespace() && before !in "([{<\"'，。！？、；：") {
-        return null
-    }
-    val query = text.substring(atIndex + 1).trim()
-    if (query.isEmpty() || query.any { it.isWhitespace() }) {
-        return null
-    }
-    return atIndex to query
 }
 
 private fun insertMentionDraft(current: String, cursor: Int, username: String): Pair<String, Int> {
@@ -1714,22 +1702,4 @@ private fun ChatOverlayPill(
 private class ChatComposerCursorState {
     val position = mutableStateOf(0)
     val request = mutableStateOf<Int?>(null)
-}
-
-@Composable
-private fun ChatMentionQueryEffect(
-    bridge: DefaultChatUiBridge,
-    dispatch: (ChatAction) -> Unit,
-) {
-    val input = bridge.input
-    LaunchedEffect(input) {
-        val at = extractAtQuery(input)
-        if (at == null || at.second.isBlank()) {
-            dispatch(ChatAction.SearchMention(at?.first, at?.second))
-            return@LaunchedEffect
-        }
-
-        delay(220)
-        dispatch(ChatAction.SearchMention(at.first, at.second))
-    }
 }

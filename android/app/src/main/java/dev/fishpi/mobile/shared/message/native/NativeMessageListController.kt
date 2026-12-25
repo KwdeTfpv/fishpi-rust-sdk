@@ -16,7 +16,37 @@ internal class NativeMessageListController {
     private var lastNearBottom: Boolean? = null
     private var lastVisibleRange: VisibleRange? = null
     private var pendingPrependAnchor: PrependAnchor? = null
-    private var restoredPrependAnchor = false
+    private var roomPrepend: RoomPrepend? = null
+    private var roomTicket = 0L
+
+    fun beginRoomPrepend(): Long {
+        roomPrepend = null
+        return ++roomTicket
+    }
+
+    fun completeRoomPrepend(ticket: Long, revision: Long, added: Set<String>) {
+        if (roomTicket != ticket || added.isEmpty()) return
+        val view = recyclerView ?: return
+        if (view.scrollState != RecyclerView.SCROLL_STATE_IDLE) return
+        val layout = view.layoutManager as? LinearLayoutManager ?: return
+        val first = layout.findFirstVisibleItemPosition()
+        val child = layout.findViewByPosition(first) ?: return
+        val id = adapter?.currentItems?.getOrNull(first)?.message?.oId ?: return
+        roomPrepend = RoomPrepend(revision, added, id, first, child.top - view.paddingTop)
+    }
+
+    fun restoreRoomPrepend(revision: Long, representative: (String) -> String?) {
+        val anchor = roomPrepend ?: return
+        if (revision < anchor.revision) return
+        roomPrepend = null
+        val view = recyclerView ?: return
+        if (revision != anchor.revision || view.scrollState != RecyclerView.SCROLL_STATE_IDLE) return
+        val items = adapter?.currentItems ?: return
+        val id = representative(anchor.id) ?: return
+        val index = items.indexOfFirst { it.message.oId == id }
+        if (index <= anchor.index || items.take(index).none { it.message.oId in anchor.added }) return
+        (view.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(index, anchor.offset)
+    }
     internal var suppressEdgeDispatch = false
 
     internal val hasPendingScrollToBottom: Boolean
@@ -99,7 +129,6 @@ internal class NativeMessageListController {
             key = item.prependAnchorKey(),
             offset = child.top - view.paddingTop,
         )
-        restoredPrependAnchor = false
     }
 
     internal fun restorePrependAnchorIfNeeded(): Boolean {
@@ -112,7 +141,6 @@ internal class NativeMessageListController {
         view.stopScroll()
         layout.scrollToPositionWithOffset(index, anchor.offset)
         pendingPrependAnchor = null
-        restoredPrependAnchor = true
         return true
     }
 
@@ -172,26 +200,9 @@ internal class NativeMessageListController {
         return true
     }
 
-    fun keepPositionAfterPrepend(insertedCount: Int) {
-        if (insertedCount > 0) {
-            recyclerView?.postOnAnimation {
-                if (restoredPrependAnchor) {
-                    restoredPrependAnchor = false
-                    return@postOnAnimation
-                }
-                if (restorePrependAnchorIfNeeded()) {
-                    return@postOnAnimation
-                }
-                val layout = recyclerView?.layoutManager as? LinearLayoutManager
-                if (layout != null) {
-                    layout.scrollToPositionWithOffset(insertedCount, 0)
-                } else {
-                    recyclerView?.scrollToPosition(insertedCount)
-                }
-            }
-        }
-    }
 }
+
+private data class RoomPrepend(val revision: Long, val added: Set<String>, val id: String, val index: Int, val offset: Int)
 
 private fun Int.dp(context: android.content.Context): Int =
     (this * context.resources.displayMetrics.density).toInt()

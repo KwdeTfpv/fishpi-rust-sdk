@@ -45,4 +45,5 @@ internal fun Exception.roomReason(): String {
         else -> code ?: kind
     }
 }
-internal fun Exception.roomUnknown() = this !is AccountFailure || kind in setOf("network", "storage", "internal", "protocol") || status?.let { it >= 500 || it == 408 } == true
+internal fun Exception.roomUnknown() = this !is AccountFailure || kind in setOf("network", "storage", "internal", "protocol") ||
+    code == "idempotency_conflict" || status?.let { it >= 500 || it == 408 } == true

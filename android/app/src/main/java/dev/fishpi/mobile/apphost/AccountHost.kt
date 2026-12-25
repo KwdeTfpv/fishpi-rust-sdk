@@ -13,11 +13,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -27,7 +25,6 @@ import dev.fishpi.mobile.compat.routes.legacySelectRecentArticles
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -57,7 +54,6 @@ import dev.fishpi.mobile.ui.FloatingBottomBarClearance
 import dev.fishpi.mobile.ui.LocalBottomBarClearance
 import dev.fishpi.mobile.compat.routes.LegacyHomeSnapshot
 import dev.fishpi.mobile.ui.plugins.PluginDocumentHost
-import kotlinx.coroutines.launch
 import dev.fishpi.mobile.compat.routes.LegacyPrivateChatHost
 import dev.fishpi.mobile.compat.routes.LocalPrivateOwner
 import dev.fishpi.mobile.compat.routes.LegacyRouteBindings
@@ -79,7 +75,6 @@ import dev.fishpi.mobile.ui.feed.FeedComposerRoute
 import dev.fishpi.mobile.ui.feed.FeedHomeSection
 import dev.fishpi.mobile.ui.feed.FeedTimelineRoute
 import dev.fishpi.mobile.ui.kit.Kit
-import dev.fishpi.mobile.ui.kit.KitTheme
 import dev.fishpi.mobile.ui.kit.rememberReducedMotion
 import dev.fishpi.mobile.ui.nav.Destination
 import dev.fishpi.mobile.ui.nav.Navigation
@@ -89,6 +84,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
 import dev.fishpi.mobile.shared.message.toPlainSummary
 
 @Composable
@@ -202,7 +198,6 @@ internal fun AccountHost(
             when (effect) {
                 is HomeEffect.ShowMessage -> FishPiNotifier.success(effect.message)
                 is HomeEffect.ShowError -> FishPiNotifier.error(effect.message)
-                else -> Unit
             }
         }
     }
@@ -220,28 +215,31 @@ internal fun AccountHost(
             delivery.warning?.let { FishPiNotifier.show(it) }
             val target = delivery.target
             val destination = when (target) {
-                is RealtimeNavTarget.ChatRoom -> Destination.Room(target.messageId, if (target.messageId != null) SystemClock.elapsedRealtime().toInt() else 0)
+                is RealtimeNavTarget.ChatRoom -> Destination.Room(target.messageId)
                 is RealtimeNavTarget.PrivateChat -> Destination.Private(target.peer)
                 is RealtimeNavTarget.Article -> Destination.Article(target.articleId)
                 RealtimeNavTarget.Notice -> Destination.Notifications
             }
-            if (target is RealtimeNavTarget.ChatRoom) target.messageId?.let(chat::locateMessage)
             moveLatest(destination)
         }
     }
-    var locatedRequest by remember(chat) { mutableStateOf<Pair<Int, Destination.Room>?>(null) }
-    LaunchedEffect(chat, entry, roomVisible) {
-        if (!roomVisible) return@LaunchedEffect
+    LaunchedEffect(chat, entry) {
         val room = entry.destination as? Destination.Room ?: return@LaunchedEffect
-        val target = room.messageId?.takeIf(String::isNotBlank)
-        if (target == null) {
-            chat.resumeLatest()
+        snapshotFlow { latestRoomVisibility }.first { it }
+        if (nav.current != entry) return@LaunchedEffect
+        val target = room.messageId
+        if (target.isNullOrBlank()) {
+            if (room.request == 0) chat.resumeLatest()
             return@LaunchedEffect
         }
-        val request = entry.number to room
-        if (locatedRequest == request) return@LaunchedEffect
-        locatedRequest = request
-        chat.locateMessage(target)
+        chat.setChatFilters(filters)
+        try {
+            chat.locateMessage(target, room.request)
+            chat.state.first { it.location?.request != room.request }
+            nav.finishLocation(entry)
+        } finally {
+            chat.clearLocateMessage(room.request)
+        }
     }
     DisposableEffect(application, roomVisible) {
         val dispatcher = (application as? FishPiApplication)?.notificationDispatcher
@@ -269,7 +267,7 @@ internal fun AccountHost(
                         onBack = ::back,
                         onOpenUser = { move(Destination.User(it)) },
                         onOpenArticle = { openArticle(it, null) },
-                        onLocateRoomMessage = { move(Destination.Room(it, SystemClock.elapsedRealtime().toInt()), preserveSource = true) },
+                        onLocateRoomMessage = { move(Destination.Room(it), preserveSource = true) },
                     ) { layeredBack ->
                         val bindings = LegacyRouteBindings(
                             session, chat, filters,
@@ -301,8 +299,18 @@ internal fun AccountHost(
                                     val openUser: (String) -> Unit = { move(Destination.User(it)) }
                                     val notices = { move(Destination.Notifications) }
                                     val articleIndex = entry.number
+                                    fun homeChat() = HomeChat(
+                                        node = chatState.connection.nodeName,
+                                        topic = chatState.connection.topic,
+                                        preview = chatLine,
+                                        online = chatState.connection.onlineCount,
+                                        connected = chatState.connection.status == ChatConnectionStatus.Connected,
+                                        unread = chatState.unreadNewMessages.toLong(),
+                                        privateUnread = privateUnread,
+                                    )
                                     AnimatedContent(
                                         targetState = entry.destination,
+                                        contentKey = { if (it is Destination.Room) Destination.Room::class else it },
                                         transitionSpec = {
                                             if (reducedMotion || initialState::class == targetState::class) {
                                                 EnterTransition.None togetherWith ExitTransition.None
@@ -315,15 +323,7 @@ internal fun AccountHost(
                                     when (destination) {
                                         Destination.Home -> HomePage(
                                             state = LegacyHomeSnapshot(home, foreground), layout, noticeUnread,
-                                            chat = HomeChat(
-                                                node = chatState.connection.nodeName,
-                                                topic = chatState.connection.topic,
-                                                preview = chatLine,
-                                                online = chatState.connection.onlineCount,
-                                                connected = chatState.connection.status == ChatConnectionStatus.Connected,
-                                                unread = chatState.unreadNewMessages.toLong(),
-                                                privateUnread = privateUnread,
-                                            ),
+                                            chat = homeChat(),
                                             onNotices = notices, onPublish = compose,
                                             onOpenDashboard = { move(Destination.Dashboard) },
                                             onAdjustHours = {
@@ -342,15 +342,7 @@ internal fun AccountHost(
                                             val owner = LocalPrivateOwner.current
                                             val inbox by owner.inbox.state.collectAsState()
                                             ChatTab(
-                                                chat = HomeChat(
-                                                    node = chatState.connection.nodeName,
-                                                    topic = chatState.connection.topic,
-                                                    preview = chatLine,
-                                                    online = chatState.connection.onlineCount,
-                                                    connected = chatState.connection.status == ChatConnectionStatus.Connected,
-                                                    unread = chatState.unreadNewMessages.toLong(),
-                                                    privateUnread = privateUnread,
-                                                ),
+                                                chat = homeChat(),
                                                 inbox = inbox,
                                                 noticeUnread = noticeUnread,
                                                 onNotices = notices,
@@ -393,7 +385,11 @@ internal fun AccountHost(
                                         Destination.Admin -> dev.fishpi.mobile.ui.admin.AdminRoute(session.handle, ::back)
                                         Destination.DisplayPreferences -> dev.fishpi.mobile.ui.preferences.DisplayPreferencesRoute(session.handle, ::back)
                                         is Destination.Private -> dev.fishpi.mobile.compat.routes.LegacyPrivateRoute(destination.peer, session, foreground, { move(Destination.Private(it)) }, openUser, ::back)
-                                        is Destination.Room -> dev.fishpi.mobile.compat.room.LegacyRoomRoute(filters, bindings.onSaveChatFilters, foreground, chat, privateUnread, noticeUnread, { move(Destination.Private()) }, notices, openUser, ::back)
+                                        is Destination.Room -> dev.fishpi.mobile.compat.room.LegacyRoomRoute(
+                                            filters, bindings.onSaveChatFilters, roomVisible, chat, privateUnread, noticeUnread,
+                                            { move(Destination.Private()) }, notices, openUser, ::back,
+                                            onLocate = { if (nav.current == entry) move(Destination.Room(it)) },
+                                        )
                                     }
                                     }
                                 }

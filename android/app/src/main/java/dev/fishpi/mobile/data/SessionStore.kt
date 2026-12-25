@@ -73,7 +73,7 @@ class SessionStore(context: Context) {
                 blockedKeywords = json.optJSONArray("blocked_keywords").toUniqueStringList(emptyList()),
                 blockedPrefixKeywords = json.optJSONArray("blocked_prefix_keywords")
                     .toUniqueStringList(ChatFilterConfig.DefaultBlockedPrefixKeywords),
-                blockedRegex = json.optJSONArray("blocked_regex").toUniqueStringList(emptyList()),
+                blockedRegex = json.optJSONArray("blocked_regex").toUniqueStringList(emptyList(), ignoreCase = false),
                 showAvatars = json.optBoolean("show_avatars", true),
                 sendOnEnter = json.optBoolean("send_on_enter", true),
                 swipeQuote = when (json.optString("swipe_quote", "off").lowercase()) {
@@ -314,14 +314,14 @@ data class NotificationPrefs(
     }
 }
 
-private fun JSONArray?.toUniqueStringList(default: List<String>): List<String> {
+private fun JSONArray?.toUniqueStringList(default: List<String>, ignoreCase: Boolean = true): List<String> {
     if (this == null) {
         return default
     }
     val output = mutableListOf<String>()
     for (index in 0 until length()) {
         val text = optString(index).trim()
-        if (text.isNotBlank() && output.none { it.equals(text, ignoreCase = true) }) {
+        if (text.isNotBlank() && output.none { it.equals(text, ignoreCase = ignoreCase) }) {
             output += text
         }
     }
