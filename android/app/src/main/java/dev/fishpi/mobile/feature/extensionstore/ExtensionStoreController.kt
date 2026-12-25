@@ -8,6 +8,7 @@ import dev.fishpi.mobile.data.ExtensionStoreSession
 import dev.fishpi.mobile.data.ExtensionStoreUploadRequest
 import dev.fishpi.mobile.data.account.AccountFailure
 import dev.fishpi.mobile.data.extensionStoreAccessToken
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -28,6 +30,8 @@ import kotlinx.coroutines.withContext
 
 internal class ExtensionStoreController(
     private val owner: Long,
+    saveTheme: (String, Long, String) -> Result<String>,
+    themeInstalled: (String, Long) -> Boolean,
     private val client: ExtensionStoreClient = ExtensionStoreClient.shared,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : UiController<ExtensionStoreState, ExtensionStoreAction> {
@@ -37,6 +41,10 @@ internal class ExtensionStoreController(
     private val _effects = MutableSharedFlow<ExtensionStoreEffect>(extraBufferCapacity = 16)
     val effects: SharedFlow<ExtensionStoreEffect> = _effects.asSharedFlow()
 
+    private val installer = StoreInstaller(owner, client, saveTheme, themeInstalled)
+    private val details = StoreDetails(_state, scope, client, ::authenticate, ::inspectInstallations)
+    private var inspectionJob: Job? = null
+    private var detailDownload: Job? = null
     private var initialized = false
     private val authMutex = Mutex()
     private var searchJob: Job? = null
@@ -54,7 +62,7 @@ internal class ExtensionStoreController(
             ExtensionStoreAction.LoadMore -> loadStore(reset = false)
             is ExtensionStoreAction.ChangeFilter -> {
                 _state.update { it.copy(selectedFilter = action.filter) }
-                loadStore(reset = true)
+                if (!_state.value.isAuthenticating || _state.value.session != null) loadStore(reset = true)
             }
             is ExtensionStoreAction.ChangeQuery -> {
                 _state.update { it.copy(query = action.query) }
@@ -65,6 +73,25 @@ internal class ExtensionStoreController(
                 }
             }
             is ExtensionStoreAction.Purchase -> purchaseItem(action.item)
+            is ExtensionStoreAction.Install -> acquire(action.item, install = true)
+            ExtensionStoreAction.PreviewSource -> _state.value.detail?.item?.let { acquire(it, install = false) }
+            is ExtensionStoreAction.OpenDetail -> {
+                detailDownload?.cancel()
+                details.open(action.item)
+            }
+            ExtensionStoreAction.CloseDetail -> {
+                detailDownload?.cancel()
+                details.close()
+            }
+            is ExtensionStoreAction.SelectVersion -> {
+                detailDownload?.cancel()
+                details.select(action.id)
+            }
+            ExtensionStoreAction.RetryDetail -> details.loadDetail()
+            ExtensionStoreAction.RetryVersions -> details.loadVersions()
+            ExtensionStoreAction.LoadComments -> details.loadComments()
+            is ExtensionStoreAction.EditComment -> details.editComment(action.text)
+            ExtensionStoreAction.PostComment -> details.postComment()
             is ExtensionStoreAction.Upload -> uploadItem(action.request)
             ExtensionStoreAction.LoadDrafts -> loadDrafts(reset = true)
             ExtensionStoreAction.LoadMoreDrafts -> loadDrafts(reset = false)
@@ -88,13 +115,19 @@ internal class ExtensionStoreController(
         }
     }
 
-    private suspend fun authenticate(): ExtensionStoreSession? = authMutex.withLock {
+    private suspend fun authenticate(expired: ExtensionStoreSession? = null): ExtensionStoreSession? = authMutex.withLock {
+        if (expired != null && _state.value.session !== expired) return@withLock _state.value.session
         _state.update { it.copy(isAuthenticating = true, authError = null) }
-        val result = withContext(Dispatchers.IO) {
-            runCatching {
-                val token = extensionStoreAccessToken(owner)
-                client.exchangeToken(token)
+        val result = try {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val token = extensionStoreAccessToken(owner)
+                    client.exchangeToken(token)
+                }
             }
+        } catch (cancelled: CancellationException) {
+            _state.update { it.copy(isAuthenticating = false) }
+            throw cancelled
         }
         result.fold(
             onSuccess = { session ->
@@ -120,7 +153,7 @@ internal class ExtensionStoreController(
             block(session.accessToken)
         } catch (error: ExtensionStoreHttpException) {
             if (error.status != 401) throw error
-            val renewed = authenticate() ?: throw error
+            val renewed = authenticate(session) ?: throw error
             block(renewed.accessToken)
         }
     }
@@ -156,14 +189,15 @@ internal class ExtensionStoreController(
                     }
                     val purchasesTask = if (reset) {
                         async {
-                            val session = activeSession ?: return@async emptyList<ExtensionStoreItem>()
-                            runCatching { client.getMyPurchases(session.accessToken) }
-                                .getOrElse { error ->
-                                    if (error is ExtensionStoreHttpException && error.status == 401) {
-                                        withContext(Dispatchers.IO) { authenticate() }
-                                    }
-                                    emptyList()
-                                }
+                            if (activeSession == null) return@async snapshot.purchasedItems
+                            try {
+                                withAuth { client.getMyPurchases(it) }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                emitEffect(ExtensionStoreEffect.ShowError("读取已购项目失败，请刷新重试：${error.message ?: "未知错误"}"))
+                                snapshot.purchasedItems
+                            }
                         }
                     } else {
                         null
@@ -186,9 +220,10 @@ internal class ExtensionStoreController(
                                 isEmpty = merged.isEmpty(),
                                 hasMore = page.items.isNotEmpty() && merged.size < page.total,
                             ),
-                            purchasedItems = purchases,
+                            purchasedItems = if (snapshot.purchasedItems !== it.purchasedItems) it.purchasedItems else purchases,
                         )
                     }
+                    inspectInstallations()
                 }
             }.onFailure { throwable ->
                 if (requestId == loadRequestId) {
@@ -217,16 +252,74 @@ internal class ExtensionStoreController(
         }
     }
 
+    private fun inspectInstallations() {
+        inspectionJob?.cancel()
+        val snapshot = _state.value
+        val items = (listOfNotNull(snapshot.detail?.item) + snapshot.items + snapshot.purchasedItems).distinctBy { it.id }
+        inspectionJob = scope.launch {
+            try {
+                val installations = installer.inspect(items, snapshot.detail)
+                _state.update { it.copy(installations = installations) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ensureActive()
+                emitEffect(ExtensionStoreEffect.ShowError("读取安装状态失败：${error.message ?: "请刷新重试"}"))
+            }
+        }
+    }
+
+    private fun acquire(item: ExtensionStoreItem, install: Boolean) {
+        val snapshot = _state.value
+        if (snapshot.busyId != null || !snapshot.owns(item)) return
+        val fromDetail = snapshot.detail != null
+        if (fromDetail && snapshot.detail.item != item) return
+        _state.update { it.copy(acquiringId = item.id, detail = it.detail?.copy(result = "")) }
+        val job = scope.launch {
+            try {
+                val code = installer.download(item)
+                ensureActive()
+                if (fromDetail) _state.update { it.copy(detail = it.detail?.copy(source = code)) }
+                if (install) {
+                    val message = installer.install(item, code)
+                    if (fromDetail) _state.update { it.copy(detail = it.detail?.copy(result = message)) }
+                    else emitEffect(ExtensionStoreEffect.InstallationFinished(message, failed = false))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ensureActive()
+                val message = "操作失败：${error.message ?: "请求失败"}"
+                if (fromDetail) _state.update { it.copy(detail = it.detail?.copy(result = message)) }
+                else emitEffect(ExtensionStoreEffect.InstallationFinished(message, failed = true))
+            } finally {
+                _state.update { it.copy(acquiringId = null) }
+                inspectInstallations()
+            }
+        }
+        if (fromDetail) detailDownload = job
+    }
+
     private fun purchaseItem(item: ExtensionStoreItem) {
-        if (_state.value.purchasingId != null) return
+        if (_state.value.busyId != null || _state.value.owns(item)) return
+        if (item.price.trim().toIntOrNull()?.let { it >= 0 } != true) {
+            emitEffect(ExtensionStoreEffect.ShowError("项目标价未知，无法购买"))
+            return
+        }
         scope.launch {
             _state.update { it.copy(purchasingId = item.id) }
             val purchased = runCatching {
                 withContext(Dispatchers.IO) {
-                    val purchasedItem = withAuth { token -> client.purchaseItem(token, item.id) }
+                    val session = authenticateIfNeeded() ?: error(_state.value.authError ?: "集市登录失败")
+                    val purchasedItem = try {
+                        client.purchaseItem(session.accessToken, item.id)
+                    } catch (error: ExtensionStoreHttpException) {
+                        if (error.status == 401) authenticate(session)
+                        throw error
+                    }
                     val purchases = runCatching {
                         withAuth { token -> client.getMyPurchases(token) }
-                    }.getOrDefault(emptyList())
+                    }.getOrDefault(_state.value.purchasedItems)
                     purchasedItem to purchases
                 }
             }
@@ -243,6 +336,7 @@ internal class ExtensionStoreController(
                     purchasingId = null,
                 )
             }
+            inspectInstallations()
             emitEffect(ExtensionStoreEffect.ShowMessage("${item.displayName()} 已购买"))
         }
     }

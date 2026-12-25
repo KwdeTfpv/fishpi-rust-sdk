@@ -16,6 +16,9 @@ internal data class ExtensionStoreState(
     val list: ListLoadState = ListLoadState(isEmpty = true),
     val purchasedItems: List<ExtensionStoreItem> = emptyList(),
     val purchasingId: Long? = null,
+    val acquiringId: Long? = null,
+    val installations: Map<Long, StoreInstallation> = emptyMap(),
+    val detail: StoreDetail? = null,
     val isUploading: Boolean = false,
     val uploadSuccessCount: Int = 0,
     val drafts: List<ExtensionStoreItem> = emptyList(),
@@ -24,4 +27,10 @@ internal data class ExtensionStoreState(
     val openingDraftId: Long? = null,
     val editingDraft: ExtensionStoreItem? = null,
     val deletingDraftId: Long? = null,
-)
+) {
+    val busyId get() = acquiringId ?: purchasingId
+
+    fun owns(item: ExtensionStoreItem): Boolean = item.isPurchased || purchasedItems.any {
+        it.id == item.id || it.id == item.upgradeFromId
+    }
+}

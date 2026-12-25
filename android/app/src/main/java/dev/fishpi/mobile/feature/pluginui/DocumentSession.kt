@@ -1,6 +1,5 @@
-package dev.fishpi.mobile.domain.plugins
+package dev.fishpi.mobile.feature.pluginui
 
-import dev.fishpi.mobile.feature.pluginui.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow

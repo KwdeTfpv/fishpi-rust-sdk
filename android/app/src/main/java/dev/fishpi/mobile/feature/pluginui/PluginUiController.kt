@@ -1,7 +1,6 @@
 package dev.fishpi.mobile.feature.pluginui
 
 import dev.fishpi.mobile.core.ui.UiController
-import dev.fishpi.mobile.domain.plugins.DocumentSession
 import org.json.JSONObject
 
 class PluginUiController private constructor() : UiController<PluginUiState, PluginUiAction> {

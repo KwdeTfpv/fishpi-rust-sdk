@@ -17,59 +17,49 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.fishpi.mobile.*
-import dev.fishpi.mobile.compat.routes.LegacyRouteBindings
-import dev.fishpi.mobile.data.*
+import dev.fishpi.mobile.feature.extensionstore.ExtensionStoreAction as Action
 import dev.fishpi.mobile.feature.extensionstore.ExtensionStoreState
-import dev.fishpi.mobile.plugin.*
+import dev.fishpi.mobile.feature.extensionstore.StoreDetail
+import dev.fishpi.mobile.feature.extensionstore.isTheme
+import dev.fishpi.mobile.feature.extensionstore.themeKey
+import dev.fishpi.mobile.parseCustomFishPiTheme
 import dev.fishpi.mobile.ui.kit.*
 import dev.fishpi.mobile.ui.market.MarketConfirm
 import dev.fishpi.mobile.ui.preferences.PrefSection
-import kotlinx.coroutines.*
 
 @Composable
-internal fun MarketDetail(bindings: LegacyRouteBindings, seed: ExtensionStoreItem, state: ExtensionStoreState, buy: (ExtensionStoreItem) -> Unit, back: () -> Unit) {
-    val api = ExtensionStoreClient.shared; val token = state.session?.accessToken
-    var selected by rememberSaveable { mutableLongStateOf(seed.id) }; var tab by rememberSaveable { mutableStateOf("详情") }
+internal fun MarketDetail(
+    detail: StoreDetail,
+    state: ExtensionStoreState,
+    send: (Action) -> Unit,
+    activeTheme: String,
+    applyTheme: (String) -> Unit,
+    back: () -> Unit,
+) {
+    var tab by rememberSaveable { mutableStateOf("详情") }
     val tabs = listOf("详情", "预览", "版本", "评论")
-    var versions by remember { mutableStateOf(emptyList<ExtensionStoreItem>()) }; var versionError by remember { mutableStateOf("") }; var versionRetry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(token,versionRetry) {
-        versionError = ""
-        try { versions = withContext(Dispatchers.IO) { api.getItemVersions(seed.id,token) } }
-        catch (e: CancellationException) { throw e } catch (e: Exception) { versionError = e.message ?: "版本获取失败" }
-    }
-    key(selected,token) {
-        var item by remember { mutableStateOf<ExtensionStoreItem?>(null) }; var loadError by remember { mutableStateOf("") }; var retry by remember { mutableIntStateOf(0) }
-        var working by remember { mutableStateOf(false) }; var result by remember { mutableStateOf("") }; var raw by remember { mutableStateOf("") }; var installed by remember { mutableStateOf(false) }
-        var confirm by remember { mutableStateOf("") }; val scope = rememberCoroutineScope()
-        LaunchedEffect(retry) {
-            loadError = ""
-            try { item = withContext(Dispatchers.IO) { api.getItem(selected,token) } }
-            catch (e: CancellationException) { throw e } catch (e: Exception) { loadError = e.message ?: "加载详情失败" }
+    val selected = detail.selected
+    key(selected) {
+        var pending by remember { mutableStateOf<Action.ItemAction?>(null) }
+        var applying by remember { mutableStateOf(false) }
+        val d = detail.item
+        val isTheme = d?.isTheme == true
+        val owned = d != null && state.owns(d)
+        val working = state.acquiringId == selected
+        val result = detail.result
+        val source = detail.source
+        val preview = remember(isTheme, source) {
+            if (isTheme && source.isNotBlank()) runCatching { parseCustomFishPiTheme(source) }.getOrNull() else null
         }
-        val d = item; val isTheme = d?.type == ExtensionStoreClient.TypeAppTheme
-        val owned = d != null && (d.isPurchased || state.purchasedItems.any { it.id == d.id })
-        val key = d?.let { "custom:${storeThemeKey(it.identifier,it.id)}" }
-        val source = raw.ifBlank { d?.code.orEmpty() }; val preview = remember(isTheme,source) { if (isTheme && source.isNotBlank()) runCatching { parseCustomFishPiTheme(source) }.getOrNull() else null }
-        val saved = d != null && isTheme && bindings.storeThemeInstalled(d.identifier,d.id)
-        val pluginName = d?.identifier.orEmpty().ifBlank { d?.name.orEmpty() }.ifBlank { "store-plugin-$selected" }
-        LaunchedEffect(d,source) { if (d != null && !isTheme) installed = withContext(Dispatchers.IO) { val manager = PluginManager.get(); source.isNotBlank() && manager.storePluginMatchesSource(bindings.session.handle, pluginName, source) } }
-        val pluginInfo = remember(d?.id, installed) { if (d == null || isTheme) null else runCatching { PluginManager.get().storePluginInfo(bindings.session.handle, pluginName) }.getOrNull() }
-        fun acquire(save: Boolean) {
-            if (d == null || working || !owned) return
-            working = true; result = ""
-            scope.launch {
-                try {
-                    val code = withContext(Dispatchers.IO) { api.downloadItemContent(d).also { require(it.isNotBlank()) { "下载内容为空" } } }; raw = code
-                    if (!save) tab = "预览" else if (isTheme) { bindings.onSaveStoreTheme(d.identifier,d.id,code).getOrThrow(); result = "已加入皮肤库，尚未应用" }
-                    else { PluginManager.get().installStore(bindings.session.handle, pluginName, code); installed = true; result = "已安装并启用" }
-                } catch (e: CancellationException) { throw e } catch (e: Exception) { result = "操作失败：${e.message ?: "请求失败"}" } finally { working = false }
-            }
-        }
+        val local = state.installations[selected]
+        val saved = isTheme && local?.installed == true
+        val installed = local?.matchesSource == true
+        val pluginVersion = local?.version
         KitPageColumn {
             KitTopBar("项目详情",back)
             LazyColumn(contentPadding = PaddingValues(horizontal = Kit.sizes.page, vertical = KitSpacing.md), verticalArrangement = Arrangement.spacedBy(KitSpacing.lg)) {
-                if (loadError.isNotBlank()) item { KitEmpty("详情加载失败",loadError,"重试",{ retry++ }) }
+                if (state.authError != null) item { KitEmpty("集市登录失败", state.authError, "重新登录", { send(Action.RetryAuth) }) }
+                if (detail.loadError.isNotBlank()) item { KitEmpty("详情加载失败", detail.loadError, "重试", { send(Action.RetryDetail) }) }
                 else if (d == null) item { KitEmpty("正在读取详情…") }
                 if (d != null) {
                     item { Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
@@ -83,18 +73,29 @@ internal fun MarketDetail(bindings: LegacyRouteBindings, seed: ExtensionStoreIte
                             if (d.description.isNotBlank()) Text(d.description, style = MaterialTheme.typography.bodyMedium, color = Kit.colors.text, modifier = Modifier.padding(top = KitSpacing.xs))
                         }
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                            if (!owned) KitButton(if (state.purchasingId == d.id) "正在购买…" else "获取 · ${d.priceLabel}", { confirm = "购买" }, Modifier.fillMaxWidth(), enabled = token != null && d.priceLabel != "标价未知" && state.purchasingId == null)
+                            if (!owned) KitButton(if (state.purchasingId == d.id) "正在购买…" else "获取 · ${d.priceLabel}", { pending = Action.Purchase(d) }, Modifier.fillMaxWidth(), enabled = state.session != null && d.priceLabel != "标价未知" && state.busyId == null)
                             else {
                                 Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
                                     KitBadge("已拥有", Kit.colors.link)
                                     if (isTheme) {
                                         if (saved) KitBadge("已加入皮肤库", Kit.colors.success)
-                                    } else if (pluginInfo != null) {
-                                        KitBadge(if (installed) "已安装 v${pluginInfo.version}" else "可更新至 v${d.version}", if (installed) Kit.colors.success else Kit.colors.warm)
+                                    } else if (pluginVersion != null) {
+                                        KitBadge(if (installed) "已安装 v$pluginVersion" else "可更新至 v${d.version}", if (installed) Kit.colors.success else Kit.colors.warm)
                                     }
                                 }
-                                KitButton(if (working) "正在处理…" else if (isTheme) if (saved) "检查并更新藏品" else "下载到皮肤库" else if (installed) "已安装此版本" else if (pluginInfo != null) "更新至 v${d.version}" else "下载并安装插件", { if (isTheme) acquire(true) else confirm = "安装" }, Modifier.fillMaxWidth(), enabled = !working && (isTheme || !installed))
-                                if (saved && key != null) KitButton(if (bindings.themeKey == key) "正在使用此皮肤" else "应用此皮肤", { confirm = "应用" }, Modifier.fillMaxWidth(), enabled = bindings.themeKey != key, prominent = false)
+                                KitButton(
+                                    when {
+                                        working -> "正在处理…"
+                                        isTheme -> if (saved) "检查并更新藏品" else "下载到皮肤库"
+                                        installed -> "已安装此版本"
+                                        pluginVersion != null -> "更新至 v${d.version}"
+                                        else -> "下载并安装插件"
+                                    },
+                                    { if (isTheme) send(Action.Install(d)) else pending = Action.Install(d) },
+                                    Modifier.fillMaxWidth(),
+                                    enabled = state.busyId == null && (isTheme || !installed),
+                                )
+                                if (saved) KitButton(if (activeTheme == d.themeKey) "正在使用此皮肤" else "应用此皮肤", { applying = true }, Modifier.fillMaxWidth(), enabled = activeTheme != d.themeKey && !working, prominent = false)
                             }
                         }
                         if (result.isNotBlank()) Text(
@@ -117,17 +118,17 @@ internal fun MarketDetail(bindings: LegacyRouteBindings, seed: ExtensionStoreIte
                             }
                         }
                         "版本" -> {
-                            if (versionError.isNotBlank()) item { KitEmpty("版本读取失败",versionError,"重试",{ versionRetry++ }) }
+                            if (detail.loadingVersions) item { KitEmpty("正在读取版本…") }
+                            if (detail.versionError.isNotBlank()) item { KitEmpty("版本读取失败", detail.versionError, "重试", { send(Action.RetryVersions) }) }
                             item {
-                                val all = (listOf(seed) + versions).distinctBy { it.id }
                                 PrefSection("版本记录") {
                                     Column(Modifier.fillMaxWidth()) {
-                                        all.forEach { v ->
+                                        detail.versions.forEach { v ->
                                             VersionRow(
                                                 name = v.version.ifBlank { "#${v.id}" },
                                                 price = v.priceLabel,
                                                 current = v.id == selected,
-                                            ) { selected = v.id; tab = "详情" }
+                                            ) { send(Action.SelectVersion(v.id)); tab = "详情" }
                                         }
                                     }
                                 }
@@ -151,18 +152,19 @@ internal fun MarketDetail(bindings: LegacyRouteBindings, seed: ExtensionStoreIte
                                     }
                                 }
                                 if (source.isNotBlank()) PrefSection("源码预览") { SourcePreview(source) }
-                                else if (owned) KitButton("读取项目内容",{ acquire(false) }, Modifier.fillMaxWidth(), enabled = !working)
+                                else if (owned) KitButton("读取项目内容", { send(Action.PreviewSource) }, Modifier.fillMaxWidth(), enabled = state.busyId == null)
                                 else KitEmpty("尚无公开源码预览","获取后可下载查看。")
                             }
                         }
                         "评论" -> item {
-                            PrefSection("项目评论") { MarketComments(selected, token) }
+                            PrefSection("项目评论") { MarketComments(detail, state.session != null, send) }
                         }
                     }
                 }
             }
         }
-        if (confirm.isNotBlank() && d != null) MarketConfirm(when (confirm) { "购买" -> "确认获取项目？"; "安装" -> "安装此脚本？"; else -> "应用此皮肤？" },when (confirm) { "购买" -> "${d.marketTitle} · ${d.priceLabel}。获取不会自动下载或启用。"; "安装" -> "安装后立即启用；可在插件管理中停用。"; else -> "将应用已保存的皮肤，保留当前布局。" },"确认",{ confirm = "" },{ val action = confirm; confirm = ""; when (action) { "购买" -> buy(d); "安装" -> acquire(true); else -> key?.let(bindings.onThemeChange) } })
+        pending?.let { action -> ConfirmStoreAction(action, { pending = null }, { pending = null; send(action) }) }
+        if (applying && d != null && saved) MarketConfirm("应用此皮肤？", "将应用已保存的皮肤，保留当前布局。", "确认", { applying = false }, { applying = false; applyTheme(d.themeKey) })
     }
 }
 
@@ -210,14 +212,12 @@ private fun SourcePreview(raw: String) {
 }
 
 @Composable
-private fun MarketComments(id: Long, token: String?) {
-    val api = ExtensionStoreClient.shared; val scope = rememberCoroutineScope()
-    var rows by remember { mutableStateOf(emptyList<ExtensionStoreComment>()) }; var text by rememberSaveable { mutableStateOf("") }; var loading by remember { mutableStateOf(true) }; var posting by remember { mutableStateOf(false) }; var error by remember { mutableStateOf("") }; var retry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(id,token,retry) { loading = true; error = ""; try { rows = withContext(Dispatchers.IO) { api.getItemComments(id,token) } } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "读取失败" } finally { loading = false } }
+private fun MarketComments(detail: StoreDetail, authenticated: Boolean, send: (Action) -> Unit) {
+    LaunchedEffect(detail.selected) { send(Action.LoadComments) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-        if (loading) KitEmpty("正在读取…") else if (rows.isEmpty() && error.isBlank()) KitEmpty("还没有评论")
-        if (error.isNotBlank()) KitEmpty("评论操作失败",error,"刷新",{ retry++ })
-        rows.forEach { comment ->
+        if (detail.loadingComments) KitEmpty("正在读取…") else if (detail.comments.isEmpty() && detail.commentError.isBlank()) KitEmpty("还没有评论")
+        if (detail.commentError.isNotBlank()) KitEmpty("评论操作失败", detail.commentError, "刷新", { send(Action.LoadComments) })
+        detail.comments.forEach { comment ->
             Column(Modifier.fillMaxWidth().padding(vertical = KitSpacing.sm), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
                     Text(comment.nickname.ifBlank { comment.username }.ifBlank { comment.authorId }, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = Kit.colors.text, modifier = Modifier.weight(1f))
@@ -227,12 +227,12 @@ private fun MarketComments(id: Long, token: String?) {
             }
             KitHairline()
         }
-        KitTextField(value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth(), enabled = !posting, label = "写评论", singleLine = false)
+        KitTextField(value = detail.commentText, onValueChange = { send(Action.EditComment(it)) }, modifier = Modifier.fillMaxWidth(), enabled = !detail.posting, label = "写评论", singleLine = false)
         KitButton(
-            if (posting) "正在发布…" else "发布评论",
-            onClick = { if (token != null && !posting) { posting = true; error = ""; val body = text.trim(); scope.launch { try { val comment = withContext(Dispatchers.IO) { api.postItemComment(token,id,body) }; rows = (listOf(comment) + rows).distinctBy { it.id }; text = "" } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "发布失败" } finally { posting = false } } } },
+            if (detail.posting) "正在发布…" else "发布评论",
+            onClick = { send(Action.PostComment) },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !posting && !loading && token != null && text.isNotBlank(),
+            enabled = !detail.posting && !detail.loadingComments && authenticated && detail.commentText.isNotBlank(),
             prominent = false,
         )
     }
