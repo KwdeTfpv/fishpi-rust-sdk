@@ -55,7 +55,7 @@ internal fun LegacyArticleListHost(session: AppSession, content: @Composable () 
     val controllers = remember(articleScope) {
         LegacyArticleListControllers(
             article = ArticleFeed(session.handle, articleScope, summaries),
-            publish = ArticleWriter(context.applicationContext, session.handle),
+            publish = ArticleWriter(context.applicationContext, session.handle, session.user.userId),
         )
     }
     DisposableEffect(controllers) {
@@ -65,7 +65,7 @@ internal fun LegacyArticleListHost(session: AppSession, content: @Composable () 
         }
     }
     CompositionLocalProvider(LocalLegacyArticleList provides controllers, LocalArticleLinkSummaries provides summaries) {
-        ArticleReadersHost(session, summaries, content)
+        ArticleReadersHost(session, content)
     }
 }
 
@@ -151,7 +151,7 @@ internal fun LegacyArticleList(
             onNotice = onNotice,
             onDrafts = { draftsOpen = true },
             onWrite = {
-                publishController.newForm()
+                publishController.open("")
                 controller.showWriter(true)
             },
             onRefresh = controller::refresh,
@@ -172,7 +172,9 @@ internal fun LegacyArticleList(
                 loading = publishController.loadingDrafts,
                 error = publishController.draftsError,
                 onDismiss = { draftsOpen = false },
-                onRetry = { publishController.listDrafts() },
+                more = publishController.draftsMore,
+                onMore = { publishController.listDrafts(true) },
+                onRetry = publishController::retryDrafts,
                 onOpen = { draftId ->
                     draftsOpen = false
                     controller.showWriter(true)

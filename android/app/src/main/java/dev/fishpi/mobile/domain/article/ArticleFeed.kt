@@ -25,9 +25,8 @@ internal data class ArticleRow(
 
 internal data class ArticleFilter(val key: String, val label: String)
 
-private val baseFilters = listOf(ArticleFilter("recent", "最新"), ArticleFilter("hot", "热门"), ArticleFilter("good", "点赞"), ArticleFilter("reply", "回复"))
-private val recentFilters = baseFilters + ArticleFilter("long", "长篇")
-private val taggedFilters = baseFilters + ArticleFilter("perfect", "优选")
+private val taggedFilters = listOf(ArticleFilter("recent", "最新"), ArticleFilter("hot", "热门"), ArticleFilter("reply", "回复"), ArticleFilter("long", "长篇"))
+private val recentFilters = taggedFilters + ArticleFilter("perfect", "优选")
 
 internal data class ArticleFeedState(
     val rawArticles: List<ArticleRow> = emptyList(),
@@ -135,7 +134,7 @@ internal class ArticleFeed(
         state = current.copy(loading = !append, loadingMore = append, error = null)
         job = scope.launch {
             try {
-                val r = articleRead { ArticlePages.feed(owner, requestKey(current.filter.key, current.appliedTagId), current.appliedTagId, page) }
+                val r = articleRead { ArticlePages.feed(owner, current.filter.key, current.appliedTagId, page) }
                 val rows = r.rows().map { it.toRow() }.filter { it.id.isNotBlank() }
                 state = state.copy(
                     rawArticles = ((if (append) current.rawArticles else emptyList()) + rows).distinctBy { it.id },
@@ -151,12 +150,6 @@ internal class ArticleFeed(
                 state = state.copy(loading = false, loadingMore = false, error = e.articleError())
             }
         }
-    }
-
-    private fun requestKey(key: String, tag: String): String = when (key) {
-        "good" -> "hot"
-        "perfect" -> if (tag.isBlank()) "perfect" else "hot"
-        else -> key
     }
 
     private fun org.json.JSONObject.toRow(): ArticleRow {

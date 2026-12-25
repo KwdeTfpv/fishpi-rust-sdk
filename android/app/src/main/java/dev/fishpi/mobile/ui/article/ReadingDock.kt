@@ -35,11 +35,20 @@ import dev.fishpi.mobile.ui.kit.*
 import dev.fishpi.mobile.compat.content.DraftAttachments
 
 @Composable
-internal fun ArticleAttachments(media: ArticleMedia, enabled: Boolean) {
-    if (media.attachments.items.isEmpty()) return
-    DraftAttachments(media.attachments.items, onRetry = { index ->
-        if (enabled) media.attachments.items.firstOrNull { it.index == index }?.let { media.retry(it.uploadId) }
-    }, onRemove = { if (enabled) media.remove(it) })
+internal fun ArticleAttachments(
+    media: ArticleMedia,
+    enabled: () -> Boolean,
+    onRemove: (Int) -> Unit = media::remove,
+    onRetried: () -> Unit = {},
+) {
+    val items = media.attachments.items
+    if (items.isEmpty()) return
+    DraftAttachments(items, onRetry = { index ->
+        if (enabled()) items.firstOrNull { it.index == index }?.let {
+            media.retry(it.uploadId)
+            onRetried()
+        }
+    }, onRemove = { if (enabled()) onRemove(it) })
 }
 
 @Composable
@@ -71,7 +80,7 @@ internal fun ReadingDock(reader: ArticleReader, detail: ReadingArticle, focus: F
     Column(Modifier.fillMaxWidth().background(c.surface)) {
         KitHairline()
         Column(Modifier.fillMaxWidth().padding(horizontal = KitSpacing.sm, vertical = KitSpacing.xs)) {
-            ArticleAttachments(reader.draft, !reader.busy)
+            ArticleAttachments(reader.draft, { !reader.busy })
             reader.reply?.let {
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.accent.copy(alpha = 0.08f)).padding(start = KitSpacing.md, end = KitSpacing.xs),

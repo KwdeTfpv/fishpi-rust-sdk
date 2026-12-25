@@ -12,6 +12,7 @@ internal object ArticlePages {
     external fun vote(owner: Long, id: String, comment: Boolean, direction: Int, key: String): String
     external fun collection(owner: Long, id: String, wanted: Boolean, key: String): String
     external fun subscription(owner: Long, id: String, wanted: Boolean, key: String): String
+    external fun thanksQuote(owner: Long, id: String, comment: Boolean): String
     external fun confirmThanks(owner: Long, id: String, comment: Boolean, key: String): String
     external fun confirmReward(owner: Long, id: String, key: String): String
     external fun postComment(owner: Long, id: String, parent: String, anchor:String, anonymous:Boolean, privateBody:Boolean, body: String, key: String): String

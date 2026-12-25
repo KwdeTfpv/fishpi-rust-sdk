@@ -16,7 +16,6 @@ internal enum class MarkdownMediaType {
 internal val MarkdownImageRegex = Regex("!\\[[^\\]]*]\\(([^)]*)\\)")
 internal val MarkdownVideoRegex = Regex("""\[(?:视频|video)]\(([^)\s]+)(?:\s+["'][^)]*["'])?\)""", RegexOption.IGNORE_CASE)
 internal val HtmlImageSrcRegex = Regex("<img\\b[^>]*\\bsrc\\s*=\\s*(['\"])(.*?)\\1[^>]*>", RegexOption.IGNORE_CASE)
-internal val HtmlImageTagRegex = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE)
 internal val MarkdownLinkRegex = Regex("""!?\[[^\]]*]\(([^)]*)\)""")
 internal val HtmlAnchorHrefRegex = Regex(
     """<a\b[^>]*\bhref\s*=\s*(['"])(.*?)\1[^>]*>.*?</a>""",
@@ -54,9 +53,6 @@ internal fun String.normalizeWebUrl(): String {
         else -> trimmed
     }
 }
-
-internal fun String.isAbsoluteWebUrl(): Boolean =
-    startsWith("http://") || startsWith("https://") || startsWith("//")
 
 internal fun String.trimUrlPunctuation(): String =
     trimEnd('.', ',', ';', ')', ']', '}', '!', '?', '"', '\'')

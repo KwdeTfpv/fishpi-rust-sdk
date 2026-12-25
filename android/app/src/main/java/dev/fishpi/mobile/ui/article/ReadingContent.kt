@@ -35,15 +35,14 @@ import dev.fishpi.mobile.utils.MarkdownImageRegex
 import dev.fishpi.mobile.utils.articleContentTokens
 import dev.fishpi.mobile.utils.cleanMarkdownUrl
 import dev.fishpi.mobile.utils.serverEmojiImages
-import dev.fishpi.mobile.compat.content.safeWebSource
+import dev.fishpi.mobile.compat.content.safeMarkdownUrl
 
 internal fun ReadingComment.label() = author.ifBlank { displayName.ifBlank { userName.ifBlank { "匿名用户" } } }
-internal fun publicUrl(raw: String) = safeWebSource(raw.cleanMarkdownUrl().removeSurrounding("<", ">"))
 
 @Composable
 internal fun ArticleAvatar(url: String, name: String, compact: Boolean = false) {
     val size = if (compact) KitSpacing.touch - KitSpacing.md else KitSpacing.touch - KitSpacing.sm
-    val model = publicUrl(url)
+    val model = safeMarkdownUrl(url)
     if (model != null) FishPiAsyncImage(model, null, Modifier.size(size), shape = CircleShape)
     else Box(Modifier.size(size).background(Kit.colors.raised, CircleShape), contentAlignment = Alignment.Center) { Text(name.take(1), color = Kit.colors.onRaised) }
 }
@@ -61,12 +60,12 @@ internal fun rememberArticleProseContent(source: String, images: List<String>, l
         var index = 0
         val resolved = MarkdownImageRegex.replace(source) { match ->
             val raw = match.groupValues.getOrNull(1).orEmpty()
-            val url = publicUrl(raw.substringBefore(' ').cleanMarkdownUrl()) ?: images.getOrNull(index)?.let(::publicUrl)
+            val url = safeMarkdownUrl(raw.substringBefore(' ').cleanMarkdownUrl()) ?: images.getOrNull(index)?.let(::safeMarkdownUrl)
             index++; if (url == null || raw.isEmpty()) match.value else match.value.replace(raw, url)
         }
         resolved.articleContentTokens(links, images)
     }
-    val gallery = remember(images, tokens) { (images + tokens.filterIsInstance<ArticleContentToken.Image>().map { it.url }).mapNotNull(::publicUrl).distinct() }
+    val gallery = remember(images, tokens) { (images + tokens.filterIsInstance<ArticleContentToken.Image>().map { it.url }).mapNotNull(::safeMarkdownUrl).distinct() }
     return remember(tokens, gallery, emojiImages) { ArticleProseContent(tokens, gallery, emojiImages) }
 }
 
@@ -76,7 +75,7 @@ internal fun ArticleToken(token: ArticleContentToken, gallery: List<String>, onO
     val summaries = LocalArticleLinkSummaries.current
     when (token) {
         is ArticleContentToken.Text -> RichContent(source = token.markdown, onOpenUser = onOpenUser, markdown = true, onOpenLink = onLink, textSize = MaterialTheme.typography.bodyLarge.fontSize, emojiImages = emojiImages)
-        is ArticleContentToken.Image -> publicUrl(token.url)?.let { url ->
+        is ArticleContentToken.Image -> safeMarkdownUrl(token.url)?.let { url ->
             FishPiAsyncImage(
                 FishPiImageUrls.imageThumbnail(url, 720, 520),
                 "查看正文图片",
@@ -84,8 +83,8 @@ internal fun ArticleToken(token: ArticleContentToken, gallery: List<String>, onO
                 retryable = true,
             )
         }
-        is ArticleContentToken.Video -> publicUrl(token.url)?.let { url -> VideoCard(token.label) { media.openVideo(url) } }
-        is ArticleContentToken.LinkPreview -> publicUrl(token.url)?.let { url ->
+        is ArticleContentToken.Video -> safeMarkdownUrl(token.url)?.let { url -> VideoCard(token.label) { media.openVideo(url) } }
+        is ArticleContentToken.LinkPreview -> safeMarkdownUrl(token.url)?.let { url ->
             val article = contentLinkTarget(url) as? ContentLinkTarget.Article
             val summary = article?.let { summaries?.find(it.id) }
             KitLinkPreview(

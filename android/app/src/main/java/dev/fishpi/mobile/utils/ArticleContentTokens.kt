@@ -64,21 +64,6 @@ internal fun String.articleContentTokens(
     return output
 }
 
-internal fun String.unrenderedHtmlImageUrls(): List<String> {
-    if (isBlank()) return emptyList()
-    val blocks = markdownBlocks()
-    val protectedRanges = blocks.structuralRanges()
-    val splittableHtmlRanges = htmlSplittableRanges(blocks)
-    return extractImageTokens()
-        .filter { token -> substring(token.start, token.end).startsWith("<img", ignoreCase = true) }
-        .filterNot { token -> HtmlImageEmojiClassRegex.containsMatchIn(substring(token.start, token.end)) }
-        .filter { token -> token.start in protectedRanges && token.start !in splittableHtmlRanges }
-        .map { token -> token.url.normalizeWebUrl() }
-        .filter(String::isNotBlank)
-        .distinct()
-        .toList()
-}
-
 private fun String.articleImageRangeTokens(
     protectedRanges: List<IntRange>,
     splittableHtmlRanges: List<IntRange>,

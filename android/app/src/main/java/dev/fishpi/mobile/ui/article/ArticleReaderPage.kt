@@ -5,8 +5,8 @@ import dev.fishpi.mobile.ui.kit.KitIcons
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 
-
-
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -36,9 +36,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.fishpi.mobile.FishPiImageUrls
+import dev.fishpi.mobile.compat.content.safeMarkdownUrl
 import dev.fishpi.mobile.domain.article.ArticleInteraction
 import dev.fishpi.mobile.domain.article.ArticleReader
 import dev.fishpi.mobile.domain.article.ReadingArticle
@@ -77,8 +77,8 @@ internal fun ArticleReaderPage(
     var confirm by remember { mutableStateOf<ArticleInteraction?>(null) }
     var target by remember { mutableStateOf<ReadingComment?>(null) }
     val c = Kit.colors
-    val hero = detail?.imageUrls?.firstOrNull()?.let(::publicUrl)
-    val gallery = remember(detail?.imageUrls) { detail?.imageUrls?.mapNotNull(::publicUrl)?.distinct().orEmpty() }
+    val hero = detail?.imageUrls?.firstOrNull()?.let(::safeMarkdownUrl)
+    val gallery = remember(detail?.imageUrls) { detail?.imageUrls?.mapNotNull(::safeMarkdownUrl)?.distinct().orEmpty() }
     val rewardShown = detail != null && (detail.rewardPoint > 0 || detail.rewardedCount > 0 || detail.rewardContent.isNotBlank())
     LaunchedEffect(reader.visible, reader.sent) {
         if (reader.visible && reader.sent > 0) {
@@ -259,23 +259,58 @@ internal fun ArticleReaderPage(
 
             }
             }
+            if (reader.reviewFailed) KitTextAction("无法读取待核对评论，重试", reader::checkPending, enabled = !reader.checking)
+            else reader.review?.let { summary ->
+                val key = reader.reviewKey
+                var show by remember(key) { mutableStateOf(false) }
+                var stop by remember(key) { mutableStateOf(false) }
+                if (stop) KitDialog(onDismissRequest = { stop = false }, title = "已人工核对评论？", confirmLabel = "结束核对",
+                    confirmEnabled = !reader.busy && !reader.checking, onConfirm = { stop = false; reader.stopTracking(key) }) {
+                    Text("将删除本机核对记录，不撤销或确认服务器操作。再次发送可能重复。\n\n$summary", Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = Kit.sizes.page), verticalAlignment = Alignment.CenterVertically) {
+                    Text("评论发送结果未确认", Modifier.weight(1f), color = c.danger)
+                    KitTextAction("结束核对", { stop = true }, enabled = !reader.busy && !reader.checking, compact = true)
+                    KitTextAction("原请求重试", { show = true }, enabled = reader.canAct && !reader.checking, compact = true)
+                }
+                if (show) KitDialog(onDismissRequest = { show = false }, title = "确认按原请求发送？", confirmLabel = "确认重试",
+                    confirmEnabled = reader.canAct && !reader.checking, onConfirm = { show = false; reader.replayComment() }) {
+                    Text("请先核对评论列表。若此前未送达，重试会实际发送以下评论；否则取回原回执。\n\n$summary", Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()))
+                }
+            }
             ReadingDock(reader, detail, focus, onGallery, onCamera, { target = null; confirm = ArticleInteraction.Thank }, { reader.reply = null; focus.requestFocus(); keyboard?.show() }, emojiTray)
         }
     }
     confirm?.let { action ->
+        var retry by remember { mutableIntStateOf(0) }
+        var quote by remember(reader, action, target, retry, reader.visible) { mutableStateOf<ArticleReader.ThanksQuote?>(null) }
+        var failed by remember(reader, action, target, retry, reader.visible) { mutableStateOf(false) }
+        LaunchedEffect(reader, action, target, retry, reader.visible) {
+            if (action == ArticleInteraction.Thank && reader.visible) {
+                try { quote = reader.quote(target) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { failed = true }
+            }
+        }
         KitDialog(
             onDismissRequest = { confirm = null },
             title = if (action == ArticleInteraction.Reward) "确认打赏？" else "确认感谢？",
             confirmLabel = "确认",
-            confirmEnabled = reader.canAct,
-            onConfirm = { reader.act(action, if (action == ArticleInteraction.Thank) target else null); confirm = null; target = null },
+            confirmEnabled = reader.canAct && (action == ArticleInteraction.Reward || reader.canThank(target, quote)),
+            onConfirm = { reader.act(action, if (action == ArticleInteraction.Thank) target else null, quote); confirm = null; target = null },
         ) {
             Text(
                 if (action == ArticleInteraction.Reward) "将支付 ${detail?.rewardPoint} 积分查看隐藏内容。"
-                else "向${target?.label() ?: detail?.author.orEmpty()}表达感谢，按站点规则扣除积分。",
+                else when {
+                    failed -> "无法取得感谢费用，未扣除积分。"
+                    quote == null -> "正在查询感谢费用…"
+                    !reader.canThank(target, quote) -> "当前无法感谢这条内容。费用：${quote?.cost} 积分。"
+                    else -> "可以感谢${target?.label() ?: detail?.author.orEmpty()}的${if (target == null) "帖子" else "评论"}，将扣除 ${quote?.cost} 积分。"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = Kit.colors.muted,
             )
+            if (failed) KitTextAction("重新报价", { retry++ }, compact = true)
         }
     }
 }

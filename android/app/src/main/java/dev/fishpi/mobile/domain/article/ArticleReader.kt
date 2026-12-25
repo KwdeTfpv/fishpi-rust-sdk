@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.fishpi.mobile.data.ArticlePages
 import dev.fishpi.mobile.data.SessionStream
+import dev.fishpi.mobile.data.Submission
+import dev.fishpi.mobile.data.SubmissionJournal
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,7 +26,6 @@ internal class ArticleReader(
     private val owner: Long,
     val id: String,
     private val uid: String,
-    private val summaries: ArticleLinkSummaries,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val stream = object : SessionStream(5, id) {}
@@ -61,7 +63,16 @@ internal class ArticleReader(
         private set
     val commentable: Boolean get() = detail?.commentable == true
     val canAct: Boolean get() = visible && detail != null && !busy && error == null
-    val canWrite: Boolean get() = canAct && commentable && (discussion.anchor != "orphaned" || reply != null)
+    private val journal = SubmissionJournal(context, owner, uid, "comment-${android.net.Uri.encode(id)}")
+    private var pending by mutableStateOf<Submission?>(null)
+    val reviewKey get() = pending?.key
+    var review by mutableStateOf<String?>(null)
+        private set
+    var reviewFailed by mutableStateOf(false)
+        private set
+    var checking by mutableStateOf(false)
+        private set
+    val canWrite: Boolean get() = canAct && !checking && !reviewFailed && review == null && commentable && (discussion.anchor != "orphaned" || reply != null)
     private var page = 0
     private var job: Job? = null
     private var attempt: Pair<String, String>? = null
@@ -88,6 +99,7 @@ internal class ArticleReader(
         stream.stop()
         if (!active) return
         attach()
+        checkPending()
         refresh()
         refreshHeat()
     }
@@ -117,9 +129,8 @@ internal class ArticleReader(
         }
     }
     fun sort() {
-        if (busy) return
-        oldest = !oldest
-        refreshComments()
+        if (busy || loading) return
+        refreshComments(!oldest)
     }
     fun more() {
         if (loading || busy || !hasMore) return
@@ -128,7 +139,7 @@ internal class ArticleReader(
         job = scope.launch {
             try {
                 val r = articleRead { fetchComments(next) }
-                comments = comments + r.rows().map { it.readingComment() }.filter(::isReadable).distinctBy { it.id }
+                comments = (comments + r.rows().map { it.readingComment() }.filter(::isReadable)).distinctBy { it.id }
                 page = next
                 hasMore = r.optBoolean("more")
             } catch (e: CancellationException) {
@@ -136,13 +147,13 @@ internal class ArticleReader(
             } catch (e: Exception) {
                 actionError = e.articleError()
             } finally {
-                loading = false
+                if (coroutineContext[Job]?.isActive == true) loading = false
             }
         }
     }
     fun refresh() {
+        val order = oldest
         job?.cancel()
-        page = 0
         loading = true
         error = null
         actionError = null
@@ -151,10 +162,7 @@ internal class ArticleReader(
                 detail = articleRead { ArticlePages.detail(owner, id) }.readingArticle()
                 refreshHeat()
                 displayed()
-                val r = articleRead { fetchComments(1) }
-                comments = r.rows().map { it.readingComment() }.filter(::isReadable)
-                page = 1
-                hasMore = r.optBoolean("more")
+                replaceComments(order)
                 streamError = null
                 error = null
             } catch (e: CancellationException) {
@@ -162,26 +170,31 @@ internal class ArticleReader(
             } catch (e: Exception) {
                 error = e.articleError()
             } finally {
-                loading = false
+                if (coroutineContext[Job]?.isActive == true) loading = false
             }
         }
     }
-    fun refreshComments() {
+    private suspend fun replaceComments(order: Boolean) {
+        val r = articleRead { fetchComments(1, order) }
+        val rows = r.rows().map { it.readingComment() }.filter(::isReadable).distinctBy { it.id }
+        val more = r.getBoolean("more")
+        comments = rows
+        page = 1
+        oldest = order
+        hasMore = more
+    }
+    private fun refreshComments(order: Boolean) {
         job?.cancel()
-        page = 0
         loading = true
         job = scope.launch {
             try {
-                val r = articleRead { fetchComments(1) }
-                comments = r.rows().map { it.readingComment() }.filter(::isReadable)
-                page = 1
-                hasMore = r.optBoolean("more")
+                replaceComments(order)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 actionError = e.articleError()
             } finally {
-                loading = false
+                if (coroutineContext[Job]?.isActive == true) loading = false
             }
         }
     }
@@ -195,7 +208,20 @@ internal class ArticleReader(
             ""
         }
     }
-    fun act(action: ArticleInteraction, target: ReadingComment? = null) {
+    data class ThanksQuote(val targetId: String, val comment: Boolean, val available: Boolean, val cost: Long)
+    suspend fun quote(target: ReadingComment?): ThanksQuote {
+        val targetId = target?.id ?: id
+        val result = articleRead { ArticlePages.thanksQuote(owner, targetId, target != null) }
+        val cost = result.getLong("cost")
+        require(cost >= 0)
+        return ThanksQuote(targetId, target != null, result.getBoolean("available"), cost)
+    }
+    fun canThank(target: ReadingComment?, quote: ThanksQuote?): Boolean {
+        if (!visible || error != null || quote == null || !quote.available || quote.targetId != (target?.id ?: id) || quote.comment != (target != null)) return false
+        return if (target == null) detail?.let { !it.thanked && !isAuthor(it.uid) } == true
+        else comments.any { it.id == target.id && it.thanked != true && !isAuthor(it.uid) }
+    }
+    fun act(action: ArticleInteraction, target: ReadingComment? = null, quote: ThanksQuote? = null) {
         if (!canAct) return
         if (target != null && comments.none { it.id == target.id }) return
         when (action) {
@@ -222,9 +248,9 @@ internal class ArticleReader(
                 }
             }
             ArticleInteraction.Thank -> {
-                val thanked = target?.thanked ?: detail?.thanked
-                if (thanked == true) return
+                if (!canThank(target, quote)) return
                 write("thank:${target?.id ?: id}:${target != null}") { key ->
+                    if (this.quote(target) != quote || !canThank(target, quote)) return@write "感谢条件或费用已变化，请重新确认"
                     articleRead { ArticlePages.confirmThanks(owner, target?.id ?: id, target != null, key) }
                     ""
                 }
@@ -239,19 +265,73 @@ internal class ArticleReader(
             }
         }
     }
+    fun checkPending() {
+        if (checking || busy) return
+        checking = true
+        scope.launch {
+            try {
+                pending = journal.pending()
+                review = pending?.let { request ->
+                    val record = JSONObject(request.body)
+                    buildString {
+                        appendLine(if (record.getBoolean("anonymous")) "匿名评论" else "署名评论")
+                        if (record.getBoolean("private")) appendLine("仅楼主可见")
+                        if (record.getString("parent").isNotBlank()) appendLine("回复评论：${record.getString("parent")}")
+                        if (record.getString("anchor").isNotBlank()) appendLine("段落：${record.getString("anchor")}")
+                        append(record.getString("body"))
+                    }
+                }
+                reviewFailed = false
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { reviewFailed = true }
+            finally { checking = false }
+        }
+    }
     fun send() {
         if (!canWrite) return
-        val body = try { draft.resolved().trim() } catch (e: Exception) { actionError = e.message; return }
+        val body = try { draft.resolved() } catch (e: Exception) { actionError = e.message; return }
         if (body.isBlank()) return
+        val record = JSONObject().put("body", body).put("parent", reply?.id.orEmpty()).put("anchor", discussion.anchor)
+            .put("anonymous", anonymous).put("private", privateBody)
+        sendComment(Submission(record.toString()), false)
+    }
+    fun stopTracking(key: String?) {
+        val request = pending?.takeIf { it.key == key } ?: return
+        if (busy || checking) return
+        checking = true
+        scope.launch {
+            try {
+                journal.stopTracking(request)
+                pending = null
+                review = null
+                message = "已结束本机核对，未再次发送。"
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { actionError = "未能结束核对，请检查存储或等待提交完成。" }
+            finally { checking = false }
+        }
+    }
+    fun replayComment() {
+        if (canAct && !checking && !reviewFailed) pending?.let { sendComment(it, true) }
+    }
+    private fun sendComment(request: Submission, replay: Boolean) {
         busy = true
         actionError = null
         scope.launch {
             try {
-                val parent = reply?.id ?: ""
-                val key = UUID.randomUUID().toString()
-                articleRead { ArticlePages.postComment(owner, id, parent, discussion.anchor, anonymous, privateBody, body, key) }
-                draft.reset()
-                reply = null
+                val data = JSONObject(request.body)
+                journal.execute(request, replay) {
+                    val receipt = articleRead {
+                        ArticlePages.postComment(owner, id, data.getString("parent"), data.getString("anchor"),
+                            data.getBoolean("anonymous"), data.getBoolean("private"), data.getString("body"), request.key)
+                    }
+                    check(receipt.getString("id").let { it.isNotBlank() && it != "null" })
+                }
+                pending = null
+                review = null
+                if (!replay || runCatching { draft.resolved() }.getOrNull() == data.getString("body")) {
+                    draft.reset()
+                    reply = null
+                }
                 sent += 1
                 message = "评论已发送"
                 refresh()
@@ -259,6 +339,8 @@ internal class ArticleReader(
                 throw e
             } catch (e: Exception) {
                 actionError = e.articleError()
+                busy = false
+                checkPending()
             } finally {
                 busy = false
             }
@@ -271,10 +353,10 @@ internal class ArticleReader(
         stream.stop()
         draft.reset()
     }
-    private fun fetchComments(n: Int): String = if (discussion.anchor.isNotBlank()) {
-        ArticlePages.paragraphComments(owner, id, discussion.anchor, n, oldest)
+    private fun fetchComments(n: Int, order: Boolean = oldest): String = if (discussion.anchor.isNotBlank()) {
+        ArticlePages.paragraphComments(owner, id, discussion.anchor, n, order)
     } else {
-        ArticlePages.comments(owner, id, n, oldest)
+        ArticlePages.comments(owner, id, n, order)
     }
     private fun write(fingerprint: String, action: suspend (String) -> String) {
         if (busy) return

@@ -27,10 +27,11 @@ internal class ArticleMedia(context: Context, key: Long, scope: CoroutineScope) 
         attachments = attachments.syncReferences(value)
     }
 
-    fun add(uri: Uri, video: Boolean, cursor: Int = text.length) {
-        val (next, value, _) = uploads.attach(attachments, text, cursor, uri, video)
+    fun add(uri: Uri, video: Boolean, cursor: Int = text.length): Int {
+        val (next, value, position) = uploads.attach(attachments, text, cursor, uri, video)
         attachments = next
         edit(value)
+        return position
     }
 
     fun retry(id: Long) {

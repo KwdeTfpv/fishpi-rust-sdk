@@ -98,9 +98,9 @@ internal fun JSONObject.readingArticle(): ReadingArticle {
         getString("id"), getString("title"), a.getString("uid"), a.getString("label"), a.getString("name"), a.getString("avatar"),
         articleTime(getLong("createdAt")), getString("tags"), content, images, markdownLinks(content, images), getBoolean("thought"),
         v?.getLong("up") ?: 0, v?.getLong("down") ?: 0, t?.getLong("count") ?: 0, 0, getLong("comments"),
-        optBoolean("collected") ?: false, optBoolean("subscribed") ?: false, t?.optBoolean("selected") ?: false,
+        optBoolean("collected"), optBoolean("subscribed"), t?.optBoolean("selected") ?: false,
         getBoolean("rewarded"), 0, getLong("rewardPoint"), getString("rewardContent"), v?.optInt("value") ?: 0,
-        optBoolean("commentable") ?: false, optInt("statement") ?: 0, q?.getLong("offer"), q?.optBoolean("accepted") ?: false,
+        optBoolean("commentable"), optInt("statement"), q?.getLong("offer"), q?.optBoolean("accepted") ?: false,
         if (isNull("contentHtml")) "" else optString("contentHtml"),
         if (isNull("rewardContentHtml")) "" else optString("rewardContentHtml"),
     )

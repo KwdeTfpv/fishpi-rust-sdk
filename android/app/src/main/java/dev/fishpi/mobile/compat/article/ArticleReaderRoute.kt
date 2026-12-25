@@ -15,11 +15,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import dev.fishpi.mobile.AppSession
 import dev.fishpi.mobile.FishPiNotifier
-import dev.fishpi.mobile.domain.article.ArticleLinkSummaries
 import dev.fishpi.mobile.domain.article.ArticleReader
 import dev.fishpi.mobile.plugin.PluginManager
 import dev.fishpi.mobile.ui.article.ArticleReaderPage
-import dev.fishpi.mobile.ui.article.publicUrl
+import dev.fishpi.mobile.compat.content.safeMarkdownUrl
 import dev.fishpi.mobile.ui.content.ContentLinkPage
 import dev.fishpi.mobile.compat.content.ReportDialog
 import dev.fishpi.mobile.ui.kit.KitSpacing
@@ -27,21 +26,21 @@ import dev.fishpi.mobile.ui.media.rememberChatAttachmentPicker
 import dev.fishpi.mobile.ui.shell.HomeLayout
 import java.util.UUID
 
-private class ReaderOwners(val context: Context, val session: AppSession, val summaries: ArticleLinkSummaries) {
+private class ReaderOwners(val context: Context, val session: AppSession) {
     val routes = LinkedHashMap<String, ArticleReader>(16, .75f, true)
     fun get(route: String, articleId: String): ArticleReader {
         routes[route]?.let { return it }
         while (routes.size >= 12) routes.remove(routes.keys.first())?.close()
-        return ArticleReader(context, session.handle, articleId, session.user.userId, summaries).also { routes[route] = it }
+        return ArticleReader(context, session.handle, articleId, session.user.userId).also { routes[route] = it }
     }
     fun close() { routes.values.forEach { it.close() }; routes.clear() }
 }
 private val LocalOwners = staticCompositionLocalOf<ReaderOwners> { error("缺少文章阅读会话") }
 
 @Composable
-internal fun ArticleReadersHost(session: AppSession, summaries: ArticleLinkSummaries, content: @Composable () -> Unit) {
+internal fun ArticleReadersHost(session: AppSession, content: @Composable () -> Unit) {
     val app = LocalContext.current.applicationContext
-    val owners = remember(summaries) { ReaderOwners(app, session, summaries) }
+    val owners = remember(session.handle, session.user.userId) { ReaderOwners(app, session) }
     DisposableEffect(owners) { onDispose { owners.close() } }
     CompositionLocalProvider(LocalOwners provides owners, content = content)
 }
@@ -63,7 +62,15 @@ internal fun ArticleReaderRoute(session: AppSession, articleId: String, pendingT
     var link by rememberSaveable { mutableStateOf<String?>(null) }
     var reporting by rememberSaveable(articleId) { mutableStateOf(false) }
     var reportComment by rememberSaveable(articleId) { mutableStateOf<String?>(null) }
-    val picker = rememberChatAttachmentPicker(onPicked = { uri, video -> if (reader.commentable && !reader.busy) reader.draft.add(uri, video) }, onError = { reader.actionError = it })
+    val picker = rememberChatAttachmentPicker(
+        draftKey = "comment:$articleId:$route:${reader.reply?.id.orEmpty()}",
+        restoring = !active || (reader.detail == null && reader.error == null),
+        onPicked = { uri, video ->
+            check(reader.canWrite) { "当前无法添加评论附件，请稍后重试" }
+            reader.draft.add(uri, video)
+        },
+        onError = { reader.actionError = it },
+    )
     LaunchedEffect(active, reader.actionError) { if (active) reader.actionError?.let { FishPiNotifier.error(it); reader.actionError = null } }
     LaunchedEffect(active, reader.message) { if (active) reader.message?.let { FishPiNotifier.success(it); reader.message = null } }
     ArticleReaderPage(reader, pendingTitle.orEmpty(), layout, onBack, onOpenUser,
@@ -86,7 +93,7 @@ internal fun ArticleReaderRoute(session: AppSession, articleId: String, pendingT
                 }
             }
         }, emojiTray = { pick -> dev.fishpi.mobile.compat.content.AccountEmojiTray(session.handle, KitSpacing.touch * 5) { emoji ->
-            val url = publicUrl(emoji.url)
+            val url = safeMarkdownUrl(emoji.url)
             if (url != null) pick(" ![${emoji.name.replace("]", "")}]($url) ") else reader.actionError = "无效的表情地址"
         } })
     link?.let { ContentLinkPage(it, onDismiss = { link = null }) }
