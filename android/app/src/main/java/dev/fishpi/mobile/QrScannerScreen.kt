@@ -6,16 +6,9 @@ import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.theme.FishPiType
 import android.Manifest
 import android.content.pm.PackageManager
-import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.core.resolutionselector.ResolutionSelector
-import androidx.camera.core.resolutionselector.ResolutionStrategy
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
+import dev.fishpi.mobile.compat.auth.CameraFrame
+import dev.fishpi.mobile.ui.kit.KitButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -32,16 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
 fun QrScannerScreen(
@@ -49,7 +33,7 @@ fun QrScannerScreen(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
+    var failure by remember { mutableStateOf(false) }
     var hasCameraPerm by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
@@ -77,96 +61,25 @@ fun QrScannerScreen(
         return
     }
 
-    val scanner = remember {
-        BarcodeScanning.getClient(
-            BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-        )
-    }
-    val executor = remember { Executors.newSingleThreadExecutor() }
-    val handled = remember { AtomicBoolean(false) }
-    val disposed = remember { AtomicBoolean(false) }
-
     var zoomRatio by remember { mutableFloatStateOf(1f) }
-    var cameraControl by remember { mutableStateOf<androidx.camera.core.CameraControl?>(null) }
-    var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            disposed.set(true)
-            cameraControl = null
-            cameraProvider?.unbindAll()
-            scanner.close()
-            executor.shutdownNow()
-        }
-    }
-
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Camera
-        AndroidView(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTransformGestures { _, _, zoom, _ ->
-                        zoomRatio = (zoomRatio * zoom).coerceIn(1f, 5f)
-                        cameraControl?.setZoomRatio(zoomRatio)
-                    }
-                },
-            factory = { ctx ->
-                PreviewView(ctx).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }.also { pv ->
-                    val future = ProcessCameraProvider.getInstance(ctx)
-                    future.addListener({
-                        val provider = future.get()
-                        cameraProvider = provider
-                        if (disposed.get()) {
-                            provider.unbindAll()
-                            return@addListener
-                        }
-                        val preview = Preview.Builder().build().also {
-                            it.setSurfaceProvider(pv.surfaceProvider)
-                        }
-                        val resolutionSelector = ResolutionSelector.Builder()
-                            .setResolutionStrategy(
-                                ResolutionStrategy(
-                                    Size(1280, 720),
-                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
-                                ),
-                            )
-                            .build()
-                        val analysis = ImageAnalysis.Builder()
-                            .setResolutionSelector(resolutionSelector)
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build()
-                        analysis.setAnalyzer(executor) { proxy ->
-                            val img = proxy.image
-                            if (img != null && !handled.get() && !disposed.get()) {
-                                val input = InputImage.fromMediaImage(
-                                    img, proxy.imageInfo.rotationDegrees
-                                )
-                                scanner.process(input)
-                                    .addOnSuccessListener { codes ->
-                                        codes.firstOrNull()?.rawValue?.let { value ->
-                                            if (handled.compareAndSet(false, true)) {
-                                                cameraProvider?.unbindAll()
-                                                onResult(value)
-                                            }
-                                        }
-                                    }
-                                    .addOnCompleteListener { proxy.close() }
-                            } else {
-                                proxy.close()
-                            }
-                        }
-                        try {
-                            provider.unbindAll()
-                            val camera = provider.bindToLifecycle(
-                                lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA,
-                                preview, analysis,
-                            )
-                            cameraControl = camera.cameraControl
-                        } catch (_: Exception) {}
-                    }, ContextCompat.getMainExecutor(ctx))
+        if (failure) {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("无法启动相机或识别二维码，请检查相机和权限。", color = Color.White)
+                KitButton("重试相机", { failure = false })
+                KitButton("关闭", onClose, prominent = false)
+            }
+            return@Box
+        }
+        CameraFrame(
+            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                detectTransformGestures { _, _, zoom, _ ->
+                    zoomRatio = (zoomRatio * zoom).coerceIn(1f, 5f)
                 }
             },
+            onRead = onResult,
+            zoom = zoomRatio,
+            onFailure = { failure = true },
         )
 
         // Dim overlay: top + bottom, middle is transparent with border

@@ -133,6 +133,7 @@ pub(super) fn release(handle: i64) {
         observer.abort();
     }
     if removed.is_some() {
+        crate::security::release_owner(handle);
         crate::mobile_scan::release_owner(handle);
         crate::room_messages::release_owner(handle);
         crate::streams::release_owner(handle);

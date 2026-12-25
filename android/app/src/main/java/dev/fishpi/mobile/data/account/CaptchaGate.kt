@@ -74,6 +74,7 @@ internal object CaptchaGate {
         var pending: Pending? = null
         var owner = false
         synchronized(lock) {
+            if (!foreground) return null
             val current = active
             if (current != null && !current.done) {
                 pending = current
@@ -87,19 +88,25 @@ internal object CaptchaGate {
         }
         val waiting = pending ?: return null
         if (owner) {
-            main.post { if (!waiting.done) _request.value = waiting.request }
-            val result = waiting.await()
-            synchronized(lock) { if (active === waiting) active = null }
-            main.post { if (_request.value?.id == waiting.request.id) _request.value = null }
-            return result
+            main.post {
+                synchronized(lock) { if (active === waiting && !waiting.done) _request.value = waiting.request }
+            }
+            try {
+                return waiting.await()
+            } finally {
+                resolve(waiting.request.id, null)
+            }
         }
         return waiting.await()
     }
 
-    fun resolve(proof: String?) {
-        val pending = synchronized(lock) { active } ?: return
-        pending.complete(proof)
-        main.post { if (_request.value?.id == pending.request.id) _request.value = null }
+    fun resolve(id: Long, proof: String?) {
+        synchronized(lock) {
+            val pending = active?.takeIf { it.request.id == id } ?: return
+            active = null
+            pending.complete(proof)
+        }
+        main.post { if (_request.value?.id == id) _request.value = null }
     }
 
     private fun captchaId(): String = synchronized(lock) { cached } ?: DEFAULT_CAPTCHA_ID

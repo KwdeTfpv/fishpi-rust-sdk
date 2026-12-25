@@ -20,7 +20,9 @@ internal data class AccountChoice(val handle: String, val name: String, val avat
 internal fun safeIdentityError(failure: Throwable, fallback: String): String {
     val e = failure as? AccountFailure ?: return fallback
     return when {
-        e.sessionRetained == false -> "本机已结束此会话，服务器的退出结果未确认；可在登录设备中核对。"
+        e.code == "logout_cleanup" -> e.message ?: "已退出，请手动移除本机账号记录。"
+        e.sessionRetained == false -> e.message ?: "本机已结束此会话，服务器的退出结果未确认；可在登录设备中核对。"
+        e.sessionRetained == true -> "未能退出，当前账号仍保留，请稍后重试。"
         e.code == "identity_mismatch" -> "凭据与所选账号不符，请移除本机记录并重新登录。"
         e.kind == "mfa_required" || e.code == "mfa_required" -> "此账号已开启两步验证，请输入动态验证码。"
         e.kind == "expired" -> "此会话已失效，请重新登录。"

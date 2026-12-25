@@ -1,21 +1,6 @@
-use crate::accounts::{NativeError, NativeResult, text};
+use crate::accounts::{NativeError, NativeResult, optional_totp, text};
 use fishpi_sdk::{enrollment::CaptchaProof, security::CurrentProof};
-use jni::{
-    JNIEnv,
-    objects::JString,
-};
 use serde_json::{Value, json};
-
-fn optional_totp(env: &mut JNIEnv, value: &JString) -> NativeResult<Option<String>> {
-    let totp = text(env, value)?;
-    if totp.is_empty() {
-        return Ok(None);
-    }
-    if totp.len() != 6 || !totp.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(NativeError::invalid("动态验证码必须是 6 位数字"));
-    }
-    Ok(Some(totp))
-}
 
 fn parsed_captcha(value: &str) -> NativeResult<Value> {
     serde_json::from_str(value)

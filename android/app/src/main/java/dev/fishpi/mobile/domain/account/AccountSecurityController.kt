@@ -60,6 +60,8 @@ internal data class AccountSecurityState(
     val devicesNotice: String? = null,
     val mfaEnabled: Boolean? = null,
     val mfaLoading: Boolean = false,
+    val mfaChanging: Boolean = false,
+    val mfaNotice: String? = null,
     val mfaError: String? = null,
     val email: EmailChangeState = EmailChangeState(),
     val password: PasswordChangeState = PasswordChangeState(),
@@ -75,8 +77,12 @@ internal class AccountSecurityController(handle: Long) {
     private val model = MutableStateFlow(AccountSecurityState())
     val state = model.asStateFlow()
 
+    private var deviceVersion = 0L
+    private var expiry: kotlinx.coroutines.Job? = null
+
     fun close() {
         life.cancel()
+        leaveMfa()
     }
 
     fun refresh() {
@@ -85,25 +91,39 @@ internal class AccountSecurityController(handle: Long) {
     }
 
     fun loadDevices() {
-        if (model.value.devicesLoading) return
-        model.update { it.copy(devicesLoading = true) }
+        if (model.value.devicesLoading || model.value.revoking != null) return
+        syncDevices(null, null)
+    }
+
+    private fun syncDevices(removed: String?, failure: String?) {
+        val version = ++deviceVersion
+        model.update { it.copy(devicesLoading = true, devicesError = failure, devicesNotice = it.devicesNotice.takeIf { removed != null }) }
         scope.launch {
             try {
                 val devices = security.devices()
-                model.update { it.copy(devices = devices, devicesLoading = false, devicesLoaded = true, devicesError = null) }
+                if (version != deviceVersion) return@launch
+                val conflict = devices.any { it.id == removed }
+                model.update {
+                    it.copy(
+                        devices = devices, devicesLoading = false, devicesLoaded = true,
+                        devicesError = if (conflict) "服务已接受移除，但设备仍在列表中，请刷新核对" else failure,
+                        devicesNotice = if (conflict) null else it.devicesNotice,
+                    )
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (error: AccountFailure) {
-                model.update { it.copy(devicesLoading = false, devicesLoaded = true, devicesError = describe("读取登录设备", error)) }
-            } catch (_: Exception) {
-                model.update { it.copy(devicesLoading = false, devicesLoaded = true, devicesError = "无法读取登录设备，请稍后重试") }
+            } catch (error: Exception) {
+                if (version != deviceVersion) return@launch
+                val detail = if (error is AccountFailure) describe("读取登录设备", error) else "无法读取登录设备"
+                val message = listOfNotNull(failure, "设备列表同步失败：$detail，请刷新核对").joinToString("；")
+                model.update { it.copy(devicesLoading = false, devicesLoaded = true, devicesError = message) }
             }
         }
     }
 
     fun loadMfa() {
-        if (model.value.mfaLoading) return
-        model.update { it.copy(mfaLoading = true) }
+        if (model.value.mfaLoading || model.value.mfaChanging) return
+        model.update { it.copy(mfaLoading = true, mfaEnabled = null, mfaError = null) }
         scope.launch {
             try {
                 val enabled = security.mfaStatus()
@@ -120,7 +140,8 @@ internal class AccountSecurityController(handle: Long) {
 
     fun revokeDevice(id: String) {
         if (model.value.revoking != null) return
-        model.update { it.copy(revoking = id, devicesError = null, devicesNotice = null) }
+        deviceVersion++
+        model.update { it.copy(revoking = id, devicesLoading = false, devicesError = null, devicesNotice = null) }
         scope.launch {
             var failure: String? = null
             try {
@@ -132,22 +153,16 @@ internal class AccountSecurityController(handle: Long) {
             } catch (_: Exception) {
                 failure = "移除结果未确认，请核对下方设备列表"
             }
-            val devices = try {
-                security.devices()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
             model.update {
                 it.copy(
                     revoking = null,
-                    devices = devices ?: it.devices,
+                    devices = if (failure == null) it.devices.filterNot { device -> device.id == id } else it.devices,
                     devicesLoaded = true,
                     devicesError = failure,
                     devicesNotice = if (failure == null) "已移除该设备的登录" else null,
                 )
             }
+            syncDevices(id.takeIf { failure == null }, failure)
         }
     }
 
@@ -263,7 +278,7 @@ internal class AccountSecurityController(handle: Long) {
 
     fun prepareMfa(password: String) {
         val current = model.value.enable
-        if (current.busy || current.enabled) return
+        if (current.busy || current.enabled || current.preparation != null || model.value.mfaEnabled != false) return
         if (password.isEmpty()) {
             model.update { it.copy(enable = it.enable.copy(error = "请输入当前密码")) }
             return
@@ -271,21 +286,39 @@ internal class AccountSecurityController(handle: Long) {
         model.update { it.copy(enable = it.enable.copy(busy = true, error = null, uncertain = false)) }
         scope.launch {
             try {
-                val preparation = security.prepareMfa(password, null)
+                security.beginMfa(current.key)
+                val preparation = security.prepareMfa(current.key, password, null)
+                if (model.value.enable.key != current.key) return@launch
                 model.update { it.copy(enable = it.enable.copy(busy = false, preparation = preparation, error = null)) }
+                expiry = scope.launch {
+                    val limit = android.os.SystemClock.elapsedRealtime() + 600_000L
+                    while (true) {
+                        val left = minOf(preparation.expiresAt - System.currentTimeMillis(), limit - android.os.SystemClock.elapsedRealtime())
+                        if (left <= 0) break
+                        kotlinx.coroutines.delay(minOf(1000L, left))
+                    }
+                    if (model.value.enable.key == current.key) {
+                        security.discardMfa(current.key)
+                        model.update {
+                            it.copy(enable = if (it.mfaChanging) it.enable.copy(preparation = null)
+                            else EnableMfaState(error = "密钥已过期，请重新输入密码获取"))
+                        }
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (error: AccountFailure) {
-                model.update { it.copy(enable = it.enable.copy(busy = false, error = describe("获取验证器密钥", error))) }
-            } catch (_: Exception) {
-                model.update { it.copy(enable = it.enable.copy(busy = false, error = "无法获取验证器密钥，请稍后重试")) }
+            } catch (error: Exception) {
+                security.discardMfa(current.key)
+                if (model.value.enable.key != current.key) return@launch
+                val reason = if (error is AccountFailure) describe("获取验证器密钥", error) else "无法获取验证器密钥，请稍后重试"
+                model.update { it.copy(enable = EnableMfaState(error = reason)) }
             }
         }
     }
 
     fun enableMfa(password: String, code: String) {
         val current = model.value.enable
-        if (current.busy || current.enabled) return
+        if (current.busy || current.enabled || model.value.mfaEnabled != false) return
         val preparation = current.preparation
         val validation = when {
             password.isEmpty() -> "请输入当前密码"
@@ -298,29 +331,18 @@ internal class AccountSecurityController(handle: Long) {
             model.update { it.copy(enable = it.enable.copy(error = validation)) }
             return
         }
-        model.update { it.copy(enable = it.enable.copy(busy = true, error = null)) }
-        scope.launch {
-            try {
-                security.enableMfa(current.key, code, password, null)
-                model.update { it.copy(enable = EnableMfaState(enabled = true), mfaEnabled = true, mfaError = null) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: AccountFailure) {
-                val vague = ambiguous(error)
-                model.update { it.copy(enable = it.enable.copy(busy = false, error = describe("开启两步验证", error) + if (vague) "；结果未确认，可再次确认同一验证码" else "", uncertain = vague)) }
-            } catch (_: Exception) {
-                model.update { it.copy(enable = it.enable.copy(busy = false, error = "开启结果未确认，可再次确认同一验证码", uncertain = true)) }
-            }
-        }
+        changeMfa(true, current.key) { security.enableMfa(current.key, code, password, null) }
     }
 
-    fun resetEnable() {
-        model.update { it.copy(enable = EnableMfaState()) }
+    fun leaveMfa() {
+        expiry?.cancel()
+        security.discardMfa(model.value.enable.key)
+        model.update { it.copy(enable = EnableMfaState(), disable = DisableMfaState()) }
     }
 
     fun disableMfa(password: String, totp: String) {
         val current = model.value.disable
-        if (current.busy || current.disabled) return
+        if (current.busy || current.disabled || model.value.mfaEnabled != true) return
         val validation = when {
             password.isEmpty() -> "请输入当前密码"
             !codePattern.matches(totp) -> "请输入验证器当前显示的 6 位动态验证码"
@@ -330,24 +352,51 @@ internal class AccountSecurityController(handle: Long) {
             model.update { it.copy(disable = it.disable.copy(error = validation)) }
             return
         }
-        model.update { it.copy(disable = it.disable.copy(busy = true, error = null)) }
-        scope.launch {
-            try {
-                security.disableMfa(current.key, password, totp)
-                model.update { it.copy(disable = DisableMfaState(disabled = true), mfaEnabled = false, mfaError = null) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: AccountFailure) {
-                val vague = ambiguous(error)
-                model.update { it.copy(disable = it.disable.copy(busy = false, error = describe("关闭两步验证", error) + if (vague) "；结果未确认，可再次提交同一操作" else "", uncertain = vague)) }
-            } catch (_: Exception) {
-                model.update { it.copy(disable = it.disable.copy(busy = false, error = "关闭结果未确认，可再次提交同一操作", uncertain = true)) }
-            }
-        }
+        changeMfa(false, current.key) { security.disableMfa(current.key, password, totp) }
     }
 
-    fun resetDisable() {
-        model.update { it.copy(disable = DisableMfaState()) }
+    private fun changeMfa(target: Boolean, key: String, submit: suspend () -> Boolean) {
+        model.update {
+            it.copy(
+                mfaEnabled = null, mfaChanging = true, mfaError = null, mfaNotice = null,
+                enable = if (target) it.enable.copy(busy = true, error = null) else EnableMfaState(),
+                disable = if (target) DisableMfaState() else it.disable.copy(busy = true, error = null),
+            )
+        }
+        fun attached() = if (target) model.value.enable.key == key else model.value.disable.key == key
+        scope.launch {
+            try {
+                if (submit() != target) throw AccountFailure("protocol")
+                expiry?.cancel()
+                val present = attached()
+                model.update {
+                    it.copy(
+                        enable = EnableMfaState(enabled = present && target),
+                        disable = DisableMfaState(disabled = present && !target),
+                        mfaEnabled = target, mfaChanging = false,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val action = if (target) "开启两步验证" else "关闭两步验证"
+                val uncertain = error !is AccountFailure || ambiguous(error) || error.status == 408 ||
+                    (error.status ?: 0) >= 500 || error.status == 409 || error.code == "idempotency_conflict"
+                val message = if (uncertain) "${action}回执未确认，请以重新读取的状态为准" else describe(action, error)
+                val present = attached()
+                expiry?.cancel()
+                if (target) security.discardMfa(key)
+                model.update {
+                    it.copy(
+                        mfaChanging = false, mfaEnabled = if (uncertain) null else !target,
+                        mfaNotice = message.takeIf { uncertain || !present },
+                        enable = EnableMfaState(uncertain = present && target && uncertain, error = message.takeIf { present && target }),
+                        disable = DisableMfaState(uncertain = present && !target && uncertain, error = message.takeIf { present && !target }),
+                    )
+                }
+                if (uncertain) loadMfa()
+            }
+        }
     }
 
     private fun validateEmailEntry(email: String, password: String, totp: String): String? = when {
@@ -362,6 +411,7 @@ internal class AccountSecurityController(handle: Long) {
     private fun ambiguous(error: AccountFailure): Boolean = error.kind == "network" || error.kind == "protocol" || error.kind == "internal" || error.kind == "storage"
 
     private fun describe(action: String, error: AccountFailure): String = when {
+        error.code == "preparation_expired" -> "验证器密钥已失效，请重新获取"
         error.code == "insufficient_scope" -> "当前登录缺少「$action」所需的权限，请重新登录后再试"
         error.code == "mfa_required" || error.code == "invalid_mfa_code" -> "动态验证码不正确或已过期，请重新输入"
         error.code == "invalid_credentials" || error.code == "reauthentication_required" -> "当前密码不正确，请重新输入"

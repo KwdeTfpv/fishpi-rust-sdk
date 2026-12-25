@@ -452,7 +452,7 @@ private fun ScanRoute(issuer: Boolean, back: () -> Unit) {
                 }
 
                 ScanPage.Finished -> {
-                    val success = flow.snapshot?.state == ScanState.Consumed
+                    val success = if (issuer) flow.snapshot?.state == ScanState.Consumed else flow.exchanged
                     val tint = if (success) Kit.colors.success else Kit.colors.danger
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(KitSpacing.lg)) {
                         Spacer(Modifier.height(KitSpacing.xl))

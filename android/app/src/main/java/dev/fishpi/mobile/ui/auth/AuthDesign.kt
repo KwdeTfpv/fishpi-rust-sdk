@@ -1,8 +1,5 @@
 package dev.fishpi.mobile.ui.auth
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,36 +16,24 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.fishpi.mobile.R
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.kit.KitPageColumn
@@ -58,7 +43,6 @@ import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitSurface
 import dev.fishpi.mobile.ui.kit.KitTopBar
 import dev.fishpi.mobile.ui.kit.fishPiPanel
-import dev.fishpi.mobile.ui.kit.rememberReducedMotion
 
 @Composable
 internal fun AuthBackdrop(content: @Composable BoxScope.() -> Unit) {
@@ -89,133 +73,26 @@ internal fun AuthScaffold(
     plain: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (plain) {
-        KitSurface(Modifier.fillMaxSize(), color = Kit.pageBackground, contentColor = Kit.colors.onBg) {
-            KitPageColumn {
-                if (title != null) KitTopBar(title, back, brand = brand)
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = Kit.sizes.page)
-                        .padding(top = KitSpacing.lg, bottom = KitSpacing.xl),
-                    verticalArrangement = Arrangement.spacedBy(KitSpacing.lg),
-                    content = content,
-                )
-            }
-        }
-        return
-    }
-    AuthBackdrop {
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
-            if (title != null) KitTopBar(title, back, brand = brand)
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = Kit.sizes.page)
-                    .padding(top = KitSpacing.lg, bottom = KitSpacing.xl),
-                verticalArrangement = Arrangement.spacedBy(KitSpacing.lg),
-                content = content,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun AuthBrandRow(modifier: Modifier = Modifier) {
-    val colors = Kit.colors
-    Row(
-        modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KitSpacing.md),
-    ) {
-        Box(
-            Modifier
-                .size(48.dp)
-                .background(colors.soft, CircleShape)
-                .border(Kit.sizes.border, colors.outline.copy(alpha = 0.50f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(R.drawable.ic_fishpi_logo),
-                contentDescription = null,
-                tint = Color.Unspecified,
-                modifier = Modifier.size(30.dp),
-            )
-        }
-        Text("摸鱼派", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.text)
-    }
-}
-
-@Composable
-internal fun AuthHeroLogo(modifier: Modifier = Modifier) {
-    AuthHeroPlate(modifier) {
-        Icon(
-            painterResource(R.drawable.ic_fishpi_logo),
-            contentDescription = null,
-            tint = Color.Unspecified,
-            modifier = Modifier.size(54.dp),
-        )
-    }
-}
-
-@Composable
-internal fun AuthHeroIcon(icon: ImageVector, modifier: Modifier = Modifier) {
-    AuthHeroPlate(modifier) {
-        Icon(icon, contentDescription = null, tint = Kit.colors.accent, modifier = Modifier.size(46.dp))
-    }
-}
-
-@Composable
-private fun AuthHeroPlate(modifier: Modifier, content: @Composable () -> Unit) {
-    val colors = Kit.colors
-    val reduced = rememberReducedMotion()
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    val appear by animateFloatAsState(
-        targetValue = if (shown || reduced) 1f else 0f,
-        animationSpec = tween(320, easing = FastOutSlowInEasing),
-        label = "auth-hero",
-    )
-    Box(modifier.size(168.dp), contentAlignment = Alignment.Center) {
-        Box(
+    val body: @Composable ColumnScope.() -> Unit = {
+        if (title != null) KitTopBar(title, back, brand = brand)
+        Column(
             Modifier
                 .fillMaxSize()
-                .alpha(appear)
-                .background(Brush.radialGradient(listOf(colors.accent.copy(alpha = 0.20f), Color.Transparent)), CircleShape),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Kit.sizes.page)
+                .padding(top = KitSpacing.lg, bottom = KitSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(KitSpacing.lg),
+            content = content,
         )
-        Box(
-            Modifier
-                .size(126.dp)
-                .alpha(appear)
-                .background(colors.soft.copy(alpha = 0.60f), CircleShape)
-                .border(Kit.sizes.border, colors.outline.copy(alpha = 0.50f), CircleShape),
-        )
-        Box(
-            Modifier
-                .size(92.dp)
-                .graphicsLayer {
-                    scaleX = 0.92f + 0.08f * appear
-                    scaleY = scaleX
-                    alpha = appear
-                }
-                .fishPiPanel(
-                    shape = RoundedCornerShape(KitRadius.card),
-                    containerColor = colors.surface,
-                    borderColor = colors.outlineStrong,
-                    borderWidth = Kit.sizes.border,
-                ),
-            contentAlignment = Alignment.Center,
-        ) { content() }
-        Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = (-54).dp, y = 34.dp)
-                .size(9.dp)
-                .alpha(appear)
-                .background(colors.accent, CircleShape),
-        )
+    }
+    if (plain) {
+        KitSurface(Modifier.fillMaxSize(), color = Kit.pageBackground, contentColor = Kit.colors.onBg) {
+            KitPageColumn(content = body)
+        }
+    } else {
+        AuthBackdrop {
+            Column(Modifier.fillMaxSize().statusBarsPadding().imePadding(), content = body)
+        }
     }
 }
 

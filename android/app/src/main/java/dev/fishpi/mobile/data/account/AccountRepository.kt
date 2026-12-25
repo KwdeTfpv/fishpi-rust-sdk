@@ -147,11 +147,17 @@ internal class AccountRepository private constructor(private val context: Contex
         val before = state.value
         if (before.current?.handle != owner.handle) throw AccountFailure("expired")
         try { accountData(AccountNative.logout(owner.handle)) }
-        catch (e: AccountFailure) {
-            if (e.sessionRetained == false) {
-                state.value = before.copy(current = null)
+        catch (e: Exception) {
+            if ((e as? AccountFailure)?.sessionRetained == false || AccountNative.isEnded(owner.handle)) {
                 AccountNative.release(owner.handle)
-                vault.forgetActive(owner.slotId)
+                val detail = try {
+                    vault.forgetActive(owner.slotId)
+                    "本机会话已结束，远端退出未确认，请在登录设备中核对。"
+                } catch (_: Exception) {
+                    "本机会话已结束，远端退出未确认，且无法清除本机选择，请检查设备存储。"
+                }
+                state.value = before.copy(current = null, endedMessage = detail)
+                throw AccountFailure("logout", sessionRetained = false, detail = detail)
             }
             throw e
         }
@@ -160,11 +166,22 @@ internal class AccountRepository private constructor(private val context: Contex
 
     private fun retire(owner: AppSession) {
         val saved = state.value.saved
-        state.value = Accounts(null, saved)
         AccountNative.release(owner.handle)
-        vault.remove(owner.slotId)
+        try {
+            vault.remove(owner.slotId)
+        } catch (_: Exception) {
+            val message = "已退出，但未能移除本机账号记录，请检查设备存储后手动移除。"
+            state.value = Accounts(null, saved, message)
+            throw AccountFailure("storage", code = "logout_cleanup", detail = message)
+        }
         state.value = Accounts(null, saved.filterNot { it.slotId == owner.slotId })
-        dev.fishpi.mobile.data.HomeFeedReviews.forget(context, owner.user.userId)
+        try {
+            dev.fishpi.mobile.data.HomeFeedReviews.forget(context, owner.user.userId)
+        } catch (_: Exception) {
+            val message = "已退出并移除本机账号，但未能清理本机核对记录，请检查设备存储。"
+            state.value = state.value.copy(endedMessage = message)
+            throw AccountFailure("storage", code = "logout_cleanup", detail = message)
+        }
     }
 
     companion object {

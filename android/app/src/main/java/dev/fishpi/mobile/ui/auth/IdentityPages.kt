@@ -5,7 +5,6 @@ import dev.fishpi.mobile.ui.kit.KitIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -255,4 +254,3 @@ private fun AccountManageRow(row: AccountChoice, remove: (AccountChoice) -> Unit
         }
     }
 }
-

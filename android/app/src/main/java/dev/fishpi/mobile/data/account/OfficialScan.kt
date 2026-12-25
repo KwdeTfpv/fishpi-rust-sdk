@@ -46,6 +46,7 @@ internal class OfficialScan(private val issuer: Long? = null) : AutoCloseable {
     private var exchangeAttempted = false
     private var reviewed: String? = null
     private var disposed = false
+    var exchanged by mutableStateOf(false); private set
     var page by mutableStateOf(ScanPage.Initial); private set
     var snapshot by mutableStateOf<ScanSnapshot?>(null); private set
     var busy by mutableStateOf(false); private set
@@ -105,7 +106,7 @@ internal class OfficialScan(private val issuer: Long? = null) : AutoCloseable {
             status == 403 || status == 401 || e?.kind == "expired" -> "登录会话失效、权限不足，或这台设备还没对上这张码。"
             status == 409 -> "扫码状态冲突，或这张码已被另一台设备使用。"
             status == 422 -> "扫码参数不符合官方协议。"
-            status == 429 -> e?.retryAfter?.let { "请求过于频繁，请在 $it 秒后重试。" } ?: "请求过于频繁，请稍候。"
+            status == 429 -> e.retryAfter?.let { "请求过于频繁，请在 $it 秒后重试。" } ?: "请求过于频繁，请稍候。"
             e?.code == "logout_in_progress" -> "发码账号正在退出。"
             e?.code == "identity_mismatch" -> "返回的账号与本机确认的账号不符。"
             e?.kind == "storage" -> "无法安全保存账号。"
@@ -194,6 +195,7 @@ internal class OfficialScan(private val issuer: Long? = null) : AutoCloseable {
         perform(ScanAction.Exchange) {
             exchangeAttempted = true
             identity.exchangeScan { slot -> ScanNative.exchange(handle.get(), slot) }
+            exchanged = true
             finish("已使用核对过的账号登录此设备。")
         }
     }

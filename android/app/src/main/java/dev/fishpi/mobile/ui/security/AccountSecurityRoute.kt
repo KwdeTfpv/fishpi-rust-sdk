@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,7 +16,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,15 +48,22 @@ import java.util.Date
 internal fun AccountSecurityRoute(handle: Long, onBack: () -> Unit) {
     val controller = remember(handle) { AccountSecurityController(handle) }
     val state by controller.state.collectAsState()
-    var pane by rememberSaveable { mutableStateOf("overview") }
-    var removing by remember { mutableStateOf<SecurityDevice?>(null) }
+    var pane by remember(controller) { mutableStateOf("overview") }
+    var removing by remember(controller) { mutableStateOf<SecurityDevice?>(null) }
     LaunchedEffect(controller) { controller.refresh() }
     DisposableEffect(controller) { onDispose { controller.close() } }
+    fun leaveMfa() {
+        controller.leaveMfa()
+        pane = "overview"
+    }
+    LaunchedEffect(state.enable.uncertain, state.disable.uncertain) {
+        if (state.enable.uncertain || state.disable.uncertain) leaveMfa()
+    }
     when (pane) {
         "email" -> EmailChangePane(controller, state, { pane = "overview" })
         "password" -> PasswordChangePane(controller, state, { pane = "overview" })
-        "enable" -> MfaEnablePane(controller, state, { pane = "overview" })
-        "disable" -> MfaDisablePane(controller, state, { pane = "overview" })
+        "enable" -> MfaEnablePane(controller, state, ::leaveMfa)
+        "disable" -> MfaDisablePane(controller, state, ::leaveMfa)
         else -> {
             SecurityOverview(
                 state = state,
@@ -128,9 +133,10 @@ private fun SecurityOverview(
                     enabled = state.mfaEnabled != null && !state.mfaLoading,
                     showDivider = false,
                 )
-                if (state.mfaEnabled == null && !state.mfaLoading) {
+                if (state.mfaEnabled == null && !state.mfaLoading && !state.mfaChanging) {
                     KitTextAction("重新读取状态", reloadMfa, compact = true)
                 }
+                StatusText(state.mfaNotice, false)
                 StatusText(state.mfaError)
             }
         }
@@ -152,18 +158,18 @@ private fun DeviceSection(state: AccountSecurityState, remove: (SecurityDevice) 
         state.devices.isEmpty() && state.devicesLoaded ->
             KitEmpty("暂无其他登录设备", "网页端或其他设备登录后会显示在这里", "刷新设备列表", reload)
         else -> state.devices.forEachIndexed { index, device ->
-            DeviceRow(device, state.revoking == device.id, { remove(device) }, index < state.devices.lastIndex)
+            DeviceRow(device, state.revoking, { remove(device) }, index < state.devices.lastIndex)
         }
     }
     if (state.devices.isNotEmpty()) {
-        KitTextAction(if (state.devicesLoading) "正在刷新…" else "刷新设备列表", reload, enabled = !state.devicesLoading, compact = true)
+        KitTextAction(if (state.devicesLoading) "正在刷新…" else "刷新设备列表", reload, enabled = !state.devicesLoading && state.revoking == null, compact = true)
         StatusText(state.devicesError)
-        StatusText(state.devicesNotice, false)
     }
+    StatusText(state.devicesNotice, false)
 }
 
 @Composable
-private fun DeviceRow(device: SecurityDevice, revoking: Boolean, remove: () -> Unit, divider: Boolean) {
+private fun DeviceRow(device: SecurityDevice, revoking: String?, remove: () -> Unit, divider: Boolean) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -191,7 +197,7 @@ private fun DeviceRow(device: SecurityDevice, revoking: Boolean, remove: () -> U
             Text(deviceTime(device), style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
         }
         if (!device.current) {
-            KitTextAction(if (revoking) "移除中…" else "移除", remove, enabled = !revoking, compact = true)
+            KitTextAction(if (revoking == device.id) "移除中…" else "移除", remove, enabled = revoking == null, compact = true)
         }
     }
     if (divider) KitHairline(Modifier.padding(start = 50.dp))
@@ -200,6 +206,7 @@ private fun DeviceRow(device: SecurityDevice, revoking: Boolean, remove: () -> U
 private fun mfaDetail(state: AccountSecurityState): String = when {
     state.mfaEnabled == true -> "已开启 · 登录时需要验证器生成的 6 位动态码"
     state.mfaEnabled == false -> "未开启 · 开启后登录需要动态验证码"
+    state.mfaChanging -> "正在提交变更，请稍候…"
     state.mfaLoading -> "正在读取状态…"
     else -> "状态暂时无法读取"
 }

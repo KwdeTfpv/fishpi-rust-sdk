@@ -67,11 +67,13 @@ private sealed class GateState {
 internal fun CaptchaGateHost() {
     val request by CaptchaVerification.request.collectAsState(initial = null)
     val pending = request ?: return
-    CaptchaGateDialog(
-        captchaId = pending.captchaId,
-        onCancel = { CaptchaVerification.resolve(null) },
-        onProof = { CaptchaVerification.resolve(it) },
-    )
+    key(pending.id) {
+        CaptchaGateDialog(
+            captchaId = pending.captchaId,
+            onCancel = { CaptchaVerification.resolve(pending.id, null) },
+            onProof = { CaptchaVerification.resolve(pending.id, it) },
+        )
+    }
 }
 
 @Composable
@@ -119,16 +121,17 @@ private fun CaptchaGateDialog(captchaId: String, onCancel: () -> Unit, onProof: 
                             .clip(RoundedCornerShape(Kit.sizes.field))
                             .background(Kit.colors.soft),
                     ) {
-                        if (valid) {
-                            key(attempt) {
+                        if (valid && state !is GateState.Failed) {
+                            val instance = attempt
+                            key(instance) {
                                 ChallengeBrowser(
                                     Modifier.fillMaxSize(),
                                     captchaId,
-                                    result = onProof,
-                                    fail = { state = GateState.Failed(it) },
-                                    loading = { if (it) state = GateState.Loading },
-                                    ready = { if (state is GateState.Loading) state = GateState.Active },
-                                    closed = { state = GateState.Failed("验证已取消，请重新验证。") },
+                                    result = { if (attempt == instance && state !is GateState.Failed) onProof(it) },
+                                    fail = { if (attempt == instance) state = GateState.Failed(it) },
+                                    loading = { if (attempt == instance && it && state !is GateState.Failed) state = GateState.Loading },
+                                    ready = { if (attempt == instance && state is GateState.Loading) state = GateState.Active },
+                                    closed = { if (attempt == instance) state = GateState.Failed("验证已取消，请重新验证。") },
                                     product = "bind",
                                 )
                             }

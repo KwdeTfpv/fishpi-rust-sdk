@@ -11,7 +11,9 @@ internal object SecurityNative {
     external fun devices(owner: Long): String
     external fun revokeDevice(owner: Long, id: String): String
     external fun mfaStatus(owner: Long): String
-    external fun prepareMfa(owner: Long, password: String, totp: String): String
+    external fun beginMfa(owner: Long, key: String): String
+    external fun discardMfa(owner: Long, key: String): String
+    external fun prepareMfa(owner: Long, key: String, password: String, totp: String): String
     external fun enableMfa(owner: Long, key: String, code: String, password: String, totp: String): String
     external fun disableMfa(owner: Long, key: String, password: String, totp: String): String
 }
@@ -35,8 +37,12 @@ internal class SecurityClient(private val handle: Long) {
         accountData(SecurityNative.mfaStatus(handle)).getBoolean("enabled")
     }
 
-    suspend fun prepareMfa(password: String, totp: String?): MfaPreparation = withContext(Dispatchers.IO) {
-        accountData(SecurityNative.prepareMfa(handle, password, totp.orEmpty())).run {
+    fun beginMfa(key: String) { accountData(SecurityNative.beginMfa(handle, key)) }
+
+    fun discardMfa(key: String) { accountData(SecurityNative.discardMfa(handle, key)) }
+
+    suspend fun prepareMfa(key: String, password: String, totp: String?): MfaPreparation = withContext(Dispatchers.IO) {
+        accountData(SecurityNative.prepareMfa(handle, key, password, totp.orEmpty())).run {
             val expires = getLong("expiresAt").let { if (it in 1..9_999_999_999L) it * 1000 else it }
             MfaPreparation(getString("secret"), getString("otpauthUri"), expires)
         }

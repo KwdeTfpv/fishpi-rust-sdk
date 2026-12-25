@@ -47,8 +47,6 @@ import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitButton
 import dev.fishpi.mobile.ui.kit.KitIconTile
 import dev.fishpi.mobile.ui.kit.KitIcons
-import dev.fishpi.mobile.ui.kit.KitPanel
-import dev.fishpi.mobile.ui.kit.KitSectionHeader
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.preferences.PreferencePage
@@ -203,13 +201,13 @@ internal fun MfaEnablePane(controller: AccountSecurityController, state: Account
                     "两步验证已开启",
                     "之后登录、更换邮箱与修改密码都需要输入验证器生成的 6 位动态码。请妥善保存验证器中的密钥。",
                     "完成",
-                ) { controller.resetEnable(); onBack() }
+                ) { onBack() }
             }
         }
         return
     }
-    var password by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
+    var password by remember(enable.key) { mutableStateOf("") }
+    var code by remember(enable.key) { mutableStateOf("") }
     val context = LocalContext.current
     val preparation = enable.preparation
     PreferencePage("开启两步验证", onBack) {
@@ -252,7 +250,7 @@ internal fun MfaEnablePane(controller: AccountSecurityController, state: Account
                         KitButton("复制密钥", { copySecret(context, preparation.secret) }, Modifier.weight(1f), prominent = false)
                         KitButton("打开验证器", { openAuthenticator(context, preparation.otpauthUri) }, Modifier.weight(1f), prominent = false)
                     }
-                    PreparationExpiry(preparation, controller::resetEnable)
+                    PreparationExpiry(preparation)
                 }
             }
             item {
@@ -281,7 +279,7 @@ internal fun MfaDisablePane(controller: AccountSecurityController, state: Accoun
                     "两步验证已关闭",
                     "之后登录只需账号与密码。建议在方便时重新开启，以保护账号安全。",
                     "完成",
-                ) { controller.resetDisable(); onBack() }
+                ) { onBack() }
             }
         }
         return
@@ -299,20 +297,7 @@ internal fun MfaDisablePane(controller: AccountSecurityController, state: Accoun
                 Field("当前密码", password, { password = it }, !disable.busy, KeyboardType.Password)
                 Field("6 位动态验证码", totp, { totp = it.trim() }, !disable.busy, KeyboardType.NumberPassword)
                 StatusText(disable.error)
-                if (disable.uncertain) {
-                    Text(
-                        "上次提交的结果尚未确认。可以返回后重新打开页面核对状态，或使用同一幂等键重新提交本次关闭。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Kit.colors.muted,
-                    )
-                    KitButton(
-                        if (disable.busy) "正在关闭…" else "重新提交关闭",
-                        { controller.disableMfa(password, totp) },
-                        Modifier.fillMaxWidth(),
-                        !disable.busy && password.isNotEmpty() && totp.length == 6,
-                    )
-                    KitTextAction("返回并核对状态", onBack)
-                } else {
+                if (!disable.uncertain) {
                     KitButton(
                         if (disable.busy) "正在关闭…" else "关闭两步验证",
                         { controller.disableMfa(password, totp) },
@@ -358,7 +343,7 @@ private fun VerificationCountdown(deadline: Long) {
 }
 
 @Composable
-private fun PreparationExpiry(preparation: MfaPreparation, reset: () -> Unit) {
+private fun PreparationExpiry(preparation: MfaPreparation) {
     var now by remember(preparation) { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(preparation) {
         while (System.currentTimeMillis() < preparation.expiresAt) {
@@ -369,7 +354,6 @@ private fun PreparationExpiry(preparation: MfaPreparation, reset: () -> Unit) {
     }
     if (now >= preparation.expiresAt) {
         StatusText("绑定密钥已过期，请重新获取后再绑定")
-        KitTextAction("重新获取密钥", reset, compact = true)
     } else {
         val left = (preparation.expiresAt - now).coerceAtLeast(0)
         Text(
@@ -424,8 +408,3 @@ private fun openAuthenticator(context: Context, uri: String) {
     val started = runCatching { context.startActivity(intent) }.isSuccess
     if (!started) FishPiNotifier.error("没有可用的验证器，请手动输入密钥")
 }
-
-
-
-
-

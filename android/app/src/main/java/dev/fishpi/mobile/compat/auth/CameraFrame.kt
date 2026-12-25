@@ -20,10 +20,28 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 @Composable
-internal fun CameraFrame(modifier: Modifier, onRead: (String) -> Unit, onFailure: () -> Unit) {
+internal fun CameraFrame(
+    modifier: Modifier,
+    onRead: (String) -> Unit,
+    zoom: Float = 1f,
+    onFailure: () -> Unit,
+) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
-    val view = remember(context) { PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
+    val view = remember(context) {
+        try { PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE } }
+        catch (_: Exception) { null }
+    }
+    if (view == null) {
+        LaunchedEffect(Unit) { onFailure() }
+        return
+    }
+    var camera by remember(view, lifecycle) { mutableStateOf<androidx.camera.core.Camera?>(null) }
+    LaunchedEffect(camera, zoom) {
+        val bound = camera ?: return@LaunchedEffect
+        val range = bound.cameraInfo.zoomState.value ?: return@LaunchedEffect
+        bound.cameraControl.setZoomRatio(zoom.coerceIn(range.minZoomRatio, range.maxZoomRatio))
+    }
     val read by rememberUpdatedState(onRead)
     val failed by rememberUpdatedState(onFailure)
     AndroidView(factory = { view }, modifier = modifier)
@@ -31,30 +49,54 @@ internal fun CameraFrame(modifier: Modifier, onRead: (String) -> Unit, onFailure
         val live = AtomicBoolean(true); val used = AtomicBoolean(false)
         val main = ContextCompat.getMainExecutor(context)
         val worker = Executors.newSingleThreadExecutor()
-        val preview = Preview.Builder().build().apply { setSurfaceProvider(view.surfaceProvider) }
-        val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-        val scan = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
-        var provider: ProcessCameraProvider? = null
-        val future = ProcessCameraProvider.getInstance(context)
+        var release: () -> Unit = {}
         fun reject() { if (live.get() && used.compareAndSet(false, true)) failed() }
-        future.addListener({
-            if (live.get()) try {
-                provider = future.get()
-                analysis.setAnalyzer(worker) { frame ->
-                    val image = frame.image
-                    if (image == null || !live.get() || used.get()) frame.close() else try {
-                        scan.process(InputImage.fromMediaImage(image, frame.imageInfo.rotationDegrees))
-                            .addOnSuccessListener(main) { codes ->
-                                val value = codes.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
-                                if (value != null && live.get() && used.compareAndSet(false, true)) read(value)
-                            }.addOnFailureListener(main) { reject() }.addOnCompleteListener { frame.close() }
-                    } catch (_: Exception) { frame.close(); main.execute { reject() } }
-                }
-                provider?.bindToLifecycle(lifecycle, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-            } catch (_: Exception) { reject() }
-        }, main)
+        try {
+            val future = ProcessCameraProvider.getInstance(context)
+            future.addListener({
+                if (!live.get()) return@addListener
+                try {
+                    val provider = future.get()
+                    val preview = Preview.Builder().build().apply { setSurfaceProvider(view.surfaceProvider) }
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+                    val scan = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
+                    release = {
+                        analysis.clearAnalyzer()
+                        try { provider.unbind(preview, analysis) } finally { scan.close() }
+                    }
+                    analysis.setAnalyzer(worker) { frame ->
+                        try {
+                            val image = frame.image
+                            if (image == null || !live.get() || used.get()) frame.close() else {
+                                scan.process(InputImage.fromMediaImage(image, frame.imageInfo.rotationDegrees))
+                                    .addOnCompleteListener(main) { task ->
+                                        frame.close()
+                                        if (!live.get() || !lifecycle.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return@addOnCompleteListener
+                                        if (!task.isSuccessful) reject() else {
+                                            val value = task.result.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
+                                            if (value != null && used.compareAndSet(false, true)) read(value)
+                                        }
+                                    }
+                            }
+                        } catch (_: Exception) { frame.close(); main.execute { reject() } }
+                    }
+                    val bound = provider.bindToLifecycle(lifecycle, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                    camera = bound
+                    val state = bound.cameraInfo.cameraState
+                    val observer = androidx.lifecycle.Observer<androidx.camera.core.CameraState> { current ->
+                        if (current.error != null) reject()
+                    }
+                    val unbind = release
+                    release = { state.removeObserver(observer); unbind() }
+                    state.observe(lifecycle, observer)
+                } catch (_: Exception) { reject() }
+            }, main)
+        } catch (_: Exception) { reject() }
         onDispose {
-            live.set(false); analysis.clearAnalyzer(); provider?.unbind(preview, analysis); scan.close(); worker.shutdown()
+            live.set(false)
+            camera = null
+            try { release() } finally { worker.shutdown() }
         }
     }
 }

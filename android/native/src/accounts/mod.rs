@@ -20,6 +20,17 @@ use jni::{
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub(crate) fn optional_totp(env: &mut JNIEnv, value: &JString) -> NativeResult<Option<String>> {
+    let totp = text(env, value)?;
+    if totp.is_empty() {
+        return Ok(None);
+    }
+    if totp.len() != 6 || !totp.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(NativeError::invalid("动态验证码必须是 6 位数字"));
+    }
+    Ok(Some(totp))
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_fishpi_mobile_data_account_AccountNative_password(
     mut env: JNIEnv,
