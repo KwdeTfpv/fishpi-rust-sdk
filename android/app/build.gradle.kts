@@ -169,35 +169,70 @@ val copyRustArm64 = tasks.register<Copy>("copyRustArm64") {
 
 val checkUiContract = tasks.register("checkUiContract") {
     val sourceRoot = layout.projectDirectory.dir("src/main/java/dev/fishpi/mobile").asFile
-    val featureRoot = sourceRoot.resolve("feature")
-    val rebuildRoots = listOf("article", "auth", "content", "feed", "feedback", "kit", "looks", "market", "me", "nav", "notice", "plugins", "posts", "preferences", "privatechat", "room", "shell", "skins").map { sourceRoot.resolve("ui/$it") }
-    inputs.files(listOf(featureRoot) + rebuildRoots)
+    inputs.dir(sourceRoot)
     doLast {
-        val forbiddenImports = listOf(
-            "dev.fishpi.mobile.data.",
-            "dev.fishpi.mobile.plugin.",
-            "android.content.SharedPreferences",
+        val packageRoot = "dev.fishpi.mobile"
+        val data = "$packageRoot.data"
+        val plugin = "$packageRoot.plugin"
+        val allowed = mapOf(
+            "ui/admin" to setOf("AdminArticle", "AdminBreezemoon", "AdminCapabilities", "AdminComment", "AdminDashboard", "AdminDomain", "AdminIpSummary", "AdminMilestone", "AdminRepeaterEntry", "AdminReport", "AdminReservedWord", "AdminTag"),
+            "ui/bag" to setOf("MemberMedal", "PointBagItem"),
+            "ui/components" to setOf("PointLedgerRow"),
+            "ui/member" to setOf("MemberBenefits", "MemberLevel", "MemberStatus", "MembershipQuote", "MembershipReceipt"),
+            "ui/milestone" to setOf("MilestoneEvent", "MilestoneMedia", "MilestoneSubmission"),
+            "ui/points" to setOf("InvitationQuote", "InvitationReceipt", "InvitationStatusView", "RenameQuote", "RenameReceipt"),
+            "ui/profile" to setOf("MemberPerson"),
+            "ui/security" to setOf("MfaPreparation", "SecurityDevice"),
+            "compat/content" to setOf("AttachmentUpload", "ComposerAttachment", "EmojiGroupView", "EmojiItemView", "ReportReason"),
+            "compat/looks" to setOf("ChatAppearanceSnapshot", "MembershipStatus"),
+            "compat/market" to setOf("ExtensionStoreItem", "ExtensionStoreUploadRequest"),
+            "compat/profile" to setOf("MemberPost", "MoonRow"),
+            "compat/room" to setOf("AtUserCandidate", "ChatFilterConfig", "ChatMediaKind", "ChatOnlineUser", "ChatRoomMessage", "SwipeQuote"),
+            "compat/routes" to setOf("ChatFilterConfig", "HomeWorkSettings", "account.StoredAccount"),
+            "shared/message" to setOf("ChatRoomMessage"),
         )
-        val legacyUi = featureRoot.walkTopDown().filter { it.path.contains("${File.separator}ui${File.separator}") }
-        val rebuildUi = rebuildRoots.asSequence().flatMap { it.walkTopDown() }
-        val violations = (legacyUi + rebuildUi)
-            .filter { it.isFile && it.extension == "kt" }
-            .flatMap { file ->
-                file.readLines().withIndex()
-                    .filter { (_, line) ->
-                        val trimmed = line.trimStart()
-                        trimmed.startsWith("import ") && forbiddenImports.any { trimmed.contains(it) }
-                    }
-                    .map { (index, line) ->
-                        "${file.relativeTo(sourceRoot).path}:${index + 1}: ${line.trim()}"
-                    }
+        val bridges = mapOf(
+            "ui/admin/AdminRoute.kt" to setOf("$data.AdminAccount"),
+            "ui/admin/AdminContent.kt" to setOf("$data.AdminAccount"),
+            "ui/admin/AdminIps.kt" to setOf("$data.AdminAccount"),
+            "ui/bag/BagRoute.kt" to setOf("$data.MemberProfiles"),
+            "ui/profile/RelationsRoute.kt" to setOf("$data.MemberProfiles"),
+            "ui/media/ChatAttachmentPicker.kt" to setOf("$data.AttachmentUploadQueue", "$data.account.AccountRepository"),
+            "compat/article/ArticleReaderRoute.kt" to setOf("$plugin.PluginManager"),
+            "compat/routes/LegacyPrivateChat.kt" to setOf("$plugin.PluginManager"),
+            "compat/content/ReportDialog.kt" to setOf("$data.Reporting", "$data.account.AccountFailure"),
+            "compat/profile/PublicCareer.kt" to setOf("$data.CareerNative", "$data.account.accountData"),
+            "compat/profile/SelfCareer.kt" to setOf("$data.CareerNative", "$data.account.accountData", "$data.account.AccountFailure"),
+            "compat/room/LegacyRoomRoute.kt" to setOf("$plugin.PluginMenuAction", "$plugin.PluginToolbarEntry"),
+            "compat/room/ChatPluginFloatingPanel.kt" to setOf("$plugin.PluginToolbarAction", "$plugin.PluginToolbarEntry"),
+        )
+        val adapters = setOf(
+            "compat/content/LibraryController.kt", "compat/notice/NoticeEnvironment.kt",
+            "compat/preferences/PreferencesRoute.kt", "compat/plugins/PluginLibrary.kt", "compat/plugins/LibrarySetting.kt",
+        )
+        val restricted = Regex("""\b(?:dev\.fishpi\.mobile\.(?:data|plugin)\.|SharedPreferences\b|getSharedPreferences\s*\()""")
+        val importName = Regex("""^\s*import\s+([\w.*]+)(?:\s+as\s+\w+)?\s*;?\s*(?://.*)?$""")
+        val violations = mutableListOf<String>()
+        sourceRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+            val path = file.relativeTo(sourceRoot).invariantSeparatorsPath
+            val folder = path.substringBeforeLast('/', "")
+            val expected = (listOf(packageRoot) + folder.split('/').filter { it.isNotEmpty() }).joinToString(".")
+            val lines = file.readLines()
+            if (lines.firstOrNull { it.trimStart().startsWith("package ") }?.trim() != "package $expected") {
+                violations += "$path: expected package $expected"
             }
-            .toList()
+            if (path in adapters || !(path.startsWith("compat/") || "ui" in folder.split('/'))) return@forEach
+            val models = allowed[folder.split('/').take(2).joinToString("/")].orEmpty()
+            lines.forEachIndexed { index, line ->
+                if (!restricted.containsMatchIn(line) || line.trimStart().startsWith("//")) return@forEachIndexed
+                val name = importName.matchEntire(line)?.groupValues?.get(1)
+                if (name != null && (name in bridges[path].orEmpty() ||
+                        (name.startsWith("$data.") && name.removePrefix("$data.") in models))) return@forEachIndexed
+                violations += "$path:${index + 1}: ${line.trim()}"
+            }
+        }
         if (violations.isNotEmpty()) {
-            throw org.gradle.api.GradleException(
-                "UI must not import data/plugin/SharedPreferences:\n" +
-                    violations.joinToString("\n"),
-            )
+            throw GradleException("Package path or UI data/plugin/preferences boundary violation:\n" + violations.joinToString("\n"))
         }
     }
 }
