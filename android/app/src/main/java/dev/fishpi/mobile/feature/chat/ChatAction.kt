@@ -52,9 +52,10 @@ sealed interface ChatAction {
     data class ChangeRedPacketMessage(val value: String) : ChatAction
     data class ChangeRedPacketReceivers(val value: String) : ChatAction
     data class ChangeRedPacketGesture(val value: Int) : ChatAction
-    data object SendRedPacket : ChatAction
+    data class SendRedPacket(val form: dev.fishpi.mobile.feature.redpacket.RedPacketFormState, val acceptLoss: Boolean) : ChatAction
+    data object RetryPacketCatalog : ChatAction
     data class ClickRedPacket(val message: ChatRoomMessage) : ChatAction
-    data class OpenRedPacket(val message: ChatRoomMessage, val gesture: Int) : ChatAction
+    data class ConfirmGestureClaim(val message: ChatRoomMessage, val gesture: Int, val acceptLoss: Boolean) : ChatAction
     data class ConfirmHeartbeatRisk(val hideWarning: Boolean) : ChatAction
     data object CancelHeartbeatRisk : ChatAction
     data object ClearRedPacketResult : ChatAction

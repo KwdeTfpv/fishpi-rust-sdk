@@ -1,7 +1,8 @@
 package dev.fishpi.mobile.feature.redpacket
 
 sealed interface RedPacketAction {
-    data object SendClicked : RedPacketAction
+    data class ConfirmSend(val form: RedPacketFormState, val acceptLoss: Boolean) : RedPacketAction
+    data object RetryCatalog : RedPacketAction
     data object Dismiss : RedPacketAction
     data class GesturePicked(val value: Int) : RedPacketAction
     data class TypeChanged(val value: String) : RedPacketAction

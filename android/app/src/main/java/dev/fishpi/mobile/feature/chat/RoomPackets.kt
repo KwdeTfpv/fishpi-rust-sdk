@@ -17,14 +17,30 @@ internal class RoomPackets(private val handle: Long, private val userId: String,
     private var viewing: JSONObject? = null
     private var target: ChatRoomMessage? = null
     fun closeDetail() { reading?.cancel(); viewing = null; target = null; state.update { it.copy(redPacketResult = null, redPacketResultSource = null) } }
-    fun loadTypes() { scope.launch {
-        state.update { it.copy(packetTypes = emptyMap(), packetCatalogStatus = "正在读取红包类型…") }
-        try {
-            val c = RoomMessagesNative::packetTypes.read(handle)
-            val types = c.getJSONArray("list").mapObjects { it.getString("id") to it.getString("name") }.filter { it.first in supportedPackets }.toMap()
-            state.update { it.copy(packetTypes = if (c.getBoolean("create")) types else emptyMap(), redPacketType = it.redPacketType.takeIf(types::containsKey) ?: types.keys.firstOrNull().orEmpty(), packetCatalogStatus = if (!c.getBoolean("create") || types.isEmpty()) "当前不支持创建红包" else "") }
-        } catch (e: CancellationException) { throw e } catch (e: Exception) { state.update { it.copy(packetCatalogStatus = e.roomReason()) } }
-    } }
+    private var catalog: Job? = null
+    fun loadTypes() {
+        catalog?.cancel()
+        state.update { it.copy(packetTypes = emptyMap(), packetCatalogLoading = true, packetCatalogStatus = "正在读取红包类型…") }
+        catalog = scope.launch {
+            try {
+                val c = RoomMessagesNative::packetTypes.read(handle)
+                val allowed = c.getBoolean("create")
+                val types = c.getJSONArray("list").mapObjects { it.getString("id") to it.getString("name") }
+                    .filter { allowed && it.first in supportedPackets }.toMap()
+                val status = when {
+                    !allowed -> "当前账号暂不能创建红包"
+                    types.isEmpty() -> "暂无客户端支持的红包类型"
+                    else -> ""
+                }
+                state.update { current ->
+                    val selected = current.redPacketType.takeIf { it in types } ?: types.keys.firstOrNull() ?: current.redPacketType
+                    current.withPacketType(selected).copy(packetTypes = types, packetCatalogLoading = false, packetCatalogStatus = status)
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                state.update { it.copy(packetCatalogLoading = false, packetCatalogStatus = "读取红包类型失败：${e.roomReason()}") }
+            }
+        }
+    }
     fun click(message: ChatRoomMessage) {
         val packet = message.redPacket ?: return
         val claimable = packet.openable && !packet.finished && !packet.needGesture
@@ -54,6 +70,7 @@ internal class RoomPackets(private val handle: Long, private val userId: String,
                 val id = message.redPacket?.oId?.ifBlank { message.oId } ?: message.oId
                 val d = RoomMessagesNative::packetDetail.read(handle,roomBody("id" to id)); check(d.getString("id") == id) { "红包详情编号不匹配" }
                 val historical = d.getBoolean("historical"); val kind = d.getString("type")
+                check(kind == message.redPacket?.type) { "红包类型已变更，请刷新消息后重试" }
                 val mine = d.optJSONObject("mine") ?: claimReceipt
                 val isSender = d.optString("senderId") == userId && userId.isNotBlank()
                 val receivers = d.optJSONArray("recipientIds")
@@ -87,7 +104,7 @@ internal class RoomPackets(private val handle: Long, private val userId: String,
                         packetType = kind,
                         senderId = d.optString("senderId"),
                     )) }
-                if (autoClaim && claimable) claim()
+                if (autoClaim && claimable && kind != RedPacketTypeRockPaperScissors) claim()
             } catch (e: CancellationException) { throw e } catch (e: Exception) { error(e.roomReason()) }
         }
     }
@@ -99,28 +116,32 @@ internal class RoomPackets(private val handle: Long, private val userId: String,
             if (r != null) info(claimText(r)); detail(source,r)
         }
     }
-    private fun claimText(r: JSONObject) = "抢到了 ${r.getLong("amount")} 积分"
-    fun claimGesture(message: ChatRoomMessage, gesture: Int) {
+    private fun claimText(r: JSONObject): String {
+        val amount = r.getLong("amount")
+        return if (amount < 0) "已扣除 ${-amount} 积分" else "抢到了 $amount 积分"
+    }
+    fun claimGesture(message: ChatRoomMessage, gesture: Int, accepted: Boolean) {
+        if (!accepted) return
         val packet = message.redPacket ?: return
         val id = packet.oId.ifBlank { message.oId }
         if (id.isBlank() || !packet.openable || packet.finished || packet.type != RedPacketTypeRockPaperScissors) return
-        if (message.authorId.isNotBlank() && message.authorId == userId) return
+        if (message.authorId.isNotBlank() && message.authorId == userId) { error("不能领取自己发出的猜拳红包"); return }
         if (gesture !in 0..2) return
         if (writes.busy) { error("请先处理未决操作"); return }
-        writes.start("领取红包",RoomMessagesNative::claimPacket,roomBody("id" to id,"type" to packet.type,"gesture" to gesture,"riskAccepted" to true)) { r ->
+        writes.start("领取红包",RoomMessagesNative::claimPacket,roomBody("id" to id,"type" to packet.type,"gesture" to gesture,"riskAccepted" to accepted)) { r ->
             if (r != null) info(claimText(r)); detail(message,r)
         }
     }
-    fun send(accepted: Boolean) {
+    fun send(form: RedPacketFormState, accepted: Boolean) {
         val s = state.value; val kind = s.redPacketType
-        if (s.isSendingRedPacket || kind !in s.packetTypes || writes.busy) return
+        if (s.isSendingRedPacket || writes.busy) { error("请先处理未决操作"); return }
+        if (!s.redPacketComposerOpen || kind !in s.packetTypes || s.toRedPacketFormState() != form) { error("红包信息已变更，请重新确认"); return }
         if (kind in setOf(RedPacketTypeHeartbeat,RedPacketTypeRockPaperScissors) && !accepted) { error("请先确认积分损失风险"); return }
-        val form = s.toRedPacketFormState()
         if (kind == RedPacketTypeSpecify && userId in form.recipientIds()) { error("专属红包只能指定其他用户"); return }
         val v = RedPacketFormValidator.validate(form)
         if (!v.isValid) { state.update { it.copy(redPacketMoneyError = v.moneyError, redPacketCountError = v.countError, redPacketReceiversError = v.receiversError) }; error(v.firstError ?: "红包表单有误"); return }
         state.update { it.copy(isSendingRedPacket = true, redPacketComposerOpen = false) }
-        writes.start("发放红包",RoomMessagesNative::createPacket,roomBody("type" to kind,"message" to form.message,"money" to v.money,"count" to v.count,"gesture" to form.gesture,"recipientIds" to JSONArray(form.recipientIds()),"riskAccepted" to accepted)) { r ->
+        writes.start("发放红包",RoomMessagesNative::createPacket,roomBody("type" to kind,"message" to form.message,"money" to v.money,"count" to v.count,"gesture" to form.gesture.takeIf { kind == RedPacketTypeRockPaperScissors },"recipientIds" to JSONArray(form.recipientIds()).takeIf { kind == RedPacketTypeSpecify },"riskAccepted" to accepted)) { r ->
             state.update {
                 if (r != null) it.copy(isSendingRedPacket = false, redPacketComposerOpen = false, redPacketReceivers = "", redPacketReceiversError = null)
                 else it.copy(isSendingRedPacket = false, redPacketComposerOpen = true)

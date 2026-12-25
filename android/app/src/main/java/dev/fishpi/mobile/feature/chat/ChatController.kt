@@ -13,7 +13,6 @@ import dev.fishpi.mobile.feature.chat.render.ChatRenderModel
 import dev.fishpi.mobile.feature.chat.render.ChatRenderModelReducer
 import dev.fishpi.mobile.feature.redpacket.DefaultRedPacketMessage
 import dev.fishpi.mobile.feature.redpacket.RedPacketFormState
-import dev.fishpi.mobile.feature.redpacket.RedPacketTypeHeartbeat
 import dev.fishpi.mobile.feature.redpacket.RedPacketTypeRockPaperScissors
 import dev.fishpi.mobile.feature.redpacket.defaultRedPacketMessage
 import dev.fishpi.mobile.plugin.PluginManager
@@ -260,9 +259,15 @@ internal class ChatController(
             is ChatAction.ChangeRedPacketMessage -> updateInteraction { it.copy(redPacketMessage = action.value) }
             is ChatAction.ChangeRedPacketReceivers -> updateInteraction { it.copy(redPacketReceivers = action.value, redPacketReceiversError = null) }
             is ChatAction.ChangeRedPacketGesture -> updateInteraction { it.copy(redPacketGesture = action.value) }
-            ChatAction.SendRedPacket -> packets.send(accepted = true)
+            is ChatAction.SendRedPacket -> packets.send(action.form, action.acceptLoss)
+            ChatAction.RetryPacketCatalog -> packets.loadTypes()
             is ChatAction.ClickRedPacket -> packets.click(action.message)
-            is ChatAction.OpenRedPacket -> packets.claimGesture(action.message, action.gesture)
+            is ChatAction.ConfirmGestureClaim -> {
+                val current = rawMessages.value.firstOrNull { it.oId == action.message.oId }
+                if (current == null || current.unavailable || current.redPacket != action.message.redPacket || current.authorId != action.message.authorId) {
+                    setError("红包已变更，请重新确认")
+                } else packets.claimGesture(current, action.gesture, action.acceptLoss)
+            }
             is ChatAction.ConfirmHeartbeatRisk -> packets.confirmHeartbeatRisk(action.hideWarning)
             ChatAction.CancelHeartbeatRisk -> packets.cancelHeartbeatRisk()
             ChatAction.ClearRedPacketResult -> packets.closeDetail()
@@ -1223,18 +1228,7 @@ internal class ChatController(
     }
 
     private fun changeRedPacketType(value: String) {
-        val previousDefault = defaultRedPacketMessage(_legacyInteractionState.value.redPacketType)
-        val nextDefault = defaultRedPacketMessage(value)
-        updateInteraction {
-            it.copy(
-                redPacketType = value,
-                redPacketMoney = if (value == RedPacketTypeRockPaperScissors && (it.redPacketMoney.toIntOrNull() ?: 0) < 256) "256" else it.redPacketMoney,
-                redPacketMessage = if (it.redPacketMessage == previousDefault) nextDefault else it.redPacketMessage,
-                redPacketMoneyError = null,
-                redPacketCountError = null,
-                redPacketReceiversError = null,
-            )
-        }
+        updateInteraction { if (value in it.packetTypes && !it.isSendingRedPacket) it.withPacketType(value) else it }
     }
 
     private fun loadRedPacketBalance() {
@@ -1368,6 +1362,7 @@ internal data class ChatLegacyComposerState(
 internal data class ChatLegacyInteractionState(
     val packetTypes: Map<String, String> = emptyMap(),
     val packetCatalogStatus: String = "",
+    val packetCatalogLoading: Boolean = false,
     val packetRiskPrompt: ChatRoomMessage? = null,
     val redPacketComposerOpen: Boolean = false,
     val redPacketType: String = "random",
@@ -1387,6 +1382,15 @@ internal data class ChatLegacyInteractionState(
     val redPacketResultSource: ChatRoomMessage? = null,
     val attachmentPanelOpen: Boolean = false,
 ) {
+    fun withPacketType(value: String) = if (value == redPacketType) this else copy(
+        redPacketType = value,
+        redPacketMoney = if (value == RedPacketTypeRockPaperScissors && (redPacketMoney.toIntOrNull() ?: 0) < 256) "256" else redPacketMoney,
+        redPacketMessage = if (redPacketMessage == defaultRedPacketMessage(redPacketType)) defaultRedPacketMessage(value) else redPacketMessage,
+        redPacketMoneyError = null,
+        redPacketCountError = null,
+        redPacketReceiversError = null,
+    )
+
     val redPacketCount: String
         get() = redPacketCounts[redPacketType] ?: if (redPacketType == RedPacketTypeRockPaperScissors) "1" else "5"
 

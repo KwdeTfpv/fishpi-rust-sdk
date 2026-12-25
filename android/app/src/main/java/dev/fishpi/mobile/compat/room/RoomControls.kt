@@ -16,16 +16,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.fishpi.mobile.LocalAppSession
 import dev.fishpi.mobile.data.ChatFilterConfig
 import dev.fishpi.mobile.data.ChatOnlineUser
 import dev.fishpi.mobile.data.RoomMessagesNative
+import dev.fishpi.mobile.data.SessionStore
 import dev.fishpi.mobile.data.mapObjects
 import dev.fishpi.mobile.data.read
 import dev.fishpi.mobile.data.roomBody
@@ -125,22 +125,14 @@ private fun RuleEditor(kind: RuleKind, rules: List<String>, close: () -> Unit, s
         }
     }
     KitDialog(onDismissRequest = close, title = kind.title, actions = { KitTextAction("完成", close, compact = true) }) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-            if (rules.isEmpty()) {
-                Text("还没有规则", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(KitSpacing.xs),
-                ) {
-                    rules.forEach { rule -> RuleChip(rule) { save(rules - rule) } }
-                }
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
-                KitTextField(draft, { draft = it; issue = null }, Modifier.weight(1f), placeholder = kind.placeholder, singleLine = true)
-                KitTextAction("添加", { add() }, enabled = draft.isNotBlank(), compact = true)
-            }
-            issue?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Kit.colors.danger) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+            KitTextField(draft, { draft = it; issue = null }, Modifier.weight(1f), placeholder = kind.placeholder, singleLine = true)
+            KitTextAction("添加", { add() }, enabled = draft.isNotBlank(), compact = true)
+        }
+        issue?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Kit.colors.danger) }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
+            if (rules.isEmpty()) item { Text("还没有规则", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted) }
+            items(rules) { rule -> RuleChip(rule) { save(rules - rule) } }
         }
     }
 }
@@ -192,18 +184,34 @@ private fun ChatFilterConfig.withRules(kind: RuleKind, rules: List<String>): Cha
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun RoomPacketForm(form: RedPacketFormState, dispatch: (RedPacketAction) -> Unit) {
-    var confirm by remember { mutableStateOf(false) }
+internal fun RoomPacketForm(form: RedPacketFormState, catalog: Map<String, String>, loading: Boolean, status: String, dispatch: (RedPacketAction) -> Unit) {
+    val session = LocalAppSession.current
+    val userId = session.user.userId
+    val context = LocalContext.current.applicationContext
+    val store = remember(context) { SessionStore(context) }
+    var reminderHidden by remember(store, session.handle, userId) {
+        mutableStateOf(store.gestureSendReminderHidden(userId))
+    }
+    fun setReminderHidden(hidden: Boolean) {
+        store.setGestureSendReminderHidden(userId, hidden)
+        reminderHidden = hidden
+    }
+    var confirm by remember(session.handle, userId, form, catalog) { mutableStateOf(false) }
     val enabled = !form.isSending
-    val types = listOf(RedPacketTypeRandom, RedPacketTypeAverage, RedPacketTypeSpecify, RedPacketTypeHeartbeat, RedPacketTypeRockPaperScissors)
-    val labels = listOf("拼手气", "均分", "专属", "心跳", "猜拳")
-    val typeName = labels[types.indexOf(form.type).coerceAtLeast(0)]
+    val types = catalog.keys.toList()
+    val labels = catalog.values.map { it.removeSuffix("红包").ifBlank { it } }
+    val typeName = catalog[form.type]
     val gesture = form.type == RedPacketTypeRockPaperScissors
+    val risky = gesture || form.type == RedPacketTypeHeartbeat
+    val directSend = gesture && reminderHidden
     val validation = RedPacketFormValidator.validate(form)
-    val amount = form.money.toIntOrNull()?.toLong() ?: 0
+    val unit = validation.money?.toLong() ?: 0L
+    val perShare = form.type == RedPacketTypeSpecify || form.type == RedPacketTypeAverage
+    val multiplier = if (perShare) validation.count?.takeIf { it in 1..100 } ?: 0 else 1
+    val amount = unit * multiplier
     val member = form.membershipActive == true
-    val taxRate = if (gesture) 15 else 3
-    val tax = if (member || !form.membershipKnown) 0L else (amount * taxRate + 99) / 100
+    val taxRate = when { gesture -> 15; form.type == RedPacketTypeSpecify -> 1; else -> 3 }
+    val tax = if (member || !form.membershipKnown) 0L else (unit * taxRate + 99) / 100 * multiplier
     val net = (amount - tax).coerceAtLeast(0)
     val summary = buildString {
         append("发放 $amount 积分")
@@ -216,6 +224,13 @@ internal fun RoomPacketForm(form: RedPacketFormState, dispatch: (RedPacketAction
     }
     KitPageColumn(background = Kit.colors.bg) {
         KitTopBar("发红包", onBack = { if (enabled) dispatch(RedPacketAction.Dismiss) })
+        if (loading || typeName == null) {
+            Column(Modifier.padding(Kit.sizes.page), verticalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
+                Text(status.ifBlank { "暂无可用红包类型" }, color = Kit.colors.text)
+                if (!loading) KitButton("重新读取", { dispatch(RedPacketAction.RetryCatalog) })
+            }
+            return@KitPageColumn
+        }
         Column(
             Modifier
                 .fillMaxWidth()
@@ -227,14 +242,14 @@ internal fun RoomPacketForm(form: RedPacketFormState, dispatch: (RedPacketAction
             KitTabRow(labels, types.indexOf(form.type), { dispatch(RedPacketAction.TypeChanged(types[it])) })
             Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
                 PacketField(
-                    label = if (form.balance != null) "金额（余额 ${form.balance}）" else "金额（积分）",
+                    label = (if (perShare) "每份" else "总额") + (form.balance?.let { "（余额 $it）" } ?: "（积分）"),
                     value = form.money,
                     enabled = enabled,
                     number = true,
                     error = form.moneyError ?: validation.moneyError,
                     modifier = Modifier.weight(1f),
                 ) { dispatch(RedPacketAction.MoneyChanged(it)) }
-                if (!gesture) {
+                if (!gesture && form.type != RedPacketTypeSpecify) {
                     PacketField(
                         label = "个数",
                         value = form.count,
@@ -245,7 +260,7 @@ internal fun RoomPacketForm(form: RedPacketFormState, dispatch: (RedPacketAction
                     ) { dispatch(RedPacketAction.CountChanged(it)) }
                 }
             }
-            PacketField("留言", form.message, enabled, false, null) { dispatch(RedPacketAction.MessageChanged(it)) }
+            PacketField("留言", form.message, enabled, false, validation.messageError) { dispatch(RedPacketAction.MessageChanged(it)) }
             if (form.type == RedPacketTypeSpecify) {
                 RoomPacketReceivers(form, enabled, dispatch)
                 (form.receiversError ?: validation.receiversError)?.let {
@@ -262,34 +277,56 @@ internal fun RoomPacketForm(form: RedPacketFormState, dispatch: (RedPacketAction
             }
             KitHairline()
             Text(summary, style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
+            if (directSend) {
+                KitTextAction("恢复发送前提醒", { setReminderHidden(false) }, enabled = enabled, compact = true)
+            }
         }
         KitButton(
             when {
                 !enabled -> "发送中…"
                 gesture -> "发送猜拳红包 · ${form.money} 积分"
-                else -> "确认红包 · ${form.money} 积分"
+                else -> "确认红包 · $amount 积分"
             },
             {
-                if (gesture) dispatch(RedPacketAction.SendClicked) else confirm = true
+                if (directSend) dispatch(RedPacketAction.ConfirmSend(form, acceptLoss = true))
+                else confirm = true
             },
             Modifier.fillMaxWidth().padding(horizontal = Kit.sizes.page, vertical = KitSpacing.sm).height(52.dp),
             enabled = enabled && validation.isValid,
         )
-        if (confirm && !gesture) KitDialog(
-            onDismissRequest = { confirm = false },
-            title = "确认发送${typeName}红包？",
-            dismissLabel = "返回修改",
-            confirmLabel = "发送",
-            confirmEnabled = enabled && validation.isValid,
-            onConfirm = { confirm = false; dispatch(RedPacketAction.SendClicked) },
-        ) {
-            Text(
-                buildString {
-                    append("红包金额：${form.money} 积分")
-                    if (member) append("，会员免税费。") else if (!form.membershipKnown) append("，会员状态待核验，最终税费以服务端为准。") else append("，税费 $tax 积分（发送后自动扣除）。")
-                    append("实际发放 $net 积分，共 ${validation.count ?: 0} 个。")
+        if (confirm) {
+            var accepted by remember(form) { mutableStateOf(false) }
+            var hideNextTime by remember(form) { mutableStateOf(false) }
+            KitDialog(
+                onDismissRequest = { confirm = false },
+                title = "确认发送${typeName.removeSuffix("红包")}红包？",
+                dismissLabel = "返回修改",
+                confirmLabel = "发送",
+                confirmEnabled = enabled && validation.isValid && (!risky || accepted),
+                onConfirm = {
+                    confirm = false
+                    if (gesture && accepted && hideNextTime) setReminderHidden(true)
+                    dispatch(RedPacketAction.ConfirmSend(form, accepted))
                 },
-            )
+            ) {
+                Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+                    Text("聊天室 · 共 ${validation.count} 份。$summary。")
+                    if (gesture) Text("本次出拳：${listOf("石头", "剪刀", "布")[form.gesture]}")
+                    if (form.type == RedPacketTypeSpecify) Text("接收人 ID：${form.receivers}")
+                    if (form.message.isNotBlank()) Text("留言：${form.message}")
+                    if (risky) {
+                        Text("发送将扣除你 $amount 积分，领取者可能获得负积分并被扣款。", color = Kit.colors.danger)
+                        KitCheckRow(checked = accepted, onCheckedChange = { accepted = it }, label = "我接受本次积分损失风险")
+                    }
+                    if (gesture && userId.isNotBlank()) {
+                        KitCheckRow(
+                            checked = hideNextTime,
+                            onCheckedChange = { hideNextTime = it },
+                            label = "以后发送猜拳红包时不再提醒",
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -386,4 +423,3 @@ private fun PacketField(label: String, value: String, enabled: Boolean, number: 
         keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text),
     )
 }
-

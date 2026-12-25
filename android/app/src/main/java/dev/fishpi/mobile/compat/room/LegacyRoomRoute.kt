@@ -202,6 +202,9 @@ private class ChatRouteBridge(
     override val isFavoritingEmoji get() = composerState.isFavoritingEmoji
     override val attachmentPanelOpen get() = composerState.attachmentPanelOpen
     override val redPacketComposerOpen get() = interactionState.redPacketComposerOpen
+    override val packetTypes get() = interactionState.packetTypes
+    override val packetCatalogStatus get() = interactionState.packetCatalogStatus
+    override val packetCatalogLoading get() = interactionState.packetCatalogLoading
     override val redPacketType get() = interactionState.redPacketType
     override val redPacketMoney get() = interactionState.redPacketMoney
     override val redPacketCount get() = interactionState.redPacketCount

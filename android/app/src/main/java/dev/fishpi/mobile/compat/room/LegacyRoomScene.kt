@@ -230,6 +230,7 @@ internal fun LegacyRoomScene(
     val redPacketCountError = bridge.redPacketCountError
     val redPacketReceiversError = bridge.redPacketReceiversError
 
+    var gestureClaim by remember(session.handle, active) { mutableStateOf<Pair<ChatRoomMessage, Int>?>(null) }
     val redPacketResult = bridge.redPacketResult
     val redPacketResultSource = bridge.redPacketResultSource
     val blockedMessagesOpen = bridge.blockedMessagesOpen
@@ -595,7 +596,7 @@ internal fun LegacyRoomScene(
                             dispatch(ChatAction.ClickRedPacket(message))
                         },
                         onRedPacketGestureClick = { message, gesture ->
-                            dispatch(ChatAction.OpenRedPacket(message, gesture))
+                            gestureClaim = message to gesture
                         },
                         onReactionClick = { message, value ->
                             dispatch(ChatAction.ReactToMessage(message, value))
@@ -953,6 +954,9 @@ internal fun LegacyRoomScene(
         ) {
             FishPiOverlayWindow {
             RoomPacketForm(
+                catalog = bridge.packetTypes,
+                loading = bridge.packetCatalogLoading,
+                status = bridge.packetCatalogStatus,
                 form = RedPacketFormState(
                     type = redPacketType,
                     money = redPacketMoney,
@@ -970,7 +974,8 @@ internal fun LegacyRoomScene(
                 ),
                 dispatch = { action ->
                     when (action) {
-                        RedPacketAction.SendClicked -> dispatch(ChatAction.SendRedPacket)
+                        is RedPacketAction.ConfirmSend -> dispatch(ChatAction.SendRedPacket(action.form, action.acceptLoss))
+                        RedPacketAction.RetryCatalog -> dispatch(ChatAction.RetryPacketCatalog)
                         RedPacketAction.Dismiss -> dispatch(ChatAction.DismissRedPacketComposer)
                         is RedPacketAction.TypeChanged -> dispatch(ChatAction.ChangeRedPacketType(action.value))
                         is RedPacketAction.MoneyChanged -> dispatch(ChatAction.ChangeRedPacketMoney(action.value))
@@ -1004,6 +1009,33 @@ internal fun LegacyRoomScene(
                     onBack = { dispatch(ChatAction.ClearRedPacketResult) },
                 )
             }
+            }
+        }
+
+        gestureClaim?.let { (message, gesture) ->
+            val packet = message.redPacket
+            val current = messages.firstOrNull { it.oId == message.oId }
+            val own = message.authorId.isNotBlank() && message.authorId == session.user.userId
+            val available = !own && packet != null && current != null && current.redPacket == packet && !current.unavailable && packet.openable && !packet.finished
+            var accepted by remember(message, gesture) { mutableStateOf(false) }
+            dev.fishpi.mobile.ui.kit.KitDialog(
+                title = "确认猜拳领取？",
+                onDismissRequest = { gestureClaim = null },
+                confirmLabel = "确认出拳",
+                confirmEnabled = available && accepted,
+                onConfirm = {
+                    if (available && accepted && gestureClaim == (message to gesture)) {
+                        gestureClaim = null
+                        dispatch(ChatAction.ConfirmGestureClaim(message, gesture, accepted))
+                    }
+                },
+            ) {
+                if (own) Text("不能领取自己发出的猜拳红包。")
+                else if (!available) Text("红包状态已变更，请重新选择。") else {
+                    Text("${message.displayName} 的 ${packet.money} 积分红包（编号 ${packet.oId.ifBlank { message.oId }}）")
+                    Text("你将出${listOf("石头", "剪刀", "布").getOrNull(gesture)}。出拳后无法更改，输掉可能扣除你的积分。")
+                    dev.fishpi.mobile.ui.kit.KitCheckRow(checked = accepted, onCheckedChange = { accepted = it }, label = "我接受本次积分损失风险")
+                }
             }
         }
 

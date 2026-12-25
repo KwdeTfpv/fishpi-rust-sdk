@@ -54,6 +54,9 @@ internal interface DefaultChatUiBridge {
     val isFavoritingEmoji: Boolean
     val attachmentPanelOpen: Boolean
     val redPacketComposerOpen: Boolean
+    val packetTypes: Map<String, String>
+    val packetCatalogStatus: String
+    val packetCatalogLoading: Boolean
     val redPacketType: String
     val redPacketMoney: String
     val redPacketCount: String
