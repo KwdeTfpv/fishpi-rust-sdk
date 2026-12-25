@@ -63,18 +63,31 @@ internal object NavigationReceipts {
     private const val SLOT = "fishpi.nav.slot"
     private const val SERIAL = "fishpi.nav.serial"
     private const val STORE = "fishpi.android.notification.receipts"
+    private const val ROOM_HISTORY = "room.recent"
+    private const val ROOM_OPEN = "room.open"
+
+    fun tag(owner: String, target: RealtimeNavTarget): String? = when (target) {
+        is RealtimeNavTarget.PrivateChat -> "private:${owner.length}:$owner:${target.peer}"
+        else -> null
+    }
 
     @Synchronized
-    fun attach(context: Context, intent: Intent, slot: Int, owner: String, target: RealtimeNavTarget) {
+    fun attach(context: Context, intent: Intent, requestCode: Int, owner: String, target: RealtimeNavTarget) {
+        val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+        val edit = prefs.edit()
+        val slot = if (requestCode == RealtimeNotifier.ROOM_SUMMARY_ID) {
+            val index = (prefs.getInt(ROOM_HISTORY, -1) + 1) % 8
+            edit.putInt(ROOM_HISTORY, index)
+            "$ROOM_HISTORY.$index"
+        } else tag(owner, target) ?: requestCode.toString()
         target.writeTo(intent)
         val serial = UUID.randomUUID().toString()
         val receipt = JSONObject().put("serial", serial).put("owner", owner)
             .put("type", intent.getStringExtra(RealtimeNavTarget.EXTRA_NAV_TYPE))
             .put("arg", intent.getStringExtra(RealtimeNavTarget.EXTRA_NAV_ARG))
-        val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
-        prefs.edit().putString(slot.toString(), receipt.toString()).apply()
-        intent.putExtra(SLOT, slot.toString()).putExtra(SERIAL, serial)
-        intent.action = "${context.packageName}.notification.$slot.$serial"
+        edit.putString(slot, receipt.toString()).apply()
+        intent.putExtra(SLOT, slot).putExtra(SERIAL, serial)
+        intent.action = "${context.packageName}.notification.$serial"
     }
 
     @Synchronized
@@ -91,10 +104,14 @@ internal object NavigationReceipts {
             return NavigationRequest(UUID.randomUUID().toString(), null, "", safe, app)
         }
         if (slot == null || serial == null) return null
-        val raw = app.getSharedPreferences(STORE, Context.MODE_PRIVATE).getString(slot, null) ?: return null
-        val receipt = JSONObject(raw)
-        if (receipt.optString("serial") != serial) return null
-        return NavigationRequest(serial, slot, receipt.optString("owner"),
+        val prefs = app.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+        fun verified(key: String) = prefs.getString(key, null)?.let { JSONObject(it) }
+            ?.takeIf { it.optString("serial") == serial }
+        val claimed = if (slot.startsWith("$ROOM_HISTORY.")) "$ROOM_OPEN.$slot" else slot
+        val receipt = verified(slot)?.also {
+            if (claimed != slot) prefs.edit().remove(slot).putString(claimed, it.toString()).apply()
+        } ?: verified(claimed) ?: return null
+        return NavigationRequest(serial, claimed, receipt.optString("owner"),
             RealtimeNavTarget.parse(receipt.optString("type"), receipt.optString("arg")), app)
     }
 
@@ -117,6 +134,10 @@ object PendingRealtimeNavigation {
     private val queue = ArrayDeque<NavigationRequest>()
     private val head = MutableStateFlow<NavigationRequest?>(null)
     internal val requests = head.asStateFlow()
+
+    internal fun openRoom(context: Context, owner: String, messageId: String) {
+        submit(NavigationRequest(UUID.randomUUID().toString(), null, owner, RealtimeNavTarget.ChatRoom(messageId), context.applicationContext))
+    }
 
     @Synchronized
     internal fun submit(request: NavigationRequest) {

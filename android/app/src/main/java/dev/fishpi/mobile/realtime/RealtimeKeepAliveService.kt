@@ -27,8 +27,8 @@ class RealtimeKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         stopReason = KeepAliveStopReason.User
-        val notification = RealtimeNotifier.buildKeepAliveNotification(this)
         val started = runCatching {
+            val notification = RealtimeNotifier.buildKeepAliveNotification(this)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     RealtimeNotifier.KEEPALIVE_NOTIFICATION_ID,
@@ -84,6 +84,9 @@ class RealtimeKeepAliveService : Service() {
         scope.cancel()
         super.onDestroy()
         RealtimeLifecycleController.onServiceStopped(stopReason)
+        if (stopReason == KeepAliveStopReason.Error || stopReason == KeepAliveStopReason.Timeout) {
+            RealtimeLifecycleController.requestForegroundRestore()
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -96,12 +99,12 @@ class RealtimeKeepAliveService : Service() {
         fun start(context: Context): Boolean {
             val intent = Intent(context, RealtimeKeepAliveService::class.java)
             return runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val component = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
-                true
+                component != null
             }.getOrDefault(false)
         }
 

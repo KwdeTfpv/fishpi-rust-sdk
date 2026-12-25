@@ -222,8 +222,9 @@ class SessionStore(context: Context) {
             val json = JSONObject(raw)
             NotificationPrefs(
                 keepAlive = json.optBoolean("keep_alive", false),
+                chatMessages = json.optBoolean("chat_messages", false),
                 chatMentions = json.optBoolean("chat_mentions", true),
-                chatKeywordsOnly = json.optBoolean("chat_keywords_only", false),
+                chatKeywordAlerts = json.optBoolean("chat_keywords_only", false),
                 chatKeywords = json.optJSONArray("chat_keywords").toUniqueStringList(emptyList()),
                 privateMessages = json.optBoolean("private_messages", true),
                 notices = json.optBoolean("notices", true),
@@ -237,8 +238,9 @@ class SessionStore(context: Context) {
                 KEY_NOTIFICATION_PREFS,
                 JSONObject()
                     .put("keep_alive", prefs.keepAlive)
+                    .put("chat_messages", prefs.chatMessages)
                     .put("chat_mentions", prefs.chatMentions)
-                    .put("chat_keywords_only", prefs.chatKeywordsOnly)
+                    .put("chat_keywords_only", prefs.chatKeywordAlerts)
                     .put("chat_keywords", prefs.chatKeywords.toJsonArray())
                     .put("private_messages", prefs.privateMessages)
                     .put("notices", prefs.notices)
@@ -284,8 +286,9 @@ class SessionStore(context: Context) {
 // 通知与保活偏好
 data class NotificationPrefs(
     val keepAlive: Boolean = false,
+    val chatMessages: Boolean = false,
     val chatMentions: Boolean = true,
-    val chatKeywordsOnly: Boolean = false,
+    val chatKeywordAlerts: Boolean = false,
     val chatKeywords: List<String> = emptyList(),
     val privateMessages: Boolean = true,
     val notices: Boolean = true,

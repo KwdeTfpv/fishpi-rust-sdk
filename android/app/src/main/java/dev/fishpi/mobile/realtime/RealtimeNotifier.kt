@@ -7,10 +7,18 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import dev.fishpi.mobile.MainActivity
 import dev.fishpi.mobile.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 object RealtimeNotifier {
     const val CHANNEL_KEEPALIVE = "fishpi.keepalive"
@@ -22,6 +30,24 @@ object RealtimeNotifier {
     const val KEEPALIVE_RESTORE_NOTIFICATION_ID = 7101
 
     private const val LEGACY_CHANNEL_MESSAGES = "fishpi.messages"
+    internal const val ROOM_SUMMARY_ID = 1900
+    private const val ROOM_OWNER = "fishpi.room.owner"
+    private const val ROOM_ALERT_AT = "fishpi.room.alertAt"
+    private const val ROOM_ALERT_INTERVAL = 30_000L
+    private const val ROOM_UPDATE_INTERVAL = 1_000L
+    private val roomScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var pendingRoom: RoomBatch? = null
+    private var roomJob: Job? = null
+    private var lastRoomPost = -ROOM_UPDATE_INTERVAL
+    private var lastRoomAlert = -ROOM_ALERT_INTERVAL
+
+    private data class RoomBatch(
+        val source: RealtimeSource,
+        val body: String,
+        val target: RealtimeNavTarget.ChatRoom,
+        val count: Int,
+        val allowed: () -> Boolean,
+    )
 
     enum class MessageCategory(
         val channelId: String,
@@ -87,8 +113,74 @@ object RealtimeNotifier {
     }
 
     @Synchronized
+    internal fun updateRoomSummary(
+        context: Context,
+        source: RealtimeSource,
+        body: String,
+        target: RealtimeNavTarget.ChatRoom,
+        allowed: () -> Boolean,
+    ) {
+        if (!accepts(source)) return
+        val previous = pendingRoom?.takeIf { it.source.session == source.session }
+        pendingRoom = RoomBatch(source, body, target, (previous?.count ?: 0) + 1, allowed)
+        if (roomJob != null) return
+        val wait = lastRoomPost + ROOM_UPDATE_INTERVAL - SystemClock.elapsedRealtime()
+        if (wait <= 0) {
+            postRoomSummary(context)
+        } else {
+            roomJob = roomScope.launch {
+                delay(wait)
+                synchronized(this@RealtimeNotifier) {
+                    if (roomJob === coroutineContext[Job]) {
+                        roomJob = null
+                        runCatching { postRoomSummary(context) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun postRoomSummary(context: Context) {
+        val batch = pendingRoom ?: return
+        pendingRoom = null
+        val source = currentSourceFor(batch.source.session) ?: return
+        if (!batch.allowed()) return
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val owner = source.session.username
+        val active = manager.activeNotifications.firstOrNull { it.id == ROOM_SUMMARY_ID && it.tag == null }
+            ?.notification?.takeIf { it.extras.getString(ROOM_OWNER) == owner }
+        val count = (active?.number ?: 0) + batch.count
+        val now = SystemClock.elapsedRealtime()
+        val previous = maxOf(lastRoomAlert, active?.extras?.getLong(ROOM_ALERT_AT, -ROOM_ALERT_INTERVAL) ?: -ROOM_ALERT_INTERVAL)
+        val silent = now - previous in 0 until ROOM_ALERT_INTERVAL
+        val alertAt = if (silent) previous else now
+        val posted = notify(
+            context, ROOM_SUMMARY_ID, "聊天室 · $count 条新消息", batch.body, batch.target, MessageCategory.Chat, source,
+            roomCount = count, silent = silent, alertAt = alertAt,
+        )
+        if (posted) {
+            lastRoomPost = now
+            lastRoomAlert = alertAt
+        }
+    }
+
+    private fun currentSourceFor(session: RealtimeSession) = RealtimeConnectionManager.currentSource()
+        ?.takeIf { it.session == session && accepts(it) }
+
+    @Synchronized
+    internal fun clearRoomSummary(context: Context) {
+        roomJob?.cancel()
+        roomJob = null
+        pendingRoom = null
+        lastRoomPost = -ROOM_UPDATE_INTERVAL
+        lastRoomAlert = -ROOM_ALERT_INTERVAL
+        runCatching { NotificationManagerCompat.from(context).cancel(ROOM_SUMMARY_ID) }
+    }
+
+    @Synchronized
     fun clearAccountDeliveries(context: Context) {
         RealtimeConnectionManager.currentSource()?.revoked = true
+        clearRoomSummary(context)
         NavigationReceipts.clear(context)
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.activeNotifications.filter { it.id != KEEPALIVE_NOTIFICATION_ID }.forEach { manager.cancel(it.tag, it.id) }
@@ -147,12 +239,18 @@ object RealtimeNotifier {
         category: MessageCategory,
         source: RealtimeSource?,
         whenMillis: Long = System.currentTimeMillis(),
+        roomCount: Int = 0,
+        silent: Boolean = false,
+        alertAt: Long = 0L,
     ): Boolean {
         if (source != null && !accepts(source)) return false
         if (source?.session?.username.isNullOrBlank() && target != RealtimeNavTarget.Notice) return false
-        ensureChannels(context)
-        val manager = context.getSystemService(NotificationManager::class.java)
-        if (manager?.getNotificationChannel(category.channelId)?.importance == NotificationManager.IMPORTANCE_NONE) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        val channel = manager.getNotificationChannel(category.channelId) ?: run {
+            ensureChannels(context)
+            manager.getNotificationChannel(category.channelId) ?: return false
+        }
+        if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
             return false
         }
@@ -175,10 +273,21 @@ object RealtimeNotifier {
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .apply {
+                if (roomCount > 0) {
+                    setNumber(roomCount)
+                    addExtras(Bundle().apply {
+                        putString(ROOM_OWNER, source?.session?.username)
+                        putLong(ROOM_ALERT_AT, alertAt)
+                    })
+                    if (silent) setSilent(true).setOnlyAlertOnce(true)
+                }
+            }
             .setContentIntent(contentIntent(context, target, id, source?.session?.username.orEmpty()))
             .build()
         return runCatching {
-            NotificationManagerCompat.from(context).notify(id, notification)
+            val tag = NavigationReceipts.tag(source?.session?.username.orEmpty(), target)
+            NotificationManagerCompat.from(context).notify(tag, id, notification)
             true
         }.getOrElse {
             false

@@ -17,7 +17,13 @@ class RealtimeBootReceiver : BroadcastReceiver() {
         val result = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (AccountRepository.get(app).hasSavedSelection()) RealtimeKeepAliveService.start(app)
+                if (AccountRepository.get(app).hasSavedSelection()) {
+                    if (android.os.Build.VERSION.SDK_INT >= 35 || !RealtimeKeepAliveService.start(app)) {
+                        RealtimeLifecycleController.requestForegroundRestore()
+                    }
+                }
+            } catch (_: Exception) {
+                RealtimeLifecycleController.requestForegroundRestore()
             } finally {
                 result.finish()
             }

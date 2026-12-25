@@ -17,7 +17,15 @@ import dev.fishpi.mobile.realtime.RealtimeLifecycleController
 import dev.fishpi.mobile.realtime.RealtimeNavTarget
 import dev.fishpi.mobile.realtime.RealtimeNotifier
 
-internal data class DeliveryPreferences(val keepAlive: Boolean, val chatMentions: Boolean, val chatKeywordsOnly: Boolean, val chatKeywords: List<String>, val privateMessages: Boolean, val notices: Boolean)
+internal data class DeliveryPreferences(
+    val keepAlive: Boolean,
+    val chatMessages: Boolean,
+    val chatMentions: Boolean,
+    val chatKeywordAlerts: Boolean,
+    val chatKeywords: List<String>,
+    val privateMessages: Boolean,
+    val notices: Boolean,
+)
 internal data class ChannelSetting(val label: String, val id: String, val enabled: Boolean)
 internal data class NoticeEnvironmentState(val permitted: Boolean, val enabled: Boolean, val exempt: Boolean, val channels: List<ChannelSetting>)
 
@@ -26,11 +34,16 @@ internal class NoticeEnvironment(context: Context) {
     private val store = SessionStore(app)
     private val packageUri get() = Uri.fromParts("package", app.packageName, null)
     val keepAlive = RealtimeLifecycleController.status
-    fun prefs() = store.getNotificationPrefs().run { DeliveryPreferences(keepAlive, chatMentions, chatKeywordsOnly, chatKeywords, privateMessages, notices) }
+    fun prefs() = store.getNotificationPrefs().run {
+        DeliveryPreferences(keepAlive, chatMessages, chatMentions, chatKeywordAlerts, chatKeywords, privateMessages, notices)
+    }
     fun save(prefs: DeliveryPreferences) {
-        val reconcile = prefs.keepAlive != store.getNotificationPrefs().keepAlive
-        store.saveNotificationPrefs(prefs.run { NotificationPrefs(keepAlive, chatMentions, chatKeywordsOnly, chatKeywords, privateMessages, notices) })
-        if (reconcile) RealtimeLifecycleController.onKeepAlivePrefChanged()
+        val previous = store.getNotificationPrefs()
+        store.saveNotificationPrefs(prefs.run {
+            NotificationPrefs(keepAlive, chatMessages, chatMentions, chatKeywordAlerts, chatKeywords, privateMessages, notices)
+        })
+        if (previous.chatMessages && !prefs.chatMessages) RealtimeNotifier.clearRoomSummary(app)
+        if (previous.keepAlive != prefs.keepAlive) RealtimeLifecycleController.onKeepAlivePrefChanged()
     }
     fun snapshot(): NoticeEnvironmentState {
         RealtimeNotifier.ensureChannels(app)

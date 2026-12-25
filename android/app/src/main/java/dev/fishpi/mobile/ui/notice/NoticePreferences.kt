@@ -5,10 +5,8 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,7 +14,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -30,6 +27,7 @@ import dev.fishpi.mobile.ui.preferences.PrefSection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.BatterySaver
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.Notifications
@@ -84,11 +82,12 @@ internal fun NoticePreferencesRoute(onBack: () -> Unit) {
             KitTopBar("通知设置", onBack)
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Kit.sizes.page), verticalArrangement = Arrangement.spacedBy(Kit.sizes.section)) {
                 PrefSection("接收提醒") {
-                    Toggle(Icons.Rounded.ChatBubbleOutline, "聊天室提及", "有人提及或引用我", prefs.chatMentions) { save(prefs.copy(chatMentions = it)) }
-                    Toggle(Icons.Rounded.Mail, "私信", "收到私信消息时提醒", prefs.privateMessages) { save(prefs.copy(privateMessages = it)) }
-                    Toggle(Icons.Rounded.Notifications, "社区通知", "回复、关注、积分与系统消息", prefs.notices) { save(prefs.copy(notices = it)) }
-                    Toggle(Icons.Rounded.Tag, "仅匹配关键词", "额外提醒命中关键词的聊天室消息", prefs.chatKeywordsOnly) { save(prefs.copy(chatKeywordsOnly = it)) }
-                    if (prefs.chatKeywordsOnly) {
+                    Toggle(Icons.Rounded.ChatBubbleOutline, "聊天室消息", "不在聊天室时，合并提醒普通消息", prefs.chatMessages) {
+                        save(prefs.copy(chatMessages = it))
+                    }
+                    Toggle(Icons.Rounded.AlternateEmail, "聊天室提及", "有人 @我或引用我时单独提醒", prefs.chatMentions) { save(prefs.copy(chatMentions = it)) }
+                    Toggle(Icons.Rounded.Tag, "关键词提醒", "聊天室消息命中关键词时单独提醒", prefs.chatKeywordAlerts) { save(prefs.copy(chatKeywordAlerts = it)) }
+                    if (prefs.chatKeywordAlerts) {
                         prefs.chatKeywords.forEach { word -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(word, Modifier.weight(1f)); KitTextAction("移除", { save(prefs.copy(chatKeywords = prefs.chatKeywords - word)) }, compact = true)
                         } }
@@ -111,6 +110,17 @@ internal fun NoticePreferencesRoute(onBack: () -> Unit) {
                             if (word.isNotBlank() && wordError == null) { save(prefs.copy(chatKeywords = prefs.chatKeywords + word)); newWord = "" }
                         }, enabled = newWord.isNotBlank(), prominent = false)
                     }
+                    Toggle(Icons.Rounded.Mail, "私信", "收到私信消息时提醒", prefs.privateMessages) { save(prefs.copy(privateMessages = it)) }
+                    Toggle(Icons.Rounded.Notifications, "社区通知", "回复、关注、积分与系统消息", prefs.notices) { save(prefs.copy(notices = it)) }
+                    if (prefs.chatMessages || prefs.chatMentions || prefs.chatKeywordAlerts) {
+                        val blocked = when {
+                            !system.enabled || !system.permitted -> "请允许应用发送通知"
+                            prefs.chatMessages && system.channels.none { it.id == RealtimeNotifier.CHANNEL_CHAT && it.enabled } -> "系统已关闭「聊天室消息」渠道"
+                            (prefs.chatMentions || prefs.chatKeywordAlerts) && system.channels.none { it.id == RealtimeNotifier.CHANNEL_CHAT_MENTIONS && it.enabled } -> "系统已关闭「聊天室提及与关键词」渠道"
+                            else -> null
+                        }
+                        if (blocked != null) Text("$blocked，可在下方「系统通知」中开启。", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+                    }
                 }
                 PrefSection("后台在线") {
                     Toggle(Icons.Rounded.BatteryFull, "保持后台在线", "关闭后，离开应用不保证实时接收", prefs.keepAlive) { if (it) enableKeepAlive() else save(prefs.copy(keepAlive = false)) }
@@ -122,6 +132,13 @@ internal fun NoticePreferencesRoute(onBack: () -> Unit) {
                         KeepAliveStatus.NoSession -> "未登录"
                         KeepAliveStatus.Error -> "启动失败，请检查权限和渠道"
                     }, style = MaterialTheme.typography.bodyMedium)
+                    if (prefs.keepAlive && Build.VERSION.SDK_INT >= 35) {
+                        Text("设备重启或系统暂停后台服务后，需打开应用恢复。允许社区通知后可收到恢复提示。",
+                            style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+                    }
+                    if (prefs.keepAlive && service in setOf(KeepAliveStatus.Stopped, KeepAliveStatus.StoppedBySystem, KeepAliveStatus.Error)) {
+                        KitTextAction("重新启动服务", { dev.fishpi.mobile.realtime.RealtimeLifecycleController.onKeepAlivePrefChanged() })
+                    }
                     Action(Icons.Rounded.BatterySaver, "电池优化", if (system.exempt) "当前已豁免" else "当前未豁免，系统可能暂停后台服务") { if (!platform.battery(system.exempt)) say("此设备无法打开电池优化设置") }
                 }
                 PrefSection("系统通知") {
@@ -150,4 +167,3 @@ private fun Toggle(icon: ImageVector, title: String, subtitle: String, checked: 
 private fun Action(icon: ImageVector, title: String, subtitle: String, click: () -> Unit) {
     KitActionRow(icon, title, subtitle, click)
 }
-

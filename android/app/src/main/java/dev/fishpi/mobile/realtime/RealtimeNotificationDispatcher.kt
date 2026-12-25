@@ -1,29 +1,49 @@
 package dev.fishpi.mobile.realtime
 
 import android.content.Context
+import android.os.SystemClock
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.data.ChatContentKind
+import dev.fishpi.mobile.data.ChatMediaKind
 import dev.fishpi.mobile.data.ChatRoomMessage
+import dev.fishpi.mobile.data.NotificationPrefs
+import dev.fishpi.mobile.data.RoomMessagesNative
+import dev.fishpi.mobile.data.SessionStore
 import dev.fishpi.mobile.data.StreamConversation
 import dev.fishpi.mobile.data.StreamNotice
-import dev.fishpi.mobile.data.SessionStore
+import dev.fishpi.mobile.data.read
+import dev.fishpi.mobile.data.roomBody
+import dev.fishpi.mobile.data.toChatRoomMessage
+import dev.fishpi.mobile.domain.notice.noticeRoomLink
+import dev.fishpi.mobile.feature.chat.blocksChatMessage
 import dev.fishpi.mobile.shared.message.toPlainSummary
+import dev.fishpi.mobile.utils.FishPiMentionRegex
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
-// 订阅实时事件，按用户偏好决定是否弹系统通知；不触碰 UI
+private const val ROOM_DEDUP_MS = 30_000L
+
 class RealtimeNotificationDispatcher(
     private val appContext: Context,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val store = SessionStore(appContext)
+    private val quoteUser = Regex("""引用 @([A-Za-z0-9_-]+)""")
+    private val memberLink = Regex("""/member/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
 
     @Volatile
     var chatRoomVisible: Boolean = false
+        set(value) {
+            field = value
+            if (value) RealtimeNotifier.clearRoomSummary(appContext)
+        }
 
     @Volatile
     var appInForeground: Boolean = false
@@ -33,15 +53,21 @@ class RealtimeNotificationDispatcher(
 
     fun start() {
         RealtimeConnectionManager.signals.onEach { delivery ->
-            val source = delivery.source
-            if (!RealtimeNotifier.accepts(source)) return@onEach
-            when (val value = delivery.value) {
-                is RealtimeSignal.Chat -> onChatMessage(source, value.message)
-                is RealtimeSignal.Private -> onPrivateNotice(source, value.row)
-                is RealtimeSignal.Notice -> onNoticeEvent(source, value.row)
-            }
+            val source = RealtimeConnectionManager.currentSource() ?: return@onEach
+            if (!RealtimeNotifier.accepts(source) || delivery.source.session != source.session) return@onEach
+            try {
+                when (val value = delivery.value) {
+                    is RealtimeSignal.Chat -> if (source === delivery.source) onChatMessage(source, value.message)
+                    is RealtimeSignal.Private -> onPrivateNotice(source, value.row)
+                    is RealtimeSignal.Notice -> onNoticeEvent(source, value.row)
+                }
+            } catch (failure: CancellationException) { throw failure }
+            catch (_: RuntimeException) { return@onEach }
         }.launchIn(scope)
     }
+
+    private val NotificationPrefs.roomAlertsEnabled: Boolean
+        get() = chatMessages || chatMentions || chatKeywordAlerts
 
     private fun onChatMessage(source: RealtimeSource, message: ChatRoomMessage) {
         if (message.contentKind == ChatContentKind.System ||
@@ -50,48 +76,64 @@ class RealtimeNotificationDispatcher(
         ) {
             return
         }
-        val prefs = store.getNotificationPrefs()
         val self = source.session.username
-        if (message.userName.equals(self, ignoreCase = true)) {
-            return
-        }
+        val prefs = store.getNotificationPrefs()
+        if (self.isBlank() || !prefs.roomAlertsEnabled) return
+        val sender = message.displayName
+        val key = message.oId.ifBlank { "$sender:${message.content.hashCode()}:${message.time}" }
+        if (!reserveDelivery(source, "chat:$key")) return
+        if (message.userName.equals(self, ignoreCase = true) || message.unavailable || store.getChatFilters().blocksChatMessage(message)) return
 
         val raw = message.content
-        val rawWithoutQuote = raw.substringBefore("##### 引用").ifBlank { raw }
-        val quotedSelf = self.isNotBlank() && raw.contains("引用 @$self")
+        val rawWithoutQuote = raw.substringBefore("##### 引用")
         val plain = rawWithoutQuote.toNotificationText()
-        val mentioned = self.isNotBlank() && (
-            raw.contains("/member/$self", ignoreCase = true) ||
-                plain.contains("@$self", ignoreCase = true)
+        val quotedSelf = prefs.chatMentions && quoteUser.findAll(raw).any { it.groupValues[1].equals(self, true) }
+        val mentioned = prefs.chatMentions && (
+            FishPiMentionRegex.findAll(plain).any { it.groupValues[1].equals(self, true) } ||
+                memberLink.findAll(rawWithoutQuote).any { it.groupValues[1].equals(self, true) }
             )
-        val hitKeyword = if (prefs.chatKeywordsOnly) {
+        val hitKeyword = if (prefs.chatKeywordAlerts && !quotedSelf && !mentioned) {
             prefs.matchedChatKeyword(plain) ?: prefs.matchedChatKeyword(rawWithoutQuote)
-        } else {
-            null
-        }
+        } else null
+        val priority = quotedSelf || mentioned || hitKeyword != null
+        if (!priority && (!prefs.chatMessages || chatRoomVisible)) return
 
-        val shouldNotify = when {
-            quotedSelf || mentioned -> prefs.chatMentions
-            prefs.chatKeywordsOnly -> hitKeyword != null
-            else -> false
-        }
-        if (!shouldNotify) {
+        val preview = when (message.contentKind) {
+            ChatContentKind.RedPacket -> "[红包]"
+            ChatContentKind.Music -> "[音乐] ${message.music?.title.orEmpty()}".trim()
+            ChatContentKind.Weather -> "[天气]"
+            else -> plain.ifBlank {
+                when {
+                    message.media.any { it.kind == ChatMediaKind.Image } -> "[图片]"
+                    message.media.any { it.kind == ChatMediaKind.Video } -> "[视频]"
+                    else -> "[消息]"
+                }
+            }
+        }.take(120)
+        val target = RealtimeNavTarget.ChatRoom(message.oId.ifBlank { null })
+        if (!priority) {
+            RealtimeNotifier.updateRoomSummary(appContext, source, "$sender：$preview", target) {
+                !chatRoomVisible && store.getNotificationPrefs().chatMessages && !store.getChatFilters().blocksChatMessage(message)
+            }
             return
         }
-
-        val sender = message.userNickname.ifBlank { message.userName }
-        val key = "chat:${message.oId.ifBlank { message.content.hashCode().toString() }}:${message.time}"
-        if (!shouldEmit(source, key)) return
         if (chatRoomVisible && appInForeground) {
-            val label = when {
-                quotedSelf || mentioned -> "你"
-                else -> hitKeyword ?: "关键词"
-            }
+            val label = hitKeyword?.take(40)?.ifBlank { "关键词" } ?: "你"
             scope.launch(Dispatchers.Main.immediate) {
                 if (RealtimeNotifier.accepts(source) && chatRoomVisible && appInForeground) FishPiNotifier.show(
                     message = "${sender}提到了 $label",
                     avatarUrl = message.userAvatarURL,
-                    durationMs = 3_000L,
+                    durationMs = 5_000L,
+                    onLocate = message.oId.takeIf(String::isNotBlank)?.let { id ->
+                        {
+                            val current = RealtimeConnectionManager.currentSource()
+                            if (current != null && current.session == source.session && RealtimeNotifier.accepts(current)) {
+                                PendingRealtimeNavigation.openRoom(appContext, self, id)
+                            } else {
+                                FishPiNotifier.show("账号会话已变更，请在通知中心查看")
+                            }
+                        }
+                    },
                 )
             }
             return
@@ -103,21 +145,21 @@ class RealtimeNotificationDispatcher(
             title = when {
                 quotedSelf -> "$sender 引用你的消息"
                 mentioned -> "$sender @你"
-                else -> sender
+                else -> "$sender · 关键词提醒"
             },
-            body = plain.take(120).ifBlank { "[消息]" },
-            target = RealtimeNavTarget.ChatRoom(message.oId.ifBlank { null }),
+            body = preview,
+            target = target,
             category = RealtimeNotifier.MessageCategory.ChatMention,
         )
     }
 
     private fun onPrivateNotice(source: RealtimeSource, row: StreamConversation) {
         if (appInForeground || !store.getNotificationPrefs().privateMessages) return
-        if (!shouldEmit(source, "private:${row.peerId}:${row.lastId}")) return
+        if (!reserveDelivery(source, "private:${row.peerId}:${row.lastId}")) return
         RealtimeNotifier.notify(
             context = appContext,
             source = source,
-            id = privateNotificationId(row.peerId),
+            id = 3000,
             title = row.nickname.ifBlank { row.userName }.ifBlank { "私信" },
             body = row.preview.toNotificationText().take(120).ifBlank { "[新消息]" },
             target = RealtimeNavTarget.PrivateChat("id:${row.peerId}"),
@@ -126,14 +168,16 @@ class RealtimeNotificationDispatcher(
     }
 
     private fun onNoticeEvent(source: RealtimeSource, row: StreamNotice) {
-        if (appInForeground) {
-            return
-        }
         val prefs = store.getNotificationPrefs()
-        if (!prefs.notices) {
+        val room = noticeRoomLink(row.url)
+        if (room != null) {
+            val roomId = room.messageId ?: return
+            if (!prefs.roomAlertsEnabled || !row.available || row.actor.equals(source.session.username, true)) return
+            if (!reserveDelivery(source, "notice:${row.id}")) return
+            recoverRoomAlert(source, roomId)
             return
         }
-        if (!shouldEmit(source, "notice:${row.id}")) return
+        if (appInForeground || !prefs.notices || !reserveDelivery(source, "notice:${row.id}")) return
         RealtimeNotifier.notify(
             context = appContext,
             source = source,
@@ -146,27 +190,47 @@ class RealtimeNotificationDispatcher(
         )
     }
 
+    private fun recoverRoomAlert(source: RealtimeSource, roomId: String) {
+        scope.launch {
+            delay(1_500L)
+            val current = RealtimeConnectionManager.currentSource() ?: return@launch
+            if (current.session != source.session || !RealtimeNotifier.accepts(current)) return@launch
+            val handle = current.session.handle
+            try {
+                if (recentRoomMessage(handle, roomId) || !store.getNotificationPrefs().roomAlertsEnabled) return@launch
+                val message = RealtimeConnectionManager.roomState(handle).first().messages.firstOrNull { it.oId == roomId }
+                    ?: RoomMessagesNative::message.read(handle, roomBody("id" to roomId)).toChatRoomMessage()
+                if (message.oId == roomId && RealtimeNotifier.accepts(current)) onChatMessage(current, message)
+            } catch (failure: CancellationException) { throw failure }
+            catch (_: Exception) { return@launch }
+        }
+    }
+
     @Synchronized
-    private fun shouldEmit(source: RealtimeSource, localKey: String): Boolean {
+    private fun recentRoomMessage(handle: Long, roomId: String): Boolean {
+        val last = recentKeys["$handle:chat:$roomId"] ?: return false
+        return SystemClock.elapsedRealtime() - last < ROOM_DEDUP_MS
+    }
+
+    @Synchronized
+    private fun reserveDelivery(source: RealtimeSource, localKey: String): Boolean {
         if (!RealtimeNotifier.accepts(source)) return false
         val key = "${source.session.handle}:$localKey"
-        val now = System.currentTimeMillis()
-        recentKeys.entries.removeAll { now - it.value > 30_000L }
-        val last = recentKeys[key]
-        if (last != null && now - last < 10_000L) return false
+        val now = SystemClock.elapsedRealtime()
+        recentKeys.entries.removeAll { now - it.value > ROOM_DEDUP_MS }
+        val window = if (localKey.startsWith("chat:")) ROOM_DEDUP_MS else 10_000L
+        if (recentKeys[key]?.let { now - it < window } == true) return false
         if (recentKeys.size >= 512) recentKeys.remove(recentKeys.keys.first())
         recentKeys[key] = now
         return true
     }
 
+    @Synchronized
     private fun notificationId(): Int {
         nextId += 1
         if (nextId > 2999) nextId = 2000
         return nextId
     }
-
-    private fun privateNotificationId(peer: String): Int =
-        3000 + (peer.hashCode() and 0x3E7)
 
     private fun String.toNotificationText(): String = toPlainSummary()
 }

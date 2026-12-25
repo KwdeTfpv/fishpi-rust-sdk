@@ -57,7 +57,6 @@ object RealtimeLifecycleController {
     fun attach(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
-        RealtimeNotifier.cancelKeepAliveRestoreNotice(context.applicationContext)
         val repository = AccountRepository.get(context)
         lifecycle.launch {
             repository.accounts.map { it.current?.let { account -> RealtimeSession(account.handle, account.user.userName) } }
@@ -65,7 +64,7 @@ object RealtimeLifecycleController {
                     if (session == next) return@collect
                     session = next
                     if (next == null) stopEverything()
-                    else if (foreground || keepAliveEnabled()) {
+                    else if (foreground || (serviceRunning && keepAliveEnabled())) {
                         runCatching { RealtimeConnectionManager.start(next) }
                             .onFailure { _status.value = KeepAliveStatus.Error }
                         reconcileService()
@@ -83,7 +82,7 @@ object RealtimeLifecycleController {
             if (current != null && !RealtimeConnectionManager.hasActiveChatHandle()) {
                 RealtimeConnectionManager.start(current)
             }
-        } else if (!keepAliveEnabled()) {
+        } else if (!keepAliveEnabled() || (!serviceRunning && !serviceStarting)) {
             RealtimeConnectionManager.stop()
         } else if (current != null && !RealtimeConnectionManager.hasActiveChatHandle()) {
             RealtimeConnectionManager.start(current)
@@ -138,6 +137,19 @@ object RealtimeLifecycleController {
         }
     }
 
+    fun requestForegroundRestore() {
+        val context = appContext ?: return
+        if (!keepAliveEnabled() || serviceRunning || serviceStarting || foreground) return
+        _status.value = KeepAliveStatus.StoppedBySystem
+        val posted = runCatching {
+            RealtimeNotifier.notify(context, RealtimeNotifier.KEEPALIVE_RESTORE_NOTIFICATION_ID,
+                "后台在线已暂停", "点按打开摸鱼派，恢复后台消息提醒。",
+                RealtimeNavTarget.Notice, RealtimeNotifier.MessageCategory.System)
+        }.getOrDefault(false)
+        if (foreground || serviceRunning) RealtimeNotifier.cancelKeepAliveRestoreNotice(context)
+        else if (!posted) _status.value = KeepAliveStatus.Error
+    }
+
     fun onNotificationChannelsReset() {
         val context = appContext ?: return
         if (keepAliveEnabled()) {
@@ -161,7 +173,6 @@ object RealtimeLifecycleController {
 
     private fun reconcileService() {
         val context = appContext ?: return
-        if (foreground && !serviceRunning) return
         val shouldRun = keepAliveEnabled() && session != null
         if (!shouldRun) {
             RealtimeNotifier.cancelKeepAliveRestoreNotice(context)
@@ -173,7 +184,7 @@ object RealtimeLifecycleController {
             _status.value = KeepAliveStatus.Stopped
             return
         }
-        if (serviceRunning || serviceStarting) return
+        if (serviceRunning || serviceStarting || !foreground) return
         serviceStarting = true
         _status.value = KeepAliveStatus.Starting
         if (!RealtimeKeepAliveService.start(context)) {
