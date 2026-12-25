@@ -98,6 +98,7 @@ internal class HomeFeedReviews(context: Context, private val handle: Long) {
         private const val Name = "fishpi-home-feed-reviews"
         private val lock = Any()
         fun forget(context: Context, userId: String) = synchronized(lock) {
+            SubmissionJournal.forget(context, userId)
             if (!context.getSharedPreferences(Name, Context.MODE_PRIVATE).edit().remove("publication:$userId").remove("reward:$userId").commit()) throw IOException("无法移除本机核对记录")
         }
     }
