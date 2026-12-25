@@ -50,6 +50,9 @@ import dev.fishpi.mobile.platform.BrowserViewState
 import dev.fishpi.mobile.platform.RestrictedWebBrowser
 import dev.fishpi.mobile.platform.absoluteBrowserUrl
 import dev.fishpi.mobile.platform.openInExternalBrowser
+import dev.fishpi.mobile.platform.isWebsiteOrigin
+import dev.fishpi.mobile.ui.kit.KitDialog
+import dev.fishpi.mobile.ui.auth.LocalIdentity
 import dev.fishpi.mobile.shared.message.copyToClipboard
 import dev.fishpi.mobile.ui.components.FishPiFullScreenDialog
 import dev.fishpi.mobile.ui.kit.Kit
@@ -67,12 +70,26 @@ import dev.fishpi.mobile.ui.kit.compactLinkAddress
 @Composable
 internal fun InAppLinkBrowser(url: String, onDismiss: () -> Unit) {
     val address = remember(url) { absoluteBrowserUrl(url) }
+    val hostLifecycle = LocalLifecycleOwner.current.lifecycle
+    val identity = LocalIdentity.current
+    val session = identity.session
     var state by remember(url) { mutableStateOf(BrowserViewState(address, loading = address != null)) }
+    var accountPrompt by remember(url, session?.handle, state) { mutableStateOf(false) }
     var pendingDownload by remember(url) { mutableStateOf<String?>(null) }
     val browser = remember(url) {
         RestrictedWebBrowser(address, onState = { state = it }, onDownload = { pendingDownload = it })
     }
     val goBack = { if (!browser.back()) onDismiss() }
+    DisposableEffect(hostLifecycle, browser, session?.handle, state) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) accountPrompt = false
+        }
+        hostLifecycle.addObserver(observer)
+        onDispose {
+            accountPrompt = false
+            hostLifecycle.removeObserver(observer)
+        }
+    }
     FishPiFullScreenDialog(onDismissRequest = goBack) {
         val context = LocalContext.current
         val owner = LocalLifecycleOwner.current
@@ -143,6 +160,14 @@ internal fun InAppLinkBrowser(url: String, onDismiss: () -> Unit) {
                                         enabled = copyAddress != null,
                                         leadingIcon = KitIcons.Link,
                                     )
+                                    if (session != null && state.address?.let(::isWebsiteOrigin) == true) {
+                                        KitDropdownItem(
+                                            "退出应用账号…",
+                                            { menuOpen = false; identity.clearMessage(); accountPrompt = true },
+                                            enabled = !identity.busy && !state.loading && state.problem == null,
+                                            leadingIcon = KitIcons.AccountCircle,
+                                        )
+                                    }
                                     KitDropdownItem(
                                         "关闭网页",
                                         { menuOpen = false; onDismiss() },
@@ -150,6 +175,13 @@ internal fun InAppLinkBrowser(url: String, onDismiss: () -> Unit) {
                                     )
                                 }
                             }
+                        }
+                        if (state.address?.let(::isWebsiteOrigin) == true) {
+                            Text(
+                                "网页不共享应用登录。如需登录，请在外部浏览器打开。",
+                                Modifier.padding(horizontal = KitSpacing.md, vertical = KitSpacing.xs),
+                                style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted,
+                            )
                         }
                         KitHairline()
                     }
@@ -191,6 +223,24 @@ internal fun InAppLinkBrowser(url: String, onDismiss: () -> Unit) {
                 }
             }
         }
+    if (accountPrompt && session != null) {
+        val shown = state
+        KitDialog(
+            onDismissRequest = { accountPrompt = false },
+            title = "退出应用账号 @${session.user.userName}？",
+            confirmLabel = if (identity.busy) "正在退出…" else "确认退出",
+            confirmEnabled = !identity.busy,
+            onConfirm = {
+                if (accountPrompt && state == shown && !state.loading && state.problem == null &&
+                    state.address?.let(::isWebsiteOrigin) == true && identity.session?.handle == session.handle &&
+                    hostLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                ) identity.logout()
+            },
+        ) {
+            Text("确认退出后将移除此账号的本机登录，不影响外部浏览器。", color = Kit.colors.muted)
+            identity.error?.let { Text(it, color = Kit.colors.danger) }
+        }
+    }
     pendingDownload?.let { file ->
         FileDownloadDialog(url = file, onDismiss = { pendingDownload = null })
     }

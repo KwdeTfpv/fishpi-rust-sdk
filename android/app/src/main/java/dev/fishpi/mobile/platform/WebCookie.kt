@@ -1,32 +1,24 @@
 package dev.fishpi.mobile.platform
 
-internal data class WebCookie(
-    val name: String,
-    val value: String,
-    val path: String = "/",
-    val secure: Boolean = true,
-)
+import android.webkit.CookieManager
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-internal sealed interface WebsiteRefreshOutcome {
-    data class Success(val accessToken: String, val cookies: List<WebCookie>) : WebsiteRefreshOutcome
-    object Unauthorized : WebsiteRefreshOutcome
-    object Unavailable : WebsiteRefreshOutcome
+private val websiteHosts = setOf("fishpi.cn", "new.fishpi.cn")
+
+internal fun isWebsiteOrigin(address: String): Boolean {
+    val url = absoluteBrowserUrl(address)?.toHttpUrlOrNull() ?: return false
+    return url.isHttps && url.port == 443 && url.host in websiteHosts
 }
 
-internal sealed interface WebsiteLogoutOutcome {
-    object Done : WebsiteLogoutOutcome
-    object Unavailable : WebsiteLogoutOutcome
-}
-
-internal object WebsiteAuthBridge {
-    @Volatile
-    var refresh: (() -> WebsiteRefreshOutcome)? = null
-
-    @Volatile
-    var logout: (() -> WebsiteLogoutOutcome)? = null
-}
-
-internal object WebsiteCookies {
-    @Volatile
-    var current: List<WebCookie> = emptyList()
+internal fun clearWebsiteLogin() {
+    val manager = CookieManager.getInstance()
+    for (host in websiteHosts) {
+        val origin = "https://$host"
+        for (path in listOf("/", "/api/v3/auth", "/api/v3/auth/refresh", "/api/v3/auth/logout")) {
+            for (name in listOf("fp_v3_refresh", "sym-ce", "fp_v3_logout")) {
+                manager.setCookie("$origin$path", "$name=; Max-Age=0; Path=$path; Secure")
+            }
+        }
+    }
+    manager.flush()
 }

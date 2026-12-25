@@ -62,7 +62,24 @@ internal fun FileDownloadDialog(url: String, onDismiss: () -> Unit) {
     val extension = remember(name) { name.substringAfterLast('.', "").uppercase().take(4).ifBlank { "FILE" } }
     val installable = remember(url) { isInstallablePackage(url) }
     var failed by remember(url) { mutableStateOf(false) }
-    var started by remember(url) { mutableStateOf(false) }
+    var started by androidx.compose.runtime.saveable.rememberSaveable(url) { mutableStateOf(false) }
+    var denied by remember(url) { mutableStateOf(false) }
+    fun submit() {
+        if (enqueueFileDownload(context, url)) {
+            FishPiNotifier.show("已加入系统下载队列")
+            onDismiss()
+        } else {
+            failed = true
+            started = false
+        }
+    }
+    val permission = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (started) {
+            if (granted) submit() else { started = false; denied = true }
+        }
+    }
     var notificationsBlocked by remember(url) { mutableStateOf(!canNotifyDownloads(context)) }
 
     DisposableEffect(lifecycleOwner) {
@@ -88,13 +105,14 @@ internal fun FileDownloadDialog(url: String, onDismiss: () -> Unit) {
         onConfirm = {
             if (!started) {
                 failed = false
-                if (enqueueFileDownload(context, url)) {
-                    started = true
-                    FishPiNotifier.success(if (installable) "已开始下载安装包" else "已开始下载")
-                    onDismiss()
-                } else {
-                    failed = true
-                }
+                started = true
+                denied = false
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                    context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    runCatching { permission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) }
+                        .onFailure { started = false; denied = true }
+                } else submit()
             }
         },
     ) {
@@ -147,6 +165,16 @@ internal fun FileDownloadDialog(url: String, onDismiss: () -> Unit) {
         if (notificationsBlocked) {
             Spacer(Modifier.height(KitSpacing.xs))
             NotificationHint { openNotificationSettings(context) }
+        }
+        Text("文件名将附加随机编号，避免覆盖同名文件。", style = MaterialTheme.typography.bodySmall, color = Kit.colors.muted)
+        if (denied) {
+            Text("需要存储权限才能下载，点此打开应用设置后重试。", color = Kit.colors.danger,
+                modifier = Modifier.clickable {
+                    runCatching {
+                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }.onFailure { FishPiNotifier.error("请在系统设置中授予存储权限") }
+                })
         }
         if (failed) {
             Spacer(Modifier.height(KitSpacing.sm))

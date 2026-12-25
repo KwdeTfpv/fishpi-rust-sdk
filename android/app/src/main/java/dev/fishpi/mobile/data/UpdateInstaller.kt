@@ -15,19 +15,25 @@ object UpdateInstaller {
             setAppPackageName(context.packageName)
         }
         val sessionId = installer.createSession(params)
-        installer.openSession(sessionId).use { session ->
-            session.openWrite("base.apk", 0, apk.length()).use { output ->
-                apk.inputStream().use { input -> input.copyTo(output) }
-                session.fsync(output)
+        var committed = false
+        try {
+            installer.openSession(sessionId).use { session ->
+                session.openWrite("base.apk", 0, apk.length()).use { output ->
+                    apk.inputStream().use { input -> input.copyTo(output) }
+                    session.fsync(output)
+                }
+                val resultIntent = Intent(context, UpdateInstallReceiver::class.java)
+                val pendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    resultIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+                )
+                session.commit(pendingIntent.intentSender)
+                committed = true
             }
-            val resultIntent = Intent(context, UpdateInstallReceiver::class.java)
-            val pendingIntent = PendingIntent.getBroadcast(
-                context,
-                sessionId,
-                resultIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-            )
-            session.commit(pendingIntent.intentSender)
+        } finally {
+            if (!committed) runCatching { installer.abandonSession(sessionId) }
         }
         return true
     }

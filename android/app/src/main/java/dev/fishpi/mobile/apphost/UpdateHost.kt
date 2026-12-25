@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import dev.fishpi.mobile.BuildConfig
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.data.ReleaseUpdateInfo
 import dev.fishpi.mobile.data.SessionStore
@@ -64,27 +62,31 @@ internal fun UpdateHost(store: SessionStore, content: @Composable (check: () -> 
                 return
             }
         }
+        val channel = store.getUpdateChannel()
         isCheckingUpdate = true
         scope.launch {
             runCatching {
-                withContext(Dispatchers.IO) { UpdateChecker.checkForUpdate(store.getUpdateChannel()) }
+                withContext(Dispatchers.IO) { UpdateChecker.checkForUpdate(channel) }
             }.onSuccess { result ->
+                if (channel != store.getUpdateChannel()) return@onSuccess
                 val info = result.updateInfo
+                updateDownloadError = null
+                updateInfo = info
                 val checkedAt = System.currentTimeMillis()
                 store.saveUpdateCheckAt(checkedAt)
                 if (info != null) {
                     store.saveUpdateCheckResult("发现新版本 ${info.tagName}")
-                    updateInfo = info
                     updateDismissed = false
                     if (manual) FishPiNotifier.success("发现新版本 ${info.tagName}")
                 } else {
-                    val latest = result.latestTagName.ifBlank { BuildConfig.VERSION_NAME }
-                    store.saveUpdateCheckResult("已是最新版本：$latest")
-                    if (manual) FishPiNotifier.show("当前已是最新版本：$latest")
+                    val message = if (result.latestTagName.isBlank()) "暂无候选版" else "已是最新版本：${result.latestTagName}"
+                    store.saveUpdateCheckResult(message)
+                    if (manual) FishPiNotifier.show(message)
                 }
             }.onFailure {
                 if (it is kotlinx.coroutines.CancellationException) throw it
-                store.saveUpdateCheckAt(System.currentTimeMillis())
+                if (channel != store.getUpdateChannel()) return@onFailure
+                store.saveUpdateCheckAt(0L)
                 store.saveUpdateCheckResult("检查失败：${it.message ?: "网络异常"}")
                 if (manual) FishPiNotifier.error("检查更新失败：${it.message ?: "网络异常"}")
             }
@@ -124,6 +126,9 @@ internal fun UpdateHost(store: SessionStore, content: @Composable (check: () -> 
                         )
                     }
                 }
+                if (!pendingUpdate.canInstall) {
+                    Text("未取得有效的安装包校验信息，无法在应用内更新。请前往官方发布页查看。", color = MaterialTheme.colorScheme.error)
+                }
                 updateDownloadError?.let {
                     Text(
                         text = it,
@@ -148,6 +153,7 @@ internal fun UpdateHost(store: SessionStore, content: @Composable (check: () -> 
                 )
                 KitTextAction(
                     label = when {
+                        !pendingUpdate.canInstall -> "前往发布页"
                         isDownloadingUpdate -> "下载中..."
                         updateDownloadError != null -> "重试"
                         else -> "立即更新"
@@ -155,6 +161,13 @@ internal fun UpdateHost(store: SessionStore, content: @Composable (check: () -> 
                     enabled = !isDownloadingUpdate,
                     onClick = {
                         if (isDownloadingUpdate) return@KitTextAction
+                        if (!pendingUpdate.canInstall) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateChecker.releasePage(pendingUpdate))))
+                            }.onSuccess { updateDismissed = true }
+                                .onFailure { updateDownloadError = "请检查浏览器设置，无法打开官方发布页。" }
+                            return@KitTextAction
+                        }
                         if (!context.packageManager.canRequestPackageInstalls()) {
                             store.saveUpdateDownloadAt(System.currentTimeMillis())
                             store.saveUpdateDownloadResult("未允许安装未知应用")

@@ -19,7 +19,11 @@ data class ReleaseUpdateInfo(
     val sha256: String = "",
     val sizeBytes: Long = 0L,
     val channel: String = UpdateChannel.Stable.key,
-)
+) {
+    val canInstall: Boolean get() = validDigest(sha256)
+}
+
+internal fun validDigest(value: String) = value.matches(Regex("[a-fA-F0-9]{64}"))
 
 data class ReleaseUpdateCheckResult(
     val updateInfo: ReleaseUpdateInfo?,
@@ -33,42 +37,28 @@ object UpdateChecker {
     private val VersionRegex = Regex("""^v?(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$""")
     private val VersionCodeRegex = Regex("""(?m)^versionCode:\s*(\d+)""")
 
-    fun check(): ReleaseUpdateInfo? {
-        return runCatching { checkForUpdate(UpdateChannel.Stable).updateInfo }.getOrNull()
-    }
+    fun releasePage(info: ReleaseUpdateInfo): String = releasesUrl("tag/${info.tagName}")
 
     fun checkForUpdate(channel: UpdateChannel = UpdateChannel.Stable): ReleaseUpdateCheckResult {
-        val manifest = runCatching { fetchManifest(channel) }.getOrNull()
-        if (manifest != null) {
-            return if (!shouldUpdate(manifest.versionName, manifest.versionCode)) {
-                ReleaseUpdateCheckResult(updateInfo = null, latestTagName = manifest.versionName)
-            } else {
-                ReleaseUpdateCheckResult(updateInfo = manifest, latestTagName = manifest.versionName)
-            }
-        }
-        return checkForUpdateFromAtom(channel)
-    }
-
-    private fun fetchManifest(channel: UpdateChannel): ReleaseUpdateInfo? {
-        val rcTag = if (channel == UpdateChannel.Rc) {
-            requestAtomReleases().firstOrNull { it.tagName.contains("-rc.") }?.tagName ?: return null
-        } else {
-            null
-        }
-        val url = if (rcTag == null) {
-            releasesUrl("latest/download/update.json")
-        } else {
-            releasesUrl("download/$rcTag/update.json")
-        }
-        val payload = runCatching { JSONObject(requestText(url, followRedirects = true)) }.getOrNull()
-            ?: return null
-        return manifestToInfo(payload, channel)
+        val candidate = if (channel == UpdateChannel.Rc) {
+            requestAtomReleases().firstOrNull { it.tagName.contains("-rc.") }
+                ?: return ReleaseUpdateCheckResult(null, "")
+        } else null
+        val path = candidate?.let { "download/${it.tagName}/update.json" } ?: "latest/download/update.json"
+        val manifest = runCatching {
+            val payload = JSONObject(requestText(releasesUrl(path), followRedirects = true))
+            manifestToInfo(payload, channel)?.takeIf { candidate == null || it.tagName == candidate.tagName }
+        }.getOrNull()
+        val info = manifest ?: candidate?.let(::atomReleaseToInfo) ?: stableFallback()
+        return ReleaseUpdateCheckResult(info.takeIf { shouldUpdate(it.versionName, it.versionCode) }, info.tagName)
     }
 
     private fun manifestToInfo(payload: JSONObject, channel: UpdateChannel): ReleaseUpdateInfo? {
-        val versionName = payload.optString("versionName").trim()
+        val versionName = payload.optString("versionName").trim().removePrefix("v")
         val versionCode = payload.optInt("versionCode", -1)
-        if (versionName.isBlank() || versionCode < 0) return null
+        val version = parseVersion(versionName) ?: return null
+        if (versionCode < 0 || (version.rc != null) != (channel == UpdateChannel.Rc)) return null
+        if (payload.optString("channel", channel.key) != channel.key) return null
         val tagName = "v$versionName"
         val urls = payload.optJSONArray("urls").toStringList()
         val apkUrl = urls.firstOrNull() ?: buildApkUrl(tagName)
@@ -87,42 +77,12 @@ object UpdateChecker {
         )
     }
 
-    private fun checkForUpdateFromAtom(channel: UpdateChannel): ReleaseUpdateCheckResult {
-        val releases = runCatching { requestAtomReleases() }.getOrDefault(emptyList())
-        val release = when (channel) {
-            UpdateChannel.Rc -> releases.firstOrNull { it.tagName.contains("-rc.") }
-            UpdateChannel.Stable -> releases.firstOrNull { !it.tagName.contains("-rc.") }
-        }
-        if (release != null) {
-            if (!shouldUpdate(release.tagName, release.versionCode)) {
-                return ReleaseUpdateCheckResult(updateInfo = null, latestTagName = release.tagName)
-            }
-            return ReleaseUpdateCheckResult(
-                updateInfo = atomReleaseToInfo(release),
-                latestTagName = release.tagName,
-            )
-        }
-        if (channel == UpdateChannel.Rc) {
-            return ReleaseUpdateCheckResult(updateInfo = null, latestTagName = "")
-        }
-
-        val latestTag = requestLatestTagNameByRedirect()
+    private fun stableFallback(): ReleaseUpdateInfo {
+        val release = runCatching { requestAtomReleases() }.getOrNull()?.firstOrNull { !it.tagName.contains("-rc.") }
+        if (release != null) return atomReleaseToInfo(release)
+        val latestTag = requestLatestTagNameByRedirect()?.takeIf { parseVersion(it) != null && !it.contains("-rc.") }
             ?: throw IOException("无法读取最新版本")
-        if (!shouldUpdate(latestTag, -1)) {
-            return ReleaseUpdateCheckResult(updateInfo = null, latestTagName = latestTag)
-        }
-        val apkUrl = buildApkUrl(latestTag)
-        return ReleaseUpdateCheckResult(
-            updateInfo = ReleaseUpdateInfo(
-                versionCode = -1,
-                versionName = latestTag.removePrefix("v"),
-                changelog = "发现新版本 $latestTag，请下载后安装。",
-                tagName = latestTag,
-                apkUrl = apkUrl,
-                urls = listOf(apkUrl),
-            ),
-            latestTagName = latestTag,
-        )
+        return atomReleaseToInfo(AtomRelease(latestTag, "", -1))
     }
 
     private fun atomReleaseToInfo(release: AtomRelease): ReleaseUpdateInfo {
@@ -148,6 +108,8 @@ object UpdateChecker {
             setInput(xml.reader())
         }
         val releases = mutableListOf<AtomRelease>()
+        var feed = false
+        var entries = 0
         var inEntry = false
         var tagName = ""
         var content = ""
@@ -156,7 +118,9 @@ object UpdateChecker {
             when (event) {
                 XmlPullParser.START_TAG -> {
                     when (parser.name) {
+                        "feed" -> if (parser.depth == 1) feed = true
                         "entry" -> {
+                            entries++
                             inEntry = true
                             tagName = ""
                             content = ""
@@ -174,7 +138,7 @@ object UpdateChecker {
                 }
                 XmlPullParser.END_TAG -> if (parser.name == "entry" && inEntry) {
                     val normalizedTag = tagName.trim()
-                    if (normalizedTag.isNotBlank()) {
+                    if (parseVersion(normalizedTag) != null) {
                         val plainContent = content.toPlainReleaseText()
                         releases += AtomRelease(
                             tagName = normalizedTag,
@@ -191,6 +155,7 @@ object UpdateChecker {
             }
             event = parser.next()
         }
+        if (!feed || (entries > 0 && releases.isEmpty())) throw IOException("无法识别版本列表")
         return releases
     }
 

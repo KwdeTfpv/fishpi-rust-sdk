@@ -57,13 +57,6 @@ internal enum class BrowserProblem(val retryable: Boolean) {
     Invalid(false), Network(true), Certificate(true), Unsafe(false), Renderer(true), Unavailable(true),
 }
 
-private val FishPiCookieHosts = listOf("fishpi.cn", "new.fishpi.cn")
-
-private fun isFishPiBrowserHost(host: String?): Boolean {
-    val name = host?.lowercase().orEmpty()
-    return name == "fishpi.cn" || name.endsWith(".fishpi.cn")
-}
-
 internal data class BrowserViewState(
     val address: String?,
     val loading: Boolean,
@@ -157,126 +150,16 @@ internal class RestrictedWebBrowser(
         pending = target
         publish(BrowserViewState(current ?: target, loading = true))
         applySitePolicy(view, target)
-        installCookies()
         view.loadUrl(target)
     }
 
     private fun applySitePolicy(view: WebView, url: String) {
-        val allowed = isFishPiBrowserHost(url.toHttpUrlOrNull()?.host)
+        val allowed = isWebsiteOrigin(url)
         if (scriptAllowed == allowed) return
         scriptAllowed = allowed
         view.settings.apply {
-            domStorageEnabled = allowed
+            domStorageEnabled = false
             javaScriptEnabled = allowed
-        }
-    }
-
-    private fun installCookies(jar: List<WebCookie> = WebsiteCookies.current) {
-        val manager = CookieManager.getInstance()
-        manager.setAcceptCookie(true)
-        clearCookie(manager, "fp_v3_refresh")
-        for (cookie in jar) {
-            if (cookie.name.isBlank() || cookie.name == "fp_v3_refresh") continue
-            val path = cookie.path.ifBlank { "/" }
-            val suffix = if (cookie.secure) "; Path=$path; Secure" else "; Path=$path"
-            for (host in FishPiCookieHosts) {
-                manager.setCookie("https://$host/", "${cookie.name}=${cookie.value}$suffix")
-            }
-        }
-        manager.flush()
-    }
-
-    private fun clearCookie(manager: CookieManager, name: String) {
-        for (host in FishPiCookieHosts) {
-            for (path in listOf("/", "/api/v3/auth")) {
-                manager.setCookie(
-                    "https://$host/",
-                    "$name=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=$path; Secure",
-                )
-            }
-        }
-    }
-
-    private fun clearAuthCookies(jar: List<WebCookie> = WebsiteCookies.current) {
-        val manager = CookieManager.getInstance()
-        manager.setAcceptCookie(true)
-        val names = (jar.map { it.name } + listOf("fp_v3_refresh", "sym-ce", "fp_v3_logout"))
-            .filter { it.isNotBlank() }
-            .toSet()
-        for (name in names) clearCookie(manager, name)
-        manager.flush()
-    }
-
-    private fun corsHeaders(origin: String?): Map<String, String> {
-        val url = origin?.toHttpUrlOrNull() ?: return emptyMap()
-        if (url.scheme != "https" || url.port != 443 || !isFishPiBrowserHost(url.host)) return emptyMap()
-        return mapOf(
-            "Access-Control-Allow-Origin" to origin,
-            "Access-Control-Allow-Credentials" to "true",
-            "Vary" to "Origin",
-        )
-    }
-
-    private fun jsonResponse(
-        status: Int,
-        code: Int,
-        origin: String?,
-        message: String? = null,
-        data: JSONObject? = null,
-    ): WebResourceResponse {
-        val body = JSONObject().apply {
-            put("code", code)
-            if (message != null) put("msg", message)
-            if (data != null) put("data", data)
-        }.toString()
-        val reason = when (status) {
-            200 -> "OK"
-            401 -> "Unauthorized"
-            409 -> "Conflict"
-            503 -> "Service Unavailable"
-            else -> "Error"
-        }
-        return WebResourceResponse(
-            "application/json",
-            "utf-8",
-            status,
-            reason,
-            corsHeaders(origin) + ("Cache-Control" to "no-store"),
-            ByteArrayInputStream(body.toByteArray(Charsets.UTF_8)),
-        )
-    }
-
-    private fun interceptAuth(uri: Uri, method: String, headers: Map<String, String>): WebResourceResponse? {
-        if (!isFishPiBrowserHost(uri.host)) return null
-        if (!method.equals("POST", ignoreCase = true)) return null
-        val origin = headers.entries.firstOrNull { it.key.equals("Origin", ignoreCase = true) }?.value
-        return when (uri.path) {
-            "/api/v3/auth/refresh" -> when (val handler = WebsiteAuthBridge.refresh) {
-                null -> jsonResponse(503, 503, origin, "登录状态暂不可用")
-                else -> when (val outcome = handler()) {
-                    is WebsiteRefreshOutcome.Success -> {
-                        installCookies(outcome.cookies)
-                        jsonResponse(200, 0, origin, data = JSONObject().put("accessToken", outcome.accessToken))
-                    }
-                    WebsiteRefreshOutcome.Unauthorized -> {
-                        clearCookie(CookieManager.getInstance(), "fp_v3_refresh")
-                        jsonResponse(401, 401, origin, "登录状态已失效")
-                    }
-                    WebsiteRefreshOutcome.Unavailable -> jsonResponse(503, 503, origin, "登录状态暂不可用")
-                }
-            }
-            "/api/v3/auth/logout" -> when (val handler = WebsiteAuthBridge.logout) {
-                null -> jsonResponse(503, 503, origin, "登录状态暂不可用")
-                else -> when (handler()) {
-                    WebsiteLogoutOutcome.Done -> {
-                        clearAuthCookies()
-                        jsonResponse(200, 0, origin, data = JSONObject())
-                    }
-                    WebsiteLogoutOutcome.Unavailable -> jsonResponse(503, 503, origin, "退出暂未完成，请重试")
-                }
-            }
-            "/api/v3/auth/login" -> jsonResponse(409, 409, origin, "请返回应用登录")
-            else -> null
         }
     }
 
@@ -299,6 +182,7 @@ internal class RestrictedWebBrowser(
     @Suppress("DEPRECATION")
     private fun createView(container: FrameLayout): WebView? {
         val view = try {
+            clearWebsiteLogin()
             WebView(container.context)
         } catch (_: RuntimeException) {
             return null
@@ -359,7 +243,14 @@ internal class RestrictedWebBrowser(
             if (!allowedScheme || uri.encodedUserInfo != null || (request.isForMainFrame && absoluteBrowserUrl(uri.toString()) == null)) {
                 return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), byteArrayOf().inputStream())
             }
-            return interceptAuth(uri, request.method, request.requestHeaders)
+            if (isWebsiteOrigin(uri.toString()) && uri.path?.startsWith("/api/v3/auth/") == true) {
+                val body = JSONObject().put("code", 403).put("msg", "内置网页不共享应用登录，请使用外部浏览器登录")
+                return WebResourceResponse(
+                    "application/json", "utf-8", 403, "Forbidden", mapOf("Cache-Control" to "no-store"),
+                    ByteArrayInputStream(body.toString().toByteArray(Charsets.UTF_8)),
+                )
+            }
+            return null
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {

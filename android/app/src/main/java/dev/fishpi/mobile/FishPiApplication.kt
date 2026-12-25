@@ -15,6 +15,7 @@ class FishPiApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        dev.fishpi.mobile.platform.observeFileDownloads(this)
         RealtimeNotifier.ensureChannels(this)
         RealtimeLifecycleController.attach(this)
 

@@ -185,7 +185,9 @@ class SessionStore(context: Context) {
         UpdateChannel.fromKey(prefs.getString(KEY_UPDATE_CHANNEL, ""))
 
     fun saveUpdateChannel(channel: UpdateChannel) {
-        prefs.edit().putString(KEY_UPDATE_CHANNEL, channel.key).apply()
+        if (channel == getUpdateChannel()) return
+        prefs.edit().putString(KEY_UPDATE_CHANNEL, channel.key)
+            .remove(KEY_UPDATE_CHECK_AT).remove(KEY_UPDATE_CHECK_RESULT).apply()
     }
 
     fun getUpdateCheckAt(): Long = prefs.getLong(KEY_UPDATE_CHECK_AT, 0L)

@@ -22,6 +22,7 @@ object UpdateDownloader {
         expectedSha256: String,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
     ): File {
+        require(validDigest(expectedSha256)) { "缺少有效的安装包校验信息" }
         val directory = File(context.cacheDir, "updates").apply { mkdirs() }
         directory.listFiles()?.forEach { it.delete() }
         val target = File(directory, "fishpi-update.apk")
@@ -74,12 +75,8 @@ object UpdateDownloader {
                 }
             }
             onProgress(downloaded, totalBytes)
-            if (expectedSha256.isNotBlank()) {
-                val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-                if (!actual.equals(expectedSha256.trim(), ignoreCase = true)) {
-                    error("安装包校验失败")
-                }
-            }
+            val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+            if (!actual.equals(expectedSha256, ignoreCase = true)) error("安装包校验失败")
         }
     }
 }

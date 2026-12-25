@@ -128,17 +128,6 @@ call!(Java_dev_fishpi_mobile_data_account_AccountNative_current, _e, handle => {
     run(registry::current(handle))
 });
 
-call_session!(Java_dev_fishpi_mobile_data_account_AccountNative_websiteCookies, _e, handle, session => {
-    Ok(json!(session.website_cookies().await?))
-});
-
-call_session!(Java_dev_fishpi_mobile_data_account_AccountNative_websiteRefresh, _e, handle, session => {
-    session.refresh().await?;
-    let access_token = session.access_token().await?;
-    let cookies = session.website_cookies().await?;
-    Ok(json!({"accessToken": access_token, "cookies": cookies}))
-});
-
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_fishpi_mobile_data_account_AccountNative_isEnded(
     _env: JNIEnv,
