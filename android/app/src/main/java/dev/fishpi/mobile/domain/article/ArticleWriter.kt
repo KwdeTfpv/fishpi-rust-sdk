@@ -15,7 +15,17 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
-internal class ArticleWriter(context: Context, private val owner: Long) {
+internal class ArticleWriter(context: Context, private val owner: Long, account: String) {
+    private val journal = dev.fishpi.mobile.data.SubmissionJournal(context, owner, account, "writer")
+    private var pending: dev.fishpi.mobile.data.Submission? = null
+    var draftsMore by mutableStateOf(false)
+        private set
+    private var draftsPage = 0
+    private var retryAppend = false
+    private var draftsJob: Job? = null
+    private var preview: String? = null
+    var summary by mutableStateOf("")
+        private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val body = ArticleMedia(context, owner, scope)
     val reward = ArticleMedia(context, owner, scope)
@@ -76,12 +86,14 @@ internal class ArticleWriter(context: Context, private val owner: Long) {
     }
 
     fun open(id: String) {
-        openJob?.cancel()
+        newForm()
+        pending = null
         openFailed = null
         error = null
         draftLoading = true
         openJob = scope.launch {
             try {
+                if (recover() || id.isBlank()) return@launch
                 val r = articleRead { ArticlePages.openDraft(owner, id) }
                 form = JSONObject(r.get("form").toString()).articleForm(id, true)
                 saved = form
@@ -94,7 +106,7 @@ internal class ArticleWriter(context: Context, private val owner: Long) {
                 openFailed = id
                 error = e.articleError()
             } finally {
-                draftLoading = false
+                if (coroutineContext[Job]?.isActive == true) draftLoading = false
             }
         }
     }
@@ -106,49 +118,81 @@ internal class ArticleWriter(context: Context, private val owner: Long) {
         error = null
     }
 
-    fun listDrafts() {
+    fun retryDrafts() = listDrafts(retryAppend)
+
+    fun listDrafts(append: Boolean = false) {
+        if (append && (!draftsMore || loadingDrafts)) return
+        draftsJob?.cancel()
+        val next = if (append) draftsPage + 1 else 1
+        retryAppend = append
         loadingDrafts = true
         draftsError = null
-        scope.launch {
+        draftsJob = scope.launch {
             try {
-                val r = articleRead { ArticlePages.drafts(owner, 1) }
-                drafts = r.rows().map { row ->
+                val r = articleRead { ArticlePages.drafts(owner, next) }
+                val rows = r.rows().map { row ->
                     ArticleDraft(
                         row.getString("id"), row.optString("title"), row.optString("tags"),
                         row.optString("summary"), articleTime(row.optLong("updatedAt")),
                     )
                 }
+                draftsMore = r.getBoolean("more")
+                drafts = ((if (append) drafts else emptyList()) + rows).distinctBy { it.id }
+                draftsPage = next
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 draftsError = e.articleError()
             } finally {
-                loadingDrafts = false
+                if (coroutineContext[Job]?.isActive == true) loadingDrafts = false
             }
         }
     }
 
     fun delete(id: String) {
-        if (deleteJob?.isActive == true) return
+        if (loadingDrafts || deleteJob?.isActive == true) return
+        loadingDrafts = true
+        retryAppend = false
+        draftsError = null
         deleteJob = scope.launch {
             try {
                 articleRead { ArticlePages.deleteDraft(owner, id, UUID.randomUUID().toString()) }
                 drafts = drafts.filterNot { it.id == id }
                 notice = "草稿已删除"
+                listDrafts()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                draftsError = e.articleError()
+                loadingDrafts = false
+                draftsError = "删除未确认，请刷新草稿箱核对。${e.articleError()}"
             }
         }
     }
 
-    fun payload(publishing: Boolean): String? {
+    var validationAttempt by mutableStateOf(0)
+        private set
+
+    fun clearIssue() {
+        if (locked) return
         invalid = null
-        val content = try { body.resolved() } catch (e: Exception) { error = e.message ?: "正文附件未完成"; return null }
-        val paid = try { reward.resolved() } catch (e: Exception) { error = e.message ?: "打赏附件未完成"; return null }
+        error = null
+    }
+
+    private fun payload(publishing: Boolean): String? {
+        validationAttempt++
+        clearIssue()
+        val content = try { body.resolved() } catch (e: Exception) {
+            invalid = "正文附件"
+            error = e.message ?: "正文附件未完成"
+            return null
+        }
+        val paid = try { reward.resolved() } catch (e: Exception) {
+            invalid = "打赏附件"
+            error = e.message ?: "打赏附件未完成"
+            return null
+        }
         val value = form.copy(content = content, rewardContent = paid, tags = normalizedArticleTags(form.tags))
-        value.validationIssue(publishing, saved)?.let { issue ->
+        value.validationIssue(publishing)?.let { issue ->
             invalid = issue.first
             error = issue.second
             return null
@@ -165,36 +209,14 @@ internal class ArticleWriter(context: Context, private val owner: Long) {
     fun save() {
         if (locked) return
         val values = payload(false) ?: return
-        busy = true
-        error = null
-        scope.launch {
-            try {
-                val key = UUID.randomUUID().toString()
-                val r = articleRead { ArticlePages.saveDraft(owner, form.draftId, values, key) }
-                val actual = r.optString("id").trim().takeUnless { it.isBlank() || it == "null" } ?: form.draftId
-                if (actual.isBlank()) {
-                    submittedWithoutId = true
-                    needsDraftCheck = true
-                    error = "服务已接受保存，但没有返回草稿编号。请检查草稿箱，避免重复创建。"
-                } else {
-                    form = form.copy(draftId = actual)
-                    saved = form.copy(content = body.text, rewardContent = reward.text)
-                    notice = "草稿已保存"
-                    listDrafts()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = e.articleError()
-            } finally {
-                busy = false
-            }
-        }
+        submit(values, null)
     }
 
     fun requestPublish() {
         if (locked || confirming) return
-        if (payload(true) != null) confirming = true
+        preview = payload(true) ?: return
+        summary = form.publishSummary()
+        confirming = true
     }
     fun cancelPublish() { confirming = false }
 
@@ -202,25 +224,92 @@ internal class ArticleWriter(context: Context, private val owner: Long) {
         if (locked || !confirming) return
         confirming = false
         val values = payload(true) ?: return
+        if (values != preview) { requestPublish(); return }
+        submit(values, good)
+    }
+
+    private fun submit(values: String, good: Boolean?) {
+        val record = JSONObject().put("values", values).put("draft", form.draftId).put("good", good)
+        send(dev.fishpi.mobile.data.Submission(record.toString()), false)
+    }
+
+    private suspend fun recover(): Boolean {
+        val request = journal.pending() ?: return false
+        val record = JSONObject(request.body)
+        val draft = !record.has("good")
+        val id = record.getString("draft")
+        val values = JSONObject(record.getString("values"))
+        form = values.articleForm(id, draft)
+        body.reset(form.content)
+        reward.reset(form.rewardContent)
+        pending = request
+        submittedWithoutId = true
+        needsDraftCheck = draft
+        summary = if (draft) "保存草稿：${form.title}" else (if (record.getBoolean("good")) "优质发布" else "普通发布") + "\n" + form.publishSummary()
+        error = "上次${if (draft) "保存" else "发布"}结果未确认。请先核对，避免重复创建。"
+        instance++
+        return true
+    }
+
+    fun stopTracking() {
+        val request = pending ?: return
+        if (!submittedWithoutId || busy) return
+        busy = true
+        scope.launch {
+            try {
+                journal.stopTracking(request)
+                pending = null
+                newForm()
+                notice = "已结束本机核对，未再次提交。"
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = "未能结束核对，请检查存储或等待提交完成。" }
+            finally { busy = false }
+        }
+    }
+
+    fun replay() {
+        if (submittedWithoutId && !busy) pending?.let { send(it, true) }
+    }
+
+    private fun send(request: dev.fishpi.mobile.data.Submission, replay: Boolean) {
         busy = true
         error = null
         scope.launch {
             try {
-                val key = UUID.randomUUID().toString()
-                val r = articleRead { ArticlePages.publish(owner, form.draftId, values, good, key) }
-                val id = r.optString("id").trim()
-                if (id.isBlank() || id == "null") {
-                    submittedWithoutId = true
-                    needsDraftCheck = form.draftId.isBlank()
-                    error = "服务已接受发布，但未返回文章编号。请到帖子列表核对，不要重复发布。"
+                val record = JSONObject(request.body)
+                val draft = !record.has("good")
+                val original = record.getString("draft")
+                val values = record.getString("values")
+                val actual = journal.execute(request, replay) {
+                    val r = articleRead {
+                        if (draft) ArticlePages.saveDraft(owner, original, values, request.key)
+                        else ArticlePages.publish(owner, original, values, record.getBoolean("good"), request.key)
+                    }
+                    r.getString("id").also {
+                        check(it.isNotBlank() && it != "null" && (!draft || original.isBlank() || it == original))
+                    }
+                }
+                pending = null
+                submittedWithoutId = false
+                needsDraftCheck = false
+                if (draft) {
+                    form = form.copy(draftId = actual)
+                    saved = form.copy(content = body.text, rewardContent = reward.text)
+                    notice = "草稿已保存"
+                    listDrafts()
+                    if (replay) open(actual)
                 } else {
-                    published = id
+                    published = actual
                     notice = "帖子已发布"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.articleError()
+                try {
+                    if (!recover()) error = e.articleError()
+                    else error = "${e.articleError()}。$error"
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { error = "无法读取提交记录，请检查设备存储后再核对。" }
             } finally {
                 busy = false
             }
