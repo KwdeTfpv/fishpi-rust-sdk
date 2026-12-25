@@ -10,7 +10,6 @@ import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
@@ -46,7 +45,6 @@ import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.compat.content.safeWebSource
-import dev.fishpi.mobile.compat.content.LibraryController
 import dev.fishpi.mobile.compat.content.rememberLibraryController
 import dev.fishpi.mobile.rememberFishPiImageLoader
 import dev.fishpi.mobile.ui.components.FishPiFullScreenDialog
@@ -58,7 +56,6 @@ import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitDialog
 import dev.fishpi.mobile.ui.kit.KitDropdownItem
 import dev.fishpi.mobile.ui.kit.KitDropdownMenu
-import dev.fishpi.mobile.ui.kit.KitProgressBar
 import dev.fishpi.mobile.ui.kit.KitTextField
 import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.kit.KitTopBar
@@ -163,10 +160,25 @@ internal fun EmojiLibrary(handle: Long, onDismiss: () -> Unit) {
     val edit = action ?: return
     val close = { action = null; item = null }
     val valid = when (edit) { EditEmoji.Add -> safeWebSource(value) != null; EditEmoji.Copy -> group.isNotBlank(); EditEmoji.Create, EditEmoji.Label -> value.isNotBlank(); else -> true }
-    KitDialog(onDismissRequest = close, title = edit.label, confirmLabel = "确定", confirmEnabled = valid && editable, onConfirm = { state.apply(edit, selected, value, group, close) }) {
+    val removal = remember(edit, selected) { state.selectedGroup.takeIf { edit == EditEmoji.Remove } }
+    val confirm = when (removal?.isDefault) {
+        true -> "从所有分组移除"
+        false -> "仅从此组移除"
+        null -> "确定"
+    }
+    KitDialog(onDismissRequest = { if (!state.busy) close() }, title = edit.label, confirmLabel = confirm,
+        confirmEnabled = valid && editable && (edit != EditEmoji.Remove || removal != null && removal == state.selectedGroup),
+        onConfirm = { state.apply(edit, selected, value, group, removal, close) }) {
         Column { state.error?.let { Text(it, color = Kit.colors.danger) }; when (edit) {
             EditEmoji.DeleteGroup -> Text("删除「${state.selectedGroup?.name.orEmpty()}」？此操作不可撤销。")
-            EditEmoji.Remove -> Text("从当前分组移除「${selected?.name.orEmpty().ifBlank { "此表情" }}」？")
+            EditEmoji.Remove -> {
+                val name = selected?.name.orEmpty().ifBlank { "此表情" }
+                Text(when {
+                    removal == null || removal != state.selectedGroup -> "分组已变化，请关闭后重新选择。"
+                    removal.isDefault -> "从「全部」移除「$name」？所有自定义分组中的这个表情也会一并移除。"
+                    else -> "仅从「${removal.name}」移除「$name」？其他分组不受影响。"
+                })
+            }
             EditEmoji.Copy -> androidx.compose.foundation.lazy.LazyColumn { items(state.groups.filterNot { it.id == state.selectedGroupId }) { g -> KitChip(g.name.ifBlank { "全部" }, group == g.id, { group = g.id }) } }
             else -> KitTextField(value = value, onValueChange = { value = it }, singleLine = true, label = if (edit == EditEmoji.Add) "图片网址（HTTP / HTTPS）" else "名称")
         } }
@@ -311,10 +323,3 @@ private fun OrderPage(title: String, hint: String, rows: SnapshotStateList<Order
         }
     }
 }
-
-
-
-
-
-
-

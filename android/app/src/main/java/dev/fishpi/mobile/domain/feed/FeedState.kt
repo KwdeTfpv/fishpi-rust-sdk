@@ -8,7 +8,6 @@ internal data class FeedEntry(
     val nickname: String,
     val avatar: String,
     val timestamp: String,
-    val source: String,
     val html: String,
 )
 
@@ -20,7 +19,6 @@ internal data class FeedTimeline(
     val loadingOlder: Boolean = false,
     val refreshError: String? = null,
     val olderError: String? = null,
-    val streamError: String? = null,
 )
 
 internal data class FeedAttachment(
@@ -30,8 +28,6 @@ internal data class FeedAttachment(
     val video: Boolean,
     val referenced: Boolean,
     val status: Status,
-    val statusLabel: String,
-    val canRetry: Boolean,
 ) {
     enum class Status { Uploading, Uploaded, Failed }
 }
@@ -52,7 +48,6 @@ internal data class FeedDraft(
 internal sealed interface FeedAction {
     data object Refresh : FeedAction
     data object Older : FeedAction
-    data object Reconnect : FeedAction
     data class Edit(val text: String) : FeedAction
     data class PickAttachment(val uri: Uri, val video: Boolean) : FeedAction
     data class RemoveAttachment(val id: Long) : FeedAction

@@ -131,7 +131,7 @@ internal fun AccountHost(
     val latestRoomVisibility by rememberUpdatedState(roomVisible)
     val homeScope = remember(session.handle) { CoroutineScope(scope.coroutineContext + SupervisorJob()) }
     val home = remember(homeScope) { HomeController(application, session.handle, session.user.displayName, 0L, scope = homeScope) }
-    val feed = remember(session.handle) { FeedController(application, session.handle, session.user.userName) }
+    val feed = remember(session.handle) { FeedController(application, session.handle) }
     val chat = remember(session.handle) {
         ChatController(application, session.handle, session.user.userId, session.user.userName, session.user.userAvatarUrl, session.user.canRevokeOthers, session.user.userNickname)
     }

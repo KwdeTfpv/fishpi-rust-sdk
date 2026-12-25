@@ -96,9 +96,13 @@ internal class LibraryController(context: Context, private val handle: Long, pri
         }
     }
 
-    fun apply(action: EditEmoji, choice: EmojiChoice?, value: String, destination: String, done: () -> Unit) {
+    fun apply(action: EditEmoji, choice: EmojiChoice?, value: String, destination: String, removal: EmojiGroupChoice?, done: () -> Unit) {
         val group = records.find { it.id == selectedGroupId }
         val item = assets.find { it.id == choice?.id }
+        if (action == EditEmoji.Remove && (group == null || group.choice() != removal || item == null || item.groupId != group.id || item.choice() != choice)) {
+            error = "分组或表情已变化，请刷新后重新确认"
+            return
+        }
         val id = selectedGroupId
         val name = value.trim()
         val parts = listOf(action.name) + when (action) {

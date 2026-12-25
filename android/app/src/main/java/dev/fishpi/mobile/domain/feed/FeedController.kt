@@ -22,14 +22,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal class FeedController(context: Context, val sessionHandle: Long, val userName: String) {
+internal class FeedController(context: Context, val sessionHandle: Long) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val api = HomeFeedAccount(sessionHandle)
     private val reviews = HomeFeedReviews(context, sessionHandle)
     private val reader = FeedReader(scope, api, sessionHandle)
     val timeline = reader.timeline
-    private val queue = AttachmentUploadQueue.shared(context)
-    private val uploads = UploadSession(sessionHandle, queue)
+    private val uploads = UploadSession(sessionHandle, AttachmentUploadQueue.shared(context))
     private val _draft = MutableStateFlow(FeedDraft(status = FeedPublishStatus.Restoring))
     val draft = _draft.asStateFlow()
     private var attachments = ComposerAttachments()
@@ -48,7 +47,6 @@ internal class FeedController(context: Context, val sessionHandle: Long, val use
         when (action) {
             FeedAction.Refresh -> reader.refresh()
             FeedAction.Older -> reader.older()
-            FeedAction.Reconnect -> reader.reconnect()
             is FeedAction.Edit -> ifEditable { setText(action.text) }
             is FeedAction.PickAttachment -> ifEditable {
                 val (next, input) = try { uploads.attach(attachments, _draft.value.text, _draft.value.text.length, action.uri, action.video) }
@@ -61,9 +59,7 @@ internal class FeedController(context: Context, val sessionHandle: Long, val use
                 val (next, input) = uploads.remove(attachments, _draft.value.text, item.index) ?: return@ifEditable
                 setText(input, next)
             }
-            is FeedAction.RetryAttachment -> ifEditable {
-                if (_draft.value.attachments.any { it.id == action.id && it.canRetry }) uploads.retry(action.id)
-            }
+            is FeedAction.RetryAttachment -> ifEditable { uploads.retry(attachments, action.id) }
             is FeedAction.PickerError -> ifEditable { _draft.update { it.copy(error = action.message) } }
             is FeedAction.PickEmoji -> ifEditable {
                 setText(appendDraftBlock(_draft.value.text, action.markdown))
@@ -97,7 +93,7 @@ internal class FeedController(context: Context, val sessionHandle: Long, val use
                 AttachmentUpload.Status.Uploading -> FeedAttachment.Status.Uploading
                 AttachmentUpload.Status.Done -> FeedAttachment.Status.Uploaded
                 AttachmentUpload.Status.Failed -> FeedAttachment.Status.Failed
-            }, it.statusLabel, it.canRetry)
+            })
     }
 
     private fun restore() {
@@ -130,10 +126,10 @@ internal class FeedController(context: Context, val sessionHandle: Long, val use
                 fail("引用的附件尚未成功上传，请核对附件状态，重试或移除后再发布。")
                 return@launch
             }
-            val text = try { settled.resolve(raw).trim() }
+            val text = try { settled.resolve(raw) }
             catch (e: IllegalStateException) { fail(e.message ?: "附件引用无效，请检查后再发布。"); return@launch }
-            if (text.codePointCount(0, text.length) !in 1..512) {
-                fail("发布正文（含附件链接）去除首尾空白后须为 1 至 512 个字符。")
+            if (text.isBlank() || text.codePointCount(0, text.length) > 512) {
+                fail("发布正文（含附件链接）不能为空且不能超过 512 个字符。")
                 return@launch
             }
             val intent = PublicationIntent(text)

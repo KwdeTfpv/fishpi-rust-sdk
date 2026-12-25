@@ -4,7 +4,6 @@ import dev.fishpi.mobile.data.HomeFeedAccount
 import dev.fishpi.mobile.data.MoonRow
 import dev.fishpi.mobile.data.SessionStream
 import dev.fishpi.mobile.data.homeFeedError
-import dev.fishpi.mobile.data.streamError
 import dev.fishpi.mobile.utils.toChatTimeLabel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +33,7 @@ internal class FeedReader(private val scope: CoroutineScope, private val api: Ho
             startStream()
         } else {
             stream.stop()
+            if (read?.isActive == true || reconcileAgain) deferredRefresh = true
             read?.cancel(); read = null
             reconcileAgain = false
             state.update { it.copy(refreshing = false, loadingOlder = false) }
@@ -42,23 +42,13 @@ internal class FeedReader(private val scope: CoroutineScope, private val api: Ho
 
     private fun startStream() {
         stream.start(scope, handle) { frame ->
-            when (frame.getString("type")) {
-                "ready" -> state.update { it.copy(streamError = null) }
-                "failed", "ended" -> state.update { it.copy(streamError = frame.streamError()) }
-                "reconnecting" -> state.update { it.copy(streamError = "实时订阅正在重新连接，仍可手动刷新。") }
-                "breezemoonsChanged" -> {
-                    val ready = frame.optString("reason") == "ready"
-                    val busy = read?.isActive == true
-                    val settled = SystemClock.elapsedRealtime() - lastLoadedAt < 2_000L
-                    if (!(ready && (busy || settled))) {
-                        if (busy) reconcileAgain = true else reconcile()
-                    }
-                }
-            }
+            if (frame.getString("type") != "breezemoonsChanged") return@start
+            val ready = frame.optString("reason") == "ready"
+            val settled = SystemClock.elapsedRealtime() - lastLoadedAt < 2_000L
+            if (read?.isActive == true) reconcileAgain = true
+            else if (!ready || !settled) reconcile()
         }
     }
-
-    fun reconnect() { if (active) startStream() }
 
     fun refresh() {
         if (!active) { deferredRefresh = true; return }
@@ -103,12 +93,13 @@ internal class FeedReader(private val scope: CoroutineScope, private val api: Ho
                 state.update { it.copy(refreshing = false, loadingOlder = false, refreshError = if (append) it.refreshError else message,
                     olderError = if (append) message else null) }
             }
-            if (active && reconcileAgain) { reconcileAgain = false; reconcile() }
+            if (read == coroutineContext[Job]) {
+                read = null
+                if (active && reconcileAgain) { reconcileAgain = false; reconcile() }
+            }
         }
     }
 }
 
 private fun MoonRow.toEntry() = FeedEntry(id, author, nickname, avatar,
-    createdAt.toChatTimeLabel() + if (updatedAt != createdAt) " · 已编辑 ${updatedAt.toChatTimeLabel()}" else "", source, html)
-
-
+    createdAt.toChatTimeLabel() + if (updatedAt != createdAt) " · 已编辑 ${updatedAt.toChatTimeLabel()}" else "", html)

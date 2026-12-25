@@ -1,49 +1,26 @@
 package dev.fishpi.mobile.compat.feed
 
 import android.net.Uri
-import android.text.Html
-import android.text.SpannableStringBuilder
-import android.text.TextPaint
-import android.text.method.LinkMovementMethod
-import android.text.style.ClickableSpan
-import android.text.style.URLSpan
-import android.view.View
-import android.widget.TextView
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.viewinterop.AndroidView
 import coil3.compose.AsyncImage
 import dev.fishpi.mobile.rememberFishPiImageLoader
-import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.media.rememberChatAttachmentPicker
 import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
-import dev.fishpi.mobile.utils.decodeBasicHtmlEntities
-import dev.fishpi.mobile.utils.isDirectVideoUrl
-import dev.fishpi.mobile.utils.normalizeWebUrl
-import dev.fishpi.mobile.utils.toFishPiMemberNameOrNull
 
 internal data class FeedMediaPicker(val gallery: () -> Unit, val camera: () -> Unit)
 
 @Composable
-internal fun rememberFeedMediaPicker(onPicked: (Uri, Boolean) -> Unit, onError: (String) -> Unit): FeedMediaPicker {
+internal fun rememberFeedMediaPicker(onPicked: (Uri, Boolean) -> Unit, onError: (String) -> Unit, restoring: Boolean = false): FeedMediaPicker {
     val currentPicked by rememberUpdatedState(onPicked)
     val currentError by rememberUpdatedState(onError)
     val picker = rememberChatAttachmentPicker(
+        draftKey = "publication",
+        restoring = restoring,
         onPicked = { uri, video -> currentPicked(uri, video) },
         onError = { currentError(it) },
     )
