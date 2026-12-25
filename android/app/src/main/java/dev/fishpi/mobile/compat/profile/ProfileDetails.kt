@@ -47,7 +47,7 @@ internal fun ProfileContent(state: ProfileState, posts: Boolean, close: () -> Un
     val more = if (posts) ProfileAction.MorePosts else ProfileAction.MoreMoons
     val postsList = remember { LazyListState() }
     val moonsList = remember { LazyListState() }
-    LaunchedEffect(posts, state.user) {
+    LaunchedEffect(posts, state.user, page.next, page.error) {
         if (state.user != null && page.next == 1 && page.error == null) send(more)
     }
     Column(Modifier.fillMaxSize()) {
@@ -62,6 +62,7 @@ internal fun ProfileContent(state: ProfileState, posts: Boolean, close: () -> Un
                 if (posts) items(state.posts.rows, key = { it.id }) { a -> PostContentRow(a) { article(a.id, a.title) } } else items(state.moons.rows, key = { it.id }) { m -> MoonContentRow(m, user) }
                 item { when {
                     page.loading || state.loading -> KitSkeletonList(rows = 2, modifier = Modifier.padding(vertical = Kit.sizes.item))
+                    state.user == null && state.error != null -> KitEmpty("资料未能加载", state.error, "重试", { send(ProfileAction.Refresh) })
                     page.denied -> KitEmpty("内容不可见", "对方设置了隐私权限，只能查看公开资料。")
                     page.error != null -> KitEmpty("内容未能完整加载", page.error, "重试", { send(ProfileAction.Refresh) })
                     page.rows.isEmpty() -> KitEmpty(if (posts) "暂无帖子" else "暂无清风明月")

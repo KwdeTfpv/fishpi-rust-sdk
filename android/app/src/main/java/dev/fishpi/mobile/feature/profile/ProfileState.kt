@@ -7,6 +7,10 @@ internal data class ProfileState(
     val user: MemberIdentity? = null,
     val loading: Boolean = true,
     val error: String? = null,
+    val canAdmin: Boolean = false,
+    val adminError: String? = null,
+    val selfCardBackground: String = "",
+    val cardBackgroundError: String? = null,
     val followingCount: Long? = null,
     val followersCount: Long? = null,
     val followingCountError: String? = null,
@@ -19,5 +23,12 @@ internal data class ProfileState(
     val medals: MemberPage<ProfileMedal> = MemberPage(),
     val transferOpen: Boolean = false,
 ) {
-    val summaryError: String? get() = listOfNotNull(error,followingCountError,followersCountError).takeIf { it.isNotEmpty() }?.joinToString("\n")
+    val cardBackground: String get() = user?.cardBg.orEmpty().ifBlank { selfCardBackground }
+    val summaryError: String? get() {
+        if (user == null) return error
+        return listOfNotNull(
+            error, followingCountError, followersCountError, adminError,
+            cardBackgroundError.takeIf { cardBackground.isBlank() },
+        ).takeIf { it.isNotEmpty() }?.joinToString("\n")
+    }
 }

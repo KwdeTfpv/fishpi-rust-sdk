@@ -36,47 +36,75 @@ internal class ProfileController(private val session: AppSession, private val ta
     }
 
     fun refresh() {
-        if (model.value.followBusy) return
-        reads.cancel(); reads = SupervisorJob(life)
-        model.value = ProfileState(transferOpen=model.value.transferOpen)
+        if (!life.isActive || model.value.followBusy) return
+        reads.cancel()
+        reads = SupervisorJob(life)
+        model.value = ProfileState(transferOpen = model.value.transferOpen)
+        if (target == null) readSelfDetails()
         scope.launch(reads) {
             try {
                 val user = member.identity(target)
+                ensureActive()
                 if (target == null && user.id != session.user.userId) throw AccountFailure("protocol", "identity_mismatch")
                 model.update { it.copy(user=user, loading=false) }
                 count(user,true); count(user,false)
                 dispatch(ProfileAction.MoreMedals)
                 if (target != null && user.id != session.user.userId) readFollow(user)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { model.update { it.copy(loading=false, error=profileError(e,"读取资料")) } }
+            catch (e: Exception) {
+                ensureActive()
+                model.update { it.copy(loading = false, error = profileError(e, "读取资料")) }
+            }
         }
     }
 
-    private fun <T> read(action: String, load: suspend () -> T, accept: ProfileState.(T) -> ProfileState, reject: ProfileState.(String) -> ProfileState) {
+    private fun readSelfDetails() {
+        read(
+            load = {
+                val capabilities = AdminAccount(session.handle).capabilities()
+                if (capabilities.userId != session.user.userId) throw AccountFailure("protocol", "identity_mismatch")
+                capabilities.canAccessAdmin
+            },
+            accept = { copy(canAdmin = it, adminError = null) },
+            reject = { copy(canAdmin = false, adminError = it.optionalDetailError("读取管理权限")) },
+        )
+        read(
+            load = { PreferencesAccount(session.handle).cardBackground() },
+            accept = { copy(selfCardBackground = it, cardBackgroundError = null) },
+            reject = { copy(selfCardBackground = "", cardBackgroundError = it.optionalDetailError("读取名片背景")) },
+        )
+    }
+
+    private fun Exception.optionalDetailError(action: String): String? =
+        if (this is AccountFailure && (status == 403 || code == "insufficient_scope")) null else profileError(this, action)
+
+    private fun <T> read(load: suspend () -> T, accept: ProfileState.(T) -> ProfileState, reject: ProfileState.(Exception) -> ProfileState) {
         scope.launch(reads) {
-            try { val value = load(); model.update { it.accept(value) } }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { model.update { it.reject(profileError(e,action,true)) } }
+            try {
+                val value = load()
+                ensureActive()
+                model.update { it.accept(value) }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                ensureActive()
+                model.update { it.reject(e) }
+            }
         }
     }
     private var countVersion = 0L
     private fun count(user: MemberIdentity, followers: Boolean) {
         val version = if (followers) ++countVersion else countVersion
         val label = if (followers) "读取粉丝数" else "读取关注数"
-        scope.launch(reads) {
-            try {
-                val total = member.count(user.name, followers)
-                model.update { if (followers && countVersion != version) it else if (followers) it.copy(followersCount=total,followersCountError=null) else it.copy(followingCount=total,followingCountError=null) }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                val hidden = e is AccountFailure && (e.status == 403 || e.status == 401 || e.kind == "expired" || e.code == "insufficient_scope")
-                model.update {
-                    if (followers && countVersion != version) it
-                    else if (followers) it.copy(followersCount=null,followersCountError=if (hidden) null else profileError(e,label,true))
-                    else it.copy(followingCount=null,followingCountError=if (hidden) null else profileError(e,label,true))
-                }
-            }
+        fun ProfileState.withCount(total: Long?, error: String?) = when {
+            !followers -> copy(followingCount = total, followingCountError = error)
+            countVersion != version -> this
+            else -> copy(followersCount = total, followersCountError = error)
         }
+        read(
+            load = { member.count(user.name, followers) },
+            accept = { withCount(it, null) },
+            reject = { withCount(null, if (it.contentDenied()) null else profileError(it, label, true)) },
+        )
     }
     private fun <T> page(get: (ProfileState) -> MemberPage<T>, set: ProfileState.(MemberPage<T>) -> ProfileState, key: (T) -> String,
         label: String, load: suspend (MemberIdentity,Int) -> HomeFeedPage<T>) {
@@ -85,23 +113,32 @@ internal class ProfileController(private val session: AppSession, private val ta
         val requested = before.next ?: return
         if (before.loading) return
         model.update { it.set(before.copy(loading=true,error=null)) }
-        scope.launch(reads) {
-            try {
-                val result = load(user,requested)
+        read(
+            load = {
+                val result = load(user, requested)
                 if (result.page != requested || result.rows.any { key(it).isBlank() }) throw AccountFailure("protocol")
                 val rows = (before.rows + result.rows).distinctBy(key)
-                model.update { it.set(MemberPage(rows, if (result.hasMore) requested+1 else null)) }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) {
-                val denied = e is AccountFailure && (e.status == 403 || e.status == 401 || e.kind == "expired" || e.code == "insufficient_scope")
-                model.update { it.set((if (denied) MemberPage<T>(next=null,denied=true) else before).copy(error=profileError(e,label,true))) }
-            }
-        }
+                MemberPage(rows, if (result.hasMore) requested + 1 else null)
+            },
+            accept = { this.set(it) },
+            reject = {
+                val page = if (it.contentDenied()) MemberPage<T>(next = null, denied = true) else before
+                this.set(page.copy(error = profileError(it, label, true)))
+            },
+        )
     }
+
+    private fun Exception.contentDenied() = this is AccountFailure &&
+        (status == 403 || status == 401 || kind == "expired" || code == "insufficient_scope")
+
     private fun readFollow(user: MemberIdentity) {
         if (user.id == session.user.userId || model.value.followBusy) return
         model.update { it.copy(following=null,followBusy=true,followError=null) }
-        read("核对关注状态", { member.following(user.id) }, { copy(following=it,followBusy=false) }, { copy(followBusy=false,followError=it) })
+        read(
+            load = { member.following(user.id) },
+            accept = { copy(following = it, followBusy = false) },
+            reject = { copy(followBusy = false, followError = profileError(it, "核对关注状态", true)) },
+        )
     }
     private fun toggleFollow() {
         val before = model.value

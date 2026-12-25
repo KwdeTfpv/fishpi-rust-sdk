@@ -11,8 +11,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import dev.fishpi.mobile.compat.content.ReportDialog
 import dev.fishpi.mobile.compat.routes.LegacyRouteBindings
-import dev.fishpi.mobile.data.AdminAccount
-import dev.fishpi.mobile.data.PreferencesAccount
 import dev.fishpi.mobile.feature.profile.*
 import dev.fishpi.mobile.ui.components.FishPiAvatar
 import dev.fishpi.mobile.ui.content.EmojiLibrary
@@ -38,20 +36,7 @@ private fun ProfileSurface(b: LegacyRouteBindings, target: String?, layout: Home
     val session = b.session
     key(session.handle, session.user.userId, target) {
         val controller = remember { ProfileController(session, target) }
-        val adminAccount = remember(session.handle) { AdminAccount(session.handle) }
-        var canAdmin by remember(session.handle, target) { mutableStateOf(false) }
-        LaunchedEffect(session.handle, target) {
-            if (target == null) {
-                canAdmin = runCatching { adminAccount.capabilities().canAccessAdmin }.getOrDefault(false)
-            }
-        }
         val state by controller.state.collectAsState()
-        var selfCardBg by remember(session.handle) { mutableStateOf("") }
-        LaunchedEffect(session.handle, target) {
-            if (target == null) {
-                selfCardBg = runCatching { PreferencesAccount(session.handle).cardBackground() }.getOrDefault("")
-            }
-        }
         val send = controller::dispatch
         val navigateNow by rememberUpdatedState(navigate)
         val articleNow by rememberUpdatedState(article)
@@ -106,7 +91,7 @@ private fun ProfileSurface(b: LegacyRouteBindings, target: String?, layout: Home
                     }
                 } else {
                     val moreMedals: (() -> Unit)? = if (state.medals.next != null) { { send(ProfileAction.MoreMedals) } } else null
-                    MePage(MeIdentity(u.displayName, u.name, u.role, u.intro, u.city.takeIf(String::isNotBlank).orEmpty(), u.points, state.followingCount, state.followersCount, u.number, u.onlineMinutes, u.latestLoginTime, u.homepage, u.isAdmin, u.cardBg.ifBlank { selfCardBg }), list, b.noticeUnread, { navigateNow(Destination.Notifications) }, { action -> when (action) {
+                    MePage(MeIdentity(u.displayName, u.name, u.role, u.intro, u.city.takeIf(String::isNotBlank).orEmpty(), u.points, state.followingCount, state.followersCount, u.number, u.onlineMinutes, u.latestLoginTime, u.homepage, u.isAdmin, state.cardBackground), list, b.noticeUnread, { navigateNow(Destination.Notifications) }, { action -> when (action) {
                         MeAction.Market -> navigateNow(Destination.Market)
                         MeAction.Settings -> navigateNow(Destination.Settings)
                         MeAction.DisplayPreferences -> navigateNow(Destination.DisplayPreferences)
@@ -115,7 +100,7 @@ private fun ProfileSurface(b: LegacyRouteBindings, target: String?, layout: Home
                         MeAction.Admin -> navigateNow(Destination.Admin)
                         MeAction.Transfer -> send(ProfileAction.OpenTransfer)
                         else -> page = action.name
-                    } }, { navigateNow(Destination.Points) }, { navigateNow(Destination.Relations(u.name, true)) }, { navigateNow(Destination.Relations(u.name, false)) }, state.summaryError, controller::refresh, state.medals.rows, remember(session.handle, u.id, u.name) { ProfileMedalImages(session.handle, u) }, state.medals.loading, state.medals.error, expanded, { expanded = !expanded }, moreMedals, { FishPiAvatar(u.avatar, u.displayName, "头像", size = 76.dp) }, true, admin = canAdmin)
+                    } }, { navigateNow(Destination.Points) }, { navigateNow(Destination.Relations(u.name, true)) }, { navigateNow(Destination.Relations(u.name, false)) }, state.summaryError, controller::refresh, state.medals.rows, remember(session.handle, u.id, u.name) { ProfileMedalImages(session.handle, u) }, state.medals.loading, state.medals.error, expanded, { expanded = !expanded }, moreMedals, { FishPiAvatar(u.avatar, u.displayName, "头像", size = 76.dp) }, true, admin = state.canAdmin)
                 }
             }
             if (self && page == "Emoji") EmojiLibrary(session.handle, close)
