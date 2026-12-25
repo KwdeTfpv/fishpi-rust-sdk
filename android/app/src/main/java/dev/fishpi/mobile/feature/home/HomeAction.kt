@@ -16,12 +16,4 @@ internal sealed interface HomeAction {
     data class ChangeWeekendMode(val value: String) : HomeAction
     data class ToggleCustomRestDay(val day: Int) : HomeAction
     data object SaveWorkSettings : HomeAction
-    data object OpenChat : HomeAction
-    data object OpenArticle : HomeAction
-    data class OpenArticleDetail(val articleId: String) : HomeAction
-    data object OpenBreezemoon : HomeAction
-    data object OpenStore : HomeAction
-    data object OpenProfile : HomeAction
-    data object OpenLivenessHelp : HomeAction
-    data object ClearError : HomeAction
 }

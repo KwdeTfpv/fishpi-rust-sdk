@@ -13,7 +13,7 @@ internal data class RewardOutcome(val message: String, val pendingDate: Int?, va
 internal class HomeRewards(private val api: HomeFeedAccount, private val reviews: HomeFeedReviews) {
     suspend fun submit(date: Int, review: Boolean): RewardOutcome {
         val intent = try {
-            val existing = reviews.reward()
+            val existing = reviews.rewards()[date]
             if (review && existing?.date != date || !review && existing != null) {
                 return RewardOutcome("本机领取记录已变化，请重新确认。", existing?.date)
             }
@@ -23,6 +23,7 @@ internal class HomeRewards(private val api: HomeFeedAccount, private val reviews
 
         val result = try {
             val receipt = api.claim(intent)
+            if (receipt.date != date || !receipt.claimed) return RewardOutcome("$date 领取回执不符，请使用原请求核对。", date)
             RewardOutcome("${receipt.date} 奖励已领取：${receipt.amount} 积分", null, confirmed = true)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {

@@ -75,9 +75,29 @@ internal class HomeFeedReviews(context: Context, private val handle: Long) {
     private suspend fun read(kind: String): JSONObject? = withContext(Dispatchers.IO) {
         synchronized(lock) { prefs.getString(record(kind), null)?.let(::JSONObject) }
     }
-    suspend fun reward() = read("reward")?.let { RewardIntent(it.getInt("date"), it.getString("key")) }
+    private fun pendingRewards(): Map<Int, RewardIntent> {
+        val value = prefs.getString(record("reward"), null)?.let(::JSONObject) ?: return emptyMap()
+        if (value.has("date")) {
+            val old = RewardIntent(value.getInt("date"), value.getString("key"))
+            return mapOf(old.date to old)
+        }
+        return value.keys().asSequence().associate { it.toInt() to RewardIntent(it.toInt(), value.getString(it)) }
+    }
+    suspend fun rewards() = withContext(Dispatchers.IO) { synchronized(lock) { pendingRewards() } }
+    private suspend fun update(intent: RewardIntent, finished: Boolean) = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            val entries = pendingRewards().toMutableMap()
+            if (finished) entries.remove(intent.date, intent) else {
+                check(intent.date !in entries)
+                entries[intent.date] = intent
+            }
+            val value = JSONObject()
+            entries.forEach { (date, entry) -> value.put(date.toString(), entry.key) }
+            check(prefs.edit().putString(record("reward"), value.toString()).commit())
+        }
+    }
     suspend fun publication() = read("publication")?.let { PublicationIntent(it.getString("content"), it.getString("key")) }
-    suspend fun save(intent: RewardIntent) = save("reward", JSONObject().put("date", intent.date).put("key", intent.key))
+    suspend fun save(intent: RewardIntent) = update(intent, false)
     suspend fun save(intent: PublicationIntent) = save("publication", JSONObject().put("content", intent.content).put("key", intent.key))
     private suspend fun save(kind: String, value: JSONObject) = withContext(Dispatchers.IO) {
         synchronized(lock) {
@@ -86,7 +106,7 @@ internal class HomeFeedReviews(context: Context, private val handle: Long) {
             if (!prefs.edit().putString(id, value.toString()).commit()) throw IOException("无法保存核对记录")
         }
     }
-    suspend fun finish(intent: RewardIntent) = clear("reward", intent.key)
+    suspend fun finish(intent: RewardIntent) = update(intent, true)
     suspend fun finish(intent: PublicationIntent) = clear("publication", intent.key)
     private suspend fun clear(kind: String, key: String) = withContext(Dispatchers.IO) {
         synchronized(lock) {

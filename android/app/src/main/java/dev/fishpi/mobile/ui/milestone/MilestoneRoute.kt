@@ -20,9 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -79,7 +77,6 @@ import dev.fishpi.mobile.ui.kit.KitBadge
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitButton
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitCard
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitChip
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
@@ -87,9 +84,7 @@ import dev.fishpi.mobile.ui.kit.KitDialog
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitEmpty
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitInlineLoading
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitPageLoading
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitHairline
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
@@ -99,9 +94,7 @@ import dev.fishpi.mobile.ui.kit.KitIconTile
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitPanel
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitProgressBar
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitRadius
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
@@ -121,9 +114,9 @@ import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
-internal fun MilestoneRoute(handle: Long, onBack: () -> Unit, onOpenUser: (String) -> Unit) {
+internal fun MilestoneRoute(handle: Long, account: String, onBack: () -> Unit, onOpenUser: (String) -> Unit) {
     val context = LocalContext.current
-    val controller = remember(handle) { MilestoneController(context, handle) }
+    val controller = remember(handle, account) { MilestoneController(context, handle, account) }
     DisposableEffect(controller) { onDispose { controller.close() } }
     val screen by controller.screen.collectAsStateWithLifecycle()
     val timeline by controller.timeline.collectAsStateWithLifecycle()
@@ -447,13 +440,23 @@ private fun ComposeScreen(controller: MilestoneController, state: MilestoneCompo
                 state.unknown -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
                     Text("投稿结果尚未确认", style = MaterialTheme.typography.titleSmall, color = Kit.colors.text)
                     Text(
-                        "请勿重复提交。先核对服务器上是否已有相同标题与日期的投稿。",
+                        "请先在我的投稿核对。使用原请求重试会取回原回执；若此前未送达，将实际提交审核。" +
+                            state.uploadedUrl?.let { "\n附件：$it\n说明：${state.caption}" }.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = Kit.colors.muted,
                     )
                     if (!state.checking) {
-                        KitTextAction("核对投稿", controller::checkUnknown, compact = true)
-                    }
+                        KitTextAction("查看我的投稿", controller::openSubmissions, compact = true)
+                        KitTextAction(if (state.reviewKey == null) "重新读取记录" else "确认按原请求重试", controller::checkUnknown, compact = true)
+                        state.reviewKey?.let { key ->
+                            var stop by remember(key) { mutableStateOf(false) }
+                            KitTextAction("结束核对", { stop = true }, compact = true)
+                            if (stop) KitDialog(onDismissRequest = { stop = false }, title = "已人工核对投稿？", confirmLabel = "结束核对",
+                                onConfirm = { stop = false; controller.stopTracking(key) }) {
+                                Text("${state.title} · ${state.date}\n将删除本机投稿快照，不撤销或确认服务器操作。再次投稿可能重复。")
+                            }
+                        }
+                    } else Text("正在核对投稿…")
                 }
 
                 state.submitted -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
@@ -534,7 +537,7 @@ private fun AttachmentEditor(
                         when {
                             state.uploading -> if (state.uploadProgress >= 0) "上传中 ${state.uploadProgress}%" else "上传中…"
                             state.uploadedUrl != null -> "已上传，可提交"
-                            state.uploadError != null -> state.uploadError ?: "上传失败"
+                            state.uploadError != null -> state.uploadError
                             else -> "等待上传"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -850,6 +853,3 @@ private fun statusTint(status: String): Color = when (status) {
 
 private fun submittedLabel(seconds: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(seconds * 1000))
-
-
-

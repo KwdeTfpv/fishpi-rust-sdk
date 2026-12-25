@@ -38,7 +38,6 @@ import dev.fishpi.mobile.ui.components.FishPiAvatar
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitCard
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitEmpty
 import dev.fishpi.mobile.ui.kit.KitHairline
@@ -47,13 +46,11 @@ import dev.fishpi.mobile.ui.kit.KitErrorCard
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitInlineErrorCard
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitInlineLoading
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitListPaging
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitPageCrossfade
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
-import dev.fishpi.mobile.ui.kit.KitPageLoading
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitSkeletonList
@@ -185,7 +182,3 @@ internal fun RelationsRoute(
         }
     }
 }
-
-
-
-

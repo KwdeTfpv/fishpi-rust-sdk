@@ -13,7 +13,10 @@ import dev.fishpi.mobile.data.account.AccountFailure
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.UUID
+import dev.fishpi.mobile.data.Submission
+import dev.fishpi.mobile.data.SubmissionJournal
+import kotlinx.coroutines.CancellationException
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +60,7 @@ internal data class MilestoneComposeState(
     val confirm: Boolean = false,
     val submitted: Boolean = false,
     val unknown: Boolean = false,
+    val reviewKey: String? = null,
     val checking: Boolean = false,
     val error: String? = null,
     val receipt: MilestoneReceipt? = null,
@@ -80,7 +84,9 @@ internal data class MilestoneSubmissionsState(
     val notice: String? = null,
 )
 
-internal class MilestoneController(context: Context, private val handle: Long) {
+internal class MilestoneController(context: Context, private val handle: Long, account: String) {
+    private val journal = SubmissionJournal(context, handle, account, "milestone")
+    private var pending: Submission? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val api = MilestonesAccount(handle)
     private val uploads = UploadSession(handle, AttachmentUploadQueue.shared(context))
@@ -164,10 +170,10 @@ internal class MilestoneController(context: Context, private val handle: Long) {
     }
 
     fun openCompose() {
-        _compose.update {
-            if (it.submitted || it.unknown) MilestoneComposeState() else it.copy(confirm = false, error = null)
-        }
+        if (_compose.value.submitting) return
         _screen.value = MilestoneScreen.Compose
+        _compose.value = MilestoneComposeState(submitting = true)
+        scope.launch { restore() }
     }
 
     fun closeCompose() {
@@ -187,9 +193,11 @@ internal class MilestoneController(context: Context, private val handle: Long) {
     fun pickerFailed(message: String) = _compose.update { it.copy(uploadError = message) }
 
     fun attach(uri: Uri, isVideo: Boolean) {
-        _compose.value.uploadId?.let { uploads.remove(it) }
+        val current = _compose.value
+        if (current.submitting || current.unknown || current.submitted) return
         runCatching { uploads.enqueue(uri, isVideo) }
             .onSuccess { id ->
+                current.uploadId?.takeIf { it != id }?.let { uploads.remove(it) }
                 _compose.update {
                     it.copy(
                         uploadId = id,
@@ -259,99 +267,83 @@ internal class MilestoneController(context: Context, private val handle: Long) {
             _compose.update { it.copy(confirm = false, error = "请先添加附件，再填写附件说明") }
             return
         }
-        val key = UUID.randomUUID().toString()
-        val mediaUrl = state.uploadedUrl.orEmpty()
-        val mediaType = if (state.isVideo) "video" else "image"
-        _compose.update { it.copy(submitting = true, confirm = false, error = null) }
-        scope.launch {
-            runCatching {
-                api.submit(
-                    key,
-                    state.title.trim(),
-                    state.date.trim(),
-                    state.endDate.trim(),
-                    state.text,
-                    state.link.trim(),
-                    mediaUrl,
-                    mediaType,
-                    state.caption.trim(),
-                )
-            }.onSuccess { receipt ->
-                _compose.update {
-                    it.copy(
-                        submitting = false,
-                        submitted = true,
-                        unknown = false,
-                        receipt = receipt,
-                    )
-                }
-                _submissions.value = MilestoneSubmissionsState(notice = "投稿已提交，正在等待审核")
-                _screen.value = MilestoneScreen.Submissions
-                loadSubmissions(reset = true)
-            }.onFailure { error ->
-                if (isUnknown(error)) {
-                    _compose.update {
-                        it.copy(
-                            submitting = false,
-                            unknown = true,
-                            error = "投稿结果未确认。请勿重复提交，使用「核对投稿」查询后再决定。",
-                        )
-                    }
-                } else {
-                    _compose.update {
-                        it.copy(submitting = false, error = milestoneFailure(error, "投稿未通过，请检查内容"))
-                    }
-                }
+        if (!state.confirm) return
+        val body = JSONObject().put("title", state.title.trim()).put("date", state.date.trim())
+            .put("end", state.endDate.trim()).put("text", state.text).put("link", state.link.trim())
+            .put("url", state.uploadedUrl.orEmpty()).put("video", state.isVideo).put("caption", state.caption.trim())
+        send(Submission(body.toString()), false)
+    }
+
+    private suspend fun restore(failure: String? = null) {
+        try {
+            pending = journal.pending()
+            val request = pending
+            if (request == null) {
+                _compose.update { it.copy(submitting = false, checking = false, unknown = false, error = failure) }
+                return
             }
+            val data = JSONObject(request.body)
+            _compose.value.uploadId?.let { uploads.remove(it) }
+            _compose.value = MilestoneComposeState(
+                title = data.getString("title"), date = data.getString("date"), endDate = data.getString("end"),
+                text = data.getString("text"), link = data.getString("link"), isVideo = data.getBoolean("video"),
+                uploadedUrl = data.getString("url").ifBlank { null }, caption = data.getString("caption"),
+                unknown = true, reviewKey = request.key, error = failure,
+            )
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            pending = null
+            _compose.update { it.copy(submitting = false, checking = false, unknown = true, error = "无法读取待核对记录，请检查存储后重试。") }
+        }
+    }
+
+    fun stopTracking(key: String) {
+        val request = pending?.takeIf { it.key == key } ?: return
+        if (_compose.value.submitting || !_compose.value.unknown) return
+        _compose.update { it.copy(submitting = true, checking = true) }
+        scope.launch {
+            try {
+                journal.stopTracking(request)
+                pending = null
+                _compose.value = MilestoneComposeState()
+                openTimeline()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { restore("未能结束核对，请检查存储或等待提交完成。") }
         }
     }
 
     fun checkUnknown() {
         val state = _compose.value
-        if (state.checking) return
-        _compose.update { it.copy(checking = true, error = null) }
+        if (!state.unknown || state.submitting) return
+        val request = pending
+        if (request != null) send(request, true) else {
+            _compose.update { it.copy(submitting = true, checking = true) }
+            scope.launch { restore() }
+        }
+    }
+
+    private fun send(request: Submission, replay: Boolean) {
+        _compose.update { it.copy(submitting = true, checking = replay, confirm = false, error = null) }
         scope.launch {
-            runCatching {
-                var page = 1
-                var found: MilestoneSubmission? = null
-                while (page <= 3 && found == null) {
-                    val listing = api.submissions(null, page)
-                    found = listing.rows.firstOrNull {
-                        it.event.title == state.title.trim() && it.event.date == state.date.trim()
-                    }
-                    if (!listing.hasMore) break
-                    page += 1
+            val receipt = try {
+                journal.execute(request, replay) {
+                    val data = JSONObject(request.body)
+                    api.submit(request.key, data.getString("title"), data.getString("date"), data.getString("end"),
+                        data.getString("text"), data.getString("link"), data.getString("url"),
+                        if (data.getBoolean("video")) "video" else "image", data.getString("caption"))
+                        .also { check(it.id.isNotBlank() && it.id != "null") }
                 }
-                found
-            }.onSuccess { found ->
-                if (found == null) {
-                    _compose.update {
-                        it.copy(checking = false, error = "暂未查到对应投稿，请稍后再核对")
-                    }
-                } else {
-                    _compose.update {
-                        it.copy(
-                            checking = false,
-                            unknown = false,
-                            submitted = true,
-                            error = null,
-                            receipt = MilestoneReceipt(
-                                found.event.id,
-                                found.status,
-                                found.createdAt,
-                                found.updatedAt,
-                            ),
-                        )
-                    }
-                    _submissions.value = MilestoneSubmissionsState(notice = "已确认投稿，可在下方查看审核状态")
-                    _screen.value = MilestoneScreen.Submissions
-                    loadSubmissions(reset = true)
-                }
-            }.onFailure { error ->
-                _compose.update {
-                    it.copy(checking = false, error = milestoneFailure(error, "暂时无法核对投稿"))
-                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                restore(milestoneFailure(e, "未取得有效投稿回执，请检查内容及网络。"))
+                return@launch
             }
+            pending = null
+            _compose.value.uploadId?.let { uploads.remove(it) }
+            _compose.value = MilestoneComposeState(submitted = true, receipt = receipt)
+            _submissions.value = MilestoneSubmissionsState(notice = "已确认投稿 ${receipt.id}，请查看最新审核状态")
+            _screen.value = MilestoneScreen.Submissions
+            loadSubmissions(reset = true)
         }
     }
 
@@ -504,10 +496,4 @@ private fun milestoneFailure(error: Throwable, fallback: String = "加载失败�
         failure.kind == "api" && failure.code == "rate_limited" -> "操作过于频繁，请稍后再试"
         else -> fallback
     }
-}
-
-private fun isUnknown(error: Throwable): Boolean {
-    val failure = error as? AccountFailure ?: return true
-    return failure.kind == "network" || failure.kind == "internal" ||
-        (failure.kind == "api" && (failure.status == null || failure.status >= 500 || failure.status == 408))
 }

@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,20 +45,13 @@ import dev.fishpi.mobile.ui.components.ProfileStatBar
 import dev.fishpi.mobile.ui.components.ProfileStatCell
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitActionRow
-import dev.fishpi.mobile.ui.kit.KitBadge
 import dev.fishpi.mobile.ui.kit.KitEmpty
 import dev.fishpi.mobile.ui.kit.KitHairline
 import dev.fishpi.mobile.ui.kit.KitIconAction
 import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.kit.KitSpacing
-import dev.fishpi.mobile.ui.kit.KitTopBar
-import dev.fishpi.mobile.ui.shell.HomeLayout
-import dev.fishpi.mobile.ui.shell.NoticeAction
 import java.text.DateFormat
 import java.util.Date
-
-
-
 
 internal enum class MeAction(val label: String, val icon: ImageVector) {
     Posts("帖子", KitIcons.Article),

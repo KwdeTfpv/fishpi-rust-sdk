@@ -5,7 +5,6 @@ import dev.fishpi.mobile.core.ui.UiController
 import dev.fishpi.mobile.data.HomeFeedAccount
 import dev.fishpi.mobile.data.HomeFeedReviews
 import dev.fishpi.mobile.data.HomeWorkSettings
-import dev.fishpi.mobile.data.RewardInfo
 import dev.fishpi.mobile.data.SessionStore
 import dev.fishpi.mobile.data.homeFeedError
 import dev.fishpi.mobile.feature.home.mapper.toHomeArticleUiModel
@@ -42,7 +41,6 @@ internal class HomeController(
     private val reviews = HomeFeedReviews(context, sessionHandle)
     private val store = SessionStore(context.applicationContext)
     private val rewards = HomeRewards(api, reviews)
-    private var yesterdayReward: RewardInfo? = null
     private val _state = MutableStateFlow(
         HomeState(
             displayName = ownerName,
@@ -95,14 +93,6 @@ internal class HomeController(
                 it.copy(customRestDays = nextDays)
             }
             HomeAction.SaveWorkSettings -> saveWorkSettings()
-            HomeAction.OpenChat -> emitEffect(HomeEffect.NavigateToChat)
-            HomeAction.OpenArticle -> emitEffect(HomeEffect.NavigateToArticle)
-            is HomeAction.OpenArticleDetail -> emitEffect(HomeEffect.NavigateToArticleDetail(action.articleId))
-            HomeAction.OpenBreezemoon -> emitEffect(HomeEffect.NavigateToBreezemoon)
-            HomeAction.OpenStore -> emitEffect(HomeEffect.NavigateToStore)
-            HomeAction.OpenProfile -> emitEffect(HomeEffect.NavigateToProfile)
-            HomeAction.OpenLivenessHelp -> emitEffect(HomeEffect.NavigateToArticleDetail(HomeLivenessHelpArticleId))
-            HomeAction.ClearError -> _state.update { it.copy(homeError = null, recommendedError = null, hotCommentError = null) }
         }
     }
 
@@ -157,58 +147,40 @@ internal class HomeController(
             val checkin = try { api.checkin() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             if (checkin != null) _state.update { it.copy(activity = checkin) }
             val reward = try { api.reward() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-            if (reward != null) {
-                yesterdayReward = reward
-                _state.update { it.copy(livenessRewarded = reward.claimed) }
-            }
+            val pending = try { reviews.rewards().keys.toSet() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            _state.update { state -> state.copy(
+                reward = reward,
+                pendingRewards = pending ?: state.pendingRewards,
+                rewardError = when {
+                    pending == null -> "无法读取本机领取记录，请更新状态"
+                    reward == null -> "奖励状态读取失败，请重试"
+                    else -> null
+                },
+            ) }
         }
     }
 
-    private fun claimLivenessReward() {
+    fun claimLivenessReward(reviewDate: Int? = null) {
         val snapshot = _state.value
-        if (snapshot.isRewarding || snapshot.livenessRewarded == true) return
+        if (snapshot.isRewarding) return
+        val reward = snapshot.reward
+        val date = reviewDate ?: reward?.date ?: return
+        if (reviewDate != null && date !in snapshot.pendingRewards) return
+        if (reviewDate == null && (date in snapshot.pendingRewards || reward?.claimable != true || reward.claimed || snapshot.rewardError != null)) return
+        activitySyncRequest?.cancel()
         _state.update { it.copy(isRewarding = true) }
         scope.launch {
-            val pending = try {
-                reviews.reward()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val message = homeFeedError(e, "无法读取本机核对记录，未发送请求。")
-                _state.update { it.copy(isRewarding = false, homeError = message) }
-                emitEffect(HomeEffect.ShowError(message))
-                return@launch
-            }
-            val reward = yesterdayReward
-            val date = pending?.date ?: reward?.date
-            if (date == null) {
-                _state.update { it.copy(isRewarding = false) }
-                emitEffect(HomeEffect.ShowError("暂未取得昨日奖励状态，请稍后重试"))
-                syncHomeActivity()
-                return@launch
-            }
-            if (pending == null) {
-                val known = reward
-                if (known == null || known.claimed || !known.claimable) {
-                    _state.update { it.copy(isRewarding = false, livenessRewarded = known?.claimed ?: it.livenessRewarded) }
-                    emitEffect(HomeEffect.ShowMessage("昨日活跃奖励已领取"))
-                    syncHomeActivity()
-                    return@launch
-                }
-            }
-            val result = rewards.submit(date, pending != null)
+            val result = rewards.submit(date, reviewDate != null)
             _state.update { state ->
                 state.copy(
                     isRewarding = false,
-                    livenessRewarded = if (result.confirmed) true else state.livenessRewarded,
+                    pendingRewards = if (result.pendingDate == null) state.pendingRewards - date else state.pendingRewards + date,
+                    reward = state.reward?.let { if (result.confirmed && it.date == date) it.copy(claimed = true, claimable = false) else it },
                     homeError = if (result.confirmed) null else result.message,
                 )
             }
-            if (result.confirmed) {
-                emitEffect(HomeEffect.ShowMessage(if ((reward?.amount ?: 0) > 0) "已领取 ${reward?.amount} 积分" else "昨日活跃奖励已领取"))
-            } else {
-                emitEffect(HomeEffect.ShowError(result.message))
-            }
+            if (result.confirmed) emitEffect(HomeEffect.ShowMessage(result.message))
+            else emitEffect(HomeEffect.ShowError(result.message))
             syncHomeActivity()
         }
     }

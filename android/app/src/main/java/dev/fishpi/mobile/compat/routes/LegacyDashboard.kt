@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -83,19 +82,12 @@ internal fun DashboardRoute(
                     }
                     StatusLine("签到", when (s.activity?.checkedIn) { true -> "已签到"; false -> "未签到"; null -> "状态待更新" })
                     snap.work.activity?.let { StatusLine("活跃度", it) }
-                    val claimed = s.livenessRewarded == true
                     KitActionRow(
-                        KitIcons.CardGiftcard,
-                        "昨日活跃奖励",
-                        when {
-                            claimed -> "已领取"
-                            s.isRewarding -> "领取中"
-                            else -> "可领取"
-                        },
+                        KitIcons.CardGiftcard, "昨日活跃奖励", s.rewardLabel(),
                         { controller.dispatch(HomeAction.ClaimYesterdayLivenessReward) },
-                        enabled = !s.isRewarding && !claimed,
-                        showDivider = false,
+                        enabled = s.mayClaim(), showDivider = false,
                     )
+                    PendingRewards(s, controller)
                     Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.md)) {
                         KitTextAction("更新状态", { controller.dispatch(HomeAction.RefreshActivity) }, compact = true)
                         if (layout != HomeLayout.A) {
@@ -431,11 +423,38 @@ private fun BShortcut(icon: ImageVector, title: String, detail: String, onClick:
     }
 }
 
+private fun HomeState.mayClaim() = !isRewarding && rewardError == null && reward != null &&
+    reward.claimable && !reward.claimed && reward.date !in pendingRewards
+
+private fun HomeState.rewardLabel() = when {
+    rewardError != null -> rewardError
+    reward == null -> "状态待更新"
+    reward.claimed -> "${reward.date} 已领取"
+    reward.date in pendingRewards -> "${reward.date} 待核对"
+    !reward.claimable -> "${reward.date} 不可领取"
+    else -> "${reward.date} 可领取 ${reward.amount} 积分"
+}
+
+@Composable
+private fun PendingRewards(s: HomeState, controller: HomeController) {
+    var selected by remember(controller) { mutableStateOf<Int?>(null) }
+    s.pendingRewards.sorted().forEach { date ->
+        KitTextAction("核对 $date 奖励", { selected = date }, enabled = !s.isRewarding, compact = true)
+    }
+    selected?.let { date ->
+        KitDialog(onDismissRequest = { selected = null }, title = "核对 $date 奖励？", confirmLabel = "确认核对",
+            confirmEnabled = !s.isRewarding && date in s.pendingRewards,
+            onConfirm = { selected = null; controller.claimLivenessReward(date) }) {
+            Text("使用该日期的原请求获取回执。如果尚未领取且仍可领，将实际领取。")
+        }
+    }
+}
+
 @Composable
 private fun BActivityBody(s: HomeState, activity: String?, controller: HomeController) {
     val c = Kit.colors
     val shape = RoundedCornerShape(Kit.sizes.selector)
-    val claimed = s.livenessRewarded == true
+    val claimed = s.reward?.claimed == true
     val check = s.activity?.checkedIn
     Column(
         Modifier.fillMaxWidth().padding(horizontal = Kit.sizes.page, vertical = 12.dp),
@@ -471,16 +490,13 @@ private fun BActivityBody(s: HomeState, activity: String?, controller: HomeContr
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.outlineStrong.copy(alpha = 0.35f)))
+        PendingRewards(s, controller)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(KitIcons.CardGiftcard, contentDescription = null, tint = c.accent, modifier = Modifier.size(22.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("昨日活跃奖励", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1)
                 Text(
-                    when {
-                        claimed -> "已领取"
-                        s.isRewarding -> "领取中"
-                        else -> "可领取"
-                    },
+                    s.rewardLabel(),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (claimed) c.muted else c.accent,
                     maxLines = 1,
@@ -503,6 +519,7 @@ private fun BActivityBody(s: HomeState, activity: String?, controller: HomeContr
                     color = c.muted,
                     maxLines = 1,
                 )
+                !s.mayClaim() -> KitTextAction("更新状态", { controller.dispatch(HomeAction.RefreshActivity) }, compact = true)
                 else -> Box(
                     Modifier.clip(shape)
                         .background(c.accent)
@@ -555,7 +572,7 @@ private fun BHotCommentBody(s: HomeState, onOpenArticle: (String) -> Unit, contr
                 KitTextAction("重试", { controller.dispatch(HomeAction.LoadHotComment(advance = true)) }, compact = true)
             }
             s.hotComments.isEmpty() -> Text("暂时没有热评", style = MaterialTheme.typography.bodySmall, color = c.muted)
-            else -> BHotCommentRow(s.hotComments[s.hotCommentIndex.coerceIn(0, s.hotComments.lastIndex)], onOpenArticle)
+            else -> HotCommentRow(s.hotComments[s.hotCommentIndex.coerceIn(0, s.hotComments.lastIndex)], onOpenArticle, HomeLayout.B)
         }
         s.hotCommentError?.takeIf { s.hotComments.isNotEmpty() }?.let { message ->
             Text("加载失败：$message", style = MaterialTheme.typography.bodySmall, color = c.danger)
@@ -589,58 +606,10 @@ private fun AHotCommentBody(s: HomeState, onOpenArticle: (String) -> Unit, contr
         }
         s.hotComments.isEmpty() -> Text("暂时没有热评", style = MaterialTheme.typography.bodySmall, color = c.muted)
         else -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-            AHotCommentRow(s.hotComments[s.hotCommentIndex.coerceIn(0, s.hotComments.lastIndex)], onOpenArticle)
+            HotCommentRow(s.hotComments[s.hotCommentIndex.coerceIn(0, s.hotComments.lastIndex)], onOpenArticle, HomeLayout.A)
             s.hotCommentError?.let { message ->
                 Text("加载失败：$message", style = MaterialTheme.typography.bodySmall, color = c.danger)
             }
-        }
-    }
-}
-
-@Composable
-private fun AHotCommentRow(comment: HomeHotCommentUiModel, onOpenArticle: (String) -> Unit) {
-    val c = Kit.colors
-    val name = comment.nickname.ifBlank { comment.author }
-    Column(
-        Modifier.fillMaxWidth()
-            .clickable(role = Role.Button, onClickLabel = "查看原帖", onClick = { onOpenArticle(comment.articleId) }),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeAvatar(name, comment.avatar, 38.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(comment.time, style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1)
-            }
-            if (comment.upCount > 0) KitBadge("${comment.upCount} 赞", c.accent)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.width(3.dp).heightIn(min = 44.dp).background(c.accent, RoundedCornerShape(1.dp)))
-            Text(
-                comment.content,
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 26.sp),
-                fontWeight = FontWeight.Medium,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "来自《${comment.articleTitle}》",
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall,
-                color = c.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(KitIcons.KeyboardArrowRight, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -699,17 +668,18 @@ private fun APanelArticleRow(post: HomeArticleUiModel, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun BHotCommentRow(comment: HomeHotCommentUiModel, onOpenArticle: (String) -> Unit) {
+private fun HotCommentRow(comment: HomeHotCommentUiModel, onOpenArticle: (String) -> Unit, layout: HomeLayout) {
+    val variantB = layout == HomeLayout.B
     val c = Kit.colors
     val name = comment.nickname.ifBlank { comment.author }
     Column(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(Kit.sizes.selector))
+            .then(if (variantB) Modifier.clip(RoundedCornerShape(Kit.sizes.selector)) else Modifier)
             .clickable(role = Role.Button, onClickLabel = "查看原帖", onClick = { onOpenArticle(comment.articleId) }),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeAvatar(name, comment.avatar, 36.dp)
+            HomeAvatar(name, comment.avatar, if (variantB) 36.dp else 38.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     name,
@@ -721,12 +691,14 @@ private fun BHotCommentRow(comment: HomeHotCommentUiModel, onOpenArticle: (Strin
                 Text(
                     comment.time,
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = if (variantB) FontFamily.Monospace else null,
                     color = c.muted,
                     maxLines = 1,
                 )
             }
-            if (comment.upCount > 0) {
+            if (comment.upCount > 0 && !variantB) {
+                KitBadge("${comment.upCount} 赞", c.accent)
+            } else if (comment.upCount > 0) {
                 Text(
                     "${comment.upCount} 赞",
                     style = MaterialTheme.typography.labelSmall,
@@ -738,7 +710,8 @@ private fun BHotCommentRow(comment: HomeHotCommentUiModel, onOpenArticle: (Strin
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.width(3.dp).heightIn(min = 44.dp).background(c.accent, RoundedCornerShape(Kit.sizes.selector)))
+            val radius = if (variantB) Kit.sizes.selector else 1.dp
+            Box(Modifier.width(3.dp).heightIn(min = 44.dp).background(c.accent, RoundedCornerShape(radius)))
             Text(
                 comment.content,
                 Modifier.weight(1f),

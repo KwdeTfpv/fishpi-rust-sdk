@@ -382,7 +382,7 @@ internal fun AccountHost(
                                         Destination.Membership -> dev.fishpi.mobile.ui.member.MembershipRoute(session.handle, ::back)
                                         Destination.Points -> dev.fishpi.mobile.ui.points.PointsRoute(session.handle, ::back)
                                         Destination.Bag -> dev.fishpi.mobile.ui.bag.BagRoute(session.handle, ::back)
-                                        Destination.Milestones -> dev.fishpi.mobile.ui.milestone.MilestoneRoute(session.handle, ::back, openUser)
+                                        Destination.Milestones -> dev.fishpi.mobile.ui.milestone.MilestoneRoute(session.handle, session.user.userId, ::back, openUser)
                                         Destination.Admin -> dev.fishpi.mobile.ui.admin.AdminRoute(session.handle, ::back)
                                         Destination.DisplayPreferences -> dev.fishpi.mobile.ui.preferences.DisplayPreferencesRoute(session.handle, ::back)
                                         is Destination.Private -> dev.fishpi.mobile.compat.routes.LegacyPrivateRoute(destination.peer, session, foreground, { move(Destination.Private(it)) }, openUser, ::back)
