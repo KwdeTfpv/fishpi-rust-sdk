@@ -57,6 +57,7 @@ internal class PreferencesController(private val handle: Long) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val api = PreferencesAccount(handle)
     private var loadingJob: Job? = null
+    private var generation = 0L
 
     private val _state = MutableStateFlow(PreferencesState())
     val state: StateFlow<PreferencesState> = _state.asStateFlow()
@@ -70,8 +71,9 @@ internal class PreferencesController(private val handle: Long) {
     }
 
     fun load() {
-        if (loadingJob?.isActive == true) return
-        _state.update { it.copy(loading = it.profile == null, error = null) }
+        if (loadingJob?.isActive == true || _state.value.saving != null) return
+        val revision = ++generation
+        _state.update { it.copy(loading = true, error = null) }
         loadingJob = scope.launch {
             runCatching {
                 coroutineScope {
@@ -108,8 +110,10 @@ internal class PreferencesController(private val handle: Long) {
                     )
                 }
             }.onSuccess { loaded ->
-                _state.value = loaded
+                if (revision == generation) _state.value = loaded
             }.onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                if (revision != generation) return@onFailure
                 _state.update {
                     it.copy(loading = false, error = preferenceFailure(error, "无法读取偏好设置"))
                 }
@@ -240,8 +244,9 @@ internal class PreferencesController(private val handle: Long) {
         save("资料") {
             val profile = api.updateProfile(
                 UUID.randomUUID().toString(),
-                ProfileUpdate(nickname = nickname.ifBlank { null }, intro = intro, url = url),
+                ProfileUpdate(nickname = nickname.ifBlank { "" }, intro = intro, url = url),
             )
+            if (nickname.isBlank() && profile.nickname.isNotEmpty()) throw AccountFailure("protocol")
             _state.update { it.copy(profile = profile) }
         }
     }
@@ -299,7 +304,10 @@ internal class PreferencesController(private val handle: Long) {
             _state.update { it.copy(saveError = "正在保存上一项设置，请稍候") }
             return
         }
-        _state.update { it.copy(saving = section, saveError = null, notice = null) }
+        generation++
+        loadingJob?.cancel()
+        loadingJob = null
+        _state.update { it.copy(loading = false, error = null, saving = section, saveError = null, notice = null) }
         scope.launch {
             runCatching { action() }
                 .onSuccess {

@@ -1,10 +1,7 @@
 package dev.fishpi.mobile
 
-import android.app.Activity
 import android.os.Build
 import org.json.JSONObject
-import org.json.JSONArray
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -107,6 +104,8 @@ internal data class FishPiColorTokens(
     val messageOutgoing: Color,
 )
 
+internal const val PillSelectorRadius = 999f
+
 internal data class FishPiRadiusTokens(
     val selector: Float,
     val field: Float,
@@ -143,7 +142,8 @@ internal data class FishPiThemeTokens(
     val depth: FishPiDepthTokens,
 )
 
-private val ThemeKeySanitizeRegex = Regex("[^a-z0-9_-]+")
+internal fun CustomFishPiTheme.previousKey(): String = "custom:" + key.removePrefix("custom:")
+    .lowercase().replace(Regex("[^a-z0-9_-]+"), "-").trim('-')
 
 internal val IslandFishPiThemeTokens = FishPiThemeTokens(
     colorScheme = FishPiThemeColorScheme.Dark,
@@ -166,7 +166,7 @@ internal val IslandFishPiThemeTokens = FishPiThemeTokens(
         error = Color(0xFFFF5252),
         messageOutgoing = Color(0xFF252525),
     ),
-    radius = FishPiRadiusTokens(selector = 999f, field = 18f, box = 12f),
+    radius = FishPiRadiusTokens(selector = PillSelectorRadius, field = 18f, box = 12f),
     spacing = FishPiSpacingTokens(page = 14f, section = 12f, item = 8f, control = 10f),
     border = FishPiBorderTokens(width = 1f, opacity = 0.22f),
     depth = FishPiDepthTokens(level = 0.08f),
@@ -193,7 +193,7 @@ internal val DeepBlueNeonFishPiThemeTokens = FishPiThemeTokens(
         error = Color(0xFFE53935),
         messageOutgoing = Color(0xFFEAF4FF),
     ),
-    radius = FishPiRadiusTokens(selector = 999f, field = 18f, box = 12f),
+    radius = FishPiRadiusTokens(selector = PillSelectorRadius, field = 18f, box = 12f),
     spacing = FishPiSpacingTokens(page = 14f, section = 12f, item = 8f, control = 10f),
     border = FishPiBorderTokens(width = 1f, opacity = 0.20f),
     depth = FishPiDepthTokens(level = 0.12f),
@@ -226,7 +226,6 @@ internal object FishPiTheme {
     val radiusSelector: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.selector.dp
     val radiusField: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.field.dp
     val radiusBox: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.box.dp
-    val radiusShell: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.shell.dp
     val radiusControl: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.control.dp
     val radiusTile: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.tile.dp
     val radiusCard: Dp @Composable get() = LocalFishPiThemeTokens.current.radius.card.dp
@@ -379,7 +378,7 @@ internal fun parseCustomFishPiTheme(rawJson: String): CustomFishPiTheme {
             ),
         ),
         radius = FishPiRadiusTokens(
-            selector = radius.optThemeFloat("selector", "radius-selector", base.radius.selector, 0f, 40f),
+            selector = radius.optThemeFloat("selector", "radius-selector", base.radius.selector, 0f, 40f, special = PillSelectorRadius),
             field = radius.optThemeFloat("field", "radius-field", base.radius.field, 0f, 40f),
             box = radius.optThemeFloat("box", "radius-box", base.radius.box, 0f, 40f),
             shell = radius.optThemeFloat("shell", "radius-shell", base.radius.shell, 0f, 40f),
@@ -413,9 +412,6 @@ internal fun parseCustomFishPiTheme(rawJson: String): CustomFishPiTheme {
     }.orEmpty()
     val explicitKey = json.optString("key").ifBlank { json.optString("id") }
     val key = "custom:" + explicitKey.ifBlank { "${name}-${rawJson.hashCode()}" }
-        .lowercase()
-        .replace(ThemeKeySanitizeRegex, "-")
-        .trim('-')
     return CustomFishPiTheme(
         key = key,
         label = name,
@@ -476,10 +472,7 @@ internal fun buildEditableThemeJson(
 }
 
 internal fun storeThemeKey(identifier: String, itemId: Long): String =
-    "store:${identifier.trim().ifBlank { "item-$itemId" }}"
-        .lowercase()
-        .replace(ThemeKeySanitizeRegex, "-")
-        .trim('-')
+    "store:$itemId:$identifier"
 
 internal fun buildStoreThemeJson(
     rawJson: String,
@@ -516,23 +509,17 @@ private fun JSONObject.optThemeFloat(
     fallback: Float,
     min: Float,
     max: Float,
+    special: Float? = null,
 ): Float {
     val value = when {
         has(primaryName) -> optDouble(primaryName, fallback.toDouble())
         has(aliasName) -> optDouble(aliasName, fallback.toDouble())
-        else -> fallback.toDouble()
+        else -> return fallback
     }
+    if (!value.isFinite()) return fallback
+    if (special != null && value == special.toDouble()) return special
     return value.toFloat().coerceIn(min, max)
 }
-
-// ─────────────────────────────────────────────────────────────
-// Material 3 Theme Composable
-// Supports: Light / Dark / Dynamic Color (Android 12+ Material You)
-// ─────────────────────────────────────────────────────────────
-
-// ─────────────────────────────────────────────────────────────
-// Bridge: FishPiPalette → M3 ColorScheme
-// ─────────────────────────────────────────────────────────────
 
 private fun FishPiPalette.isDarkPalette(): Boolean {
     val lum = background.red * 0.299f + background.green * 0.587f + background.blue * 0.114f
@@ -542,84 +529,42 @@ private fun FishPiPalette.isDarkPalette(): Boolean {
 internal fun FishPiThemeTokens.toM3ColorScheme(palette: FishPiPalette): androidx.compose.material3.ColorScheme {
     val c = colors
     val isDark = colorScheme == FishPiThemeColorScheme.Dark || palette.isDarkPalette()
-    return if (isDark) {
-        darkColorScheme(
-            primary = c.primary,
-            onPrimary = c.primaryContent,
-            primaryContainer = c.base300,
-            onPrimaryContainer = c.baseContent,
-            secondary = c.secondary,
-            onSecondary = c.secondaryContent,
-            secondaryContainer = c.base300,
-            onSecondaryContainer = c.baseContent,
-            tertiary = c.accent,
-            onTertiary = c.accentContent,
-            tertiaryContainer = c.base300,
-            onTertiaryContainer = c.baseContent,
-            error = c.error,
-            onError = M3Neutral100,
-            errorContainer = c.error.copy(alpha = 0.22f),
-            onErrorContainer = c.error,
-            background = palette.background,
-            onBackground = c.baseContent,
-            surface = palette.surface,
-            onSurface = c.baseContent,
-            surfaceVariant = palette.surfaceContainer,
-            onSurfaceVariant = c.neutralContent,
-            outline = palette.outlineStrong,
-            outlineVariant = palette.outline,
-            inverseSurface = c.primary,
-            inverseOnSurface = c.primaryContent,
-            inversePrimary = c.primaryContent,
-            surfaceTint = c.primary,
-            surfaceContainerLowest = palette.background,
-            surfaceContainerLow = c.base200,
-            surfaceContainer = c.base300,
-            surfaceContainerHigh = c.base300,
-            surfaceContainerHighest = c.base300,
-        )
-    } else {
-        lightColorScheme(
-            primary = c.primary,
-            onPrimary = c.primaryContent,
-            primaryContainer = c.base300,
-            onPrimaryContainer = c.baseContent,
-            secondary = c.secondary,
-            onSecondary = c.secondaryContent,
-            secondaryContainer = c.base300,
-            onSecondaryContainer = c.baseContent,
-            tertiary = c.accent,
-            onTertiary = c.accentContent,
-            tertiaryContainer = c.base300,
-            onTertiaryContainer = c.baseContent,
-            error = c.error,
-            onError = M3Neutral100,
-            errorContainer = c.error.copy(alpha = 0.14f),
-            onErrorContainer = c.error,
-            background = palette.background,
-            onBackground = c.baseContent,
-            surface = palette.surface,
-            onSurface = c.baseContent,
-            surfaceVariant = palette.surfaceContainer,
-            onSurfaceVariant = c.neutralContent,
-            outline = palette.outlineStrong,
-            outlineVariant = palette.outline,
-            inverseSurface = c.baseContent,
-            inverseOnSurface = c.base100,
-            inversePrimary = c.primaryContent,
-            surfaceTint = c.primary,
-            surfaceContainerLowest = c.base200,
-            surfaceContainerLow = c.base200,
-            surfaceContainer = c.base300,
-            surfaceContainerHigh = c.base200,
-            surfaceContainerHighest = c.base300,
-        )
-    }
-}
-
-internal fun FishPiPalette.toM3ColorScheme(): androidx.compose.material3.ColorScheme {
-    val tokens = if (isDarkPalette()) IslandFishPiThemeTokens else DeepBlueNeonFishPiThemeTokens
-    return tokens.toM3ColorScheme(this)
+    val defaults = if (isDark) darkColorScheme() else lightColorScheme()
+    return defaults.copy(
+        primary = c.primary,
+        onPrimary = c.primaryContent,
+        primaryContainer = c.base300,
+        onPrimaryContainer = c.baseContent,
+        secondary = c.secondary,
+        onSecondary = c.secondaryContent,
+        secondaryContainer = c.base300,
+        onSecondaryContainer = c.baseContent,
+        tertiary = c.accent,
+        onTertiary = c.accentContent,
+        tertiaryContainer = c.base300,
+        onTertiaryContainer = c.baseContent,
+        error = c.error,
+        onError = Color.White,
+        errorContainer = c.error.copy(alpha = if (isDark) 0.22f else 0.14f),
+        onErrorContainer = c.error,
+        background = palette.background,
+        onBackground = c.baseContent,
+        surface = palette.surface,
+        onSurface = c.baseContent,
+        surfaceVariant = palette.surfaceContainer,
+        onSurfaceVariant = c.neutralContent,
+        outline = palette.outlineStrong,
+        outlineVariant = palette.outline,
+        inverseSurface = if (isDark) c.primary else c.baseContent,
+        inverseOnSurface = if (isDark) c.primaryContent else c.base100,
+        inversePrimary = c.primaryContent,
+        surfaceTint = c.primary,
+        surfaceContainerLowest = if (isDark) palette.background else c.base200,
+        surfaceContainerLow = c.base200,
+        surfaceContainer = c.base300,
+        surfaceContainerHigh = if (isDark) c.base300 else c.base200,
+        surfaceContainerHighest = c.base300,
+    )
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -17,6 +17,7 @@ import dev.fishpi.mobile.builtinThemeOptions
 import dev.fishpi.mobile.data.SessionStore
 import dev.fishpi.mobile.parseCustomFishPiTheme
 import dev.fishpi.mobile.storeThemeKey
+import dev.fishpi.mobile.previousKey
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,7 +31,11 @@ internal class AppearanceHost(private val context: Context, private val store: S
     var options by mutableStateOf(buildThemeOptions(builtins, imported))
         private set
     private val appearance = context.getSharedPreferences("fishpi_ui_appearance_v2", Context.MODE_PRIVATE)
-    private var skinKey by mutableStateOf(store.getThemePresetKey().takeIf { saved -> options.any { it.key == saved } } ?: fallback)
+    private var skinKey by mutableStateOf(store.getThemePresetKey().let { saved ->
+        options.firstOrNull { it.key == saved }?.key
+            ?: imported.singleOrNull { it.previousKey() == saved }?.key?.also(store::saveThemePresetKey)
+            ?: fallback
+    })
     private var design by mutableStateOf(appearance.getBoolean("layout_design", true))
     val key: String get() = if (design) LayoutDesignKey else skinKey
     val designMode: Boolean get() = design
@@ -85,10 +90,21 @@ internal class AppearanceHost(private val context: Context, private val store: S
         custom.label
     }
 
-    suspend fun importPackage(uri: String): Result<String> {
+    fun importAndApply(raw: String): Result<String> = runCatching {
+        val custom = parseCustomFishPiTheme(raw)
+        require(imported.none { it.key == custom.key }) { "皮肤标识已存在" }
+        replace(imported + custom)
+        select(custom.key)
+        custom.label
+    }
+
+    suspend fun importPackage(uri: String, confirm: suspend (String) -> Boolean): Result<String?> {
         val staged = java.util.concurrent.atomic.AtomicReference<dev.fishpi.mobile.CustomFishPiTheme?>()
         return try {
             val custom = withContext(Dispatchers.IO) { assets.stage(uri).also(staged::set) }
+            val previous = imported.firstOrNull { it.key == custom.key }
+            if (previous != null && !confirm(previous.label)) return Result.success(null)
+            check(imported.firstOrNull { it.key == custom.key } == previous) { "皮肤已发生变化，请重新导入" }
             replace(imported.filterNot { it.key == custom.key } + custom)
             select(custom.key)
             staged.set(null)
@@ -106,15 +122,19 @@ internal class AppearanceHost(private val context: Context, private val store: S
 
     fun saveFromMarket(identifier: String, itemId: Long, raw: String): Result<String> = runCatching {
         val custom = parseCustomFishPiTheme(buildStoreThemeJson(raw, identifier, itemId))
-        replace(imported.filterNot { it.key == custom.key || it.rawJson == raw } + custom)
+        replace(imported.filterNot { it.key == custom.key } + custom)
         if (!design && options.none { it.key == skinKey }) useDesign()
         custom.label
     }
 
     fun delete(id: String): Boolean {
-        val existing = imported.firstOrNull { it.key == id } ?: return false
+        if (imported.none { it.key == id }) return false
         replace(imported.filterNot { it.key == id })
-        if (!design && skinKey == id) useDesign()
+        if (skinKey == id) {
+            skinKey = fallback
+            store.saveThemePresetKey(fallback)
+            if (!design) useDesign()
+        }
         return true
     }
 

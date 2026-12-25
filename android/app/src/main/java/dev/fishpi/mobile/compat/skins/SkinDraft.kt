@@ -6,33 +6,59 @@ import dev.fishpi.mobile.CustomFishPiTheme
 import dev.fishpi.mobile.FishPiThemeColorScheme
 import dev.fishpi.mobile.FishPiThemeOption
 import dev.fishpi.mobile.FishPiThemeTokens
+import dev.fishpi.mobile.PillSelectorRadius
 import dev.fishpi.mobile.buildEditableThemeJson
 import dev.fishpi.mobile.parseCustomFishPiTheme
-import dev.fishpi.mobile.utils.ThemeTokenColorSections
-import dev.fishpi.mobile.utils.ThemeTokenMetricSections
 import org.json.JSONObject
 import java.util.UUID
 
 internal data class SkinField(val section: String, val label: String, val group: String, val key: String, val alias: String, val range: ClosedFloatingPointRange<Float>? = null) {
-    fun error(input: String): String? = if (range == null) {
-        if (input.trim().matches(Regex("#[0-9a-fA-F]{6}"))) null else "请输入 #RRGGBB"
-    } else {
-        if (input.trim().toFloatOrNull()?.let { it.isFinite() && it in range } == true) null else "请输入 ${range.start} 至 ${range.endInclusive} 的数值"
+    private val isSelector get() = group == "radius" && alias == "selector"
+    val hint: String get() = when {
+        range == null -> "#RRGGBB"
+        isSelector -> "${range.start} – ${range.endInclusive} 或 ${PillSelectorRadius.toInt()}（胶囊形）"
+        else -> "${range.start} – ${range.endInclusive}"
+    }
+
+    fun error(input: String): String? {
+        val text = input.trim()
+        if (range == null) return if (text.matches(Regex("#[0-9a-fA-F]{6}"))) null else "请输入 $hint"
+        val value = text.toDoubleOrNull() ?: return "请输入 $hint"
+        if (isSelector && value == PillSelectorRadius.toDouble()) return null
+        return if (value.isFinite() && value.toFloat() in range) null else "请输入 $hint"
     }
 }
 
-internal val skinFields: List<SkinField> = buildList {
-    ThemeTokenColorSections.forEach { section -> section.colors.forEach { spec ->
-        val key = spec.label.substringBefore(' ')
-        add(SkinField(section.label, spec.label, "colors", key, spec.key.name.replaceFirstChar { it.lowercase() }))
-    } }
-    val paths = listOf(Triple("radius", "radius-selector", "selector"), Triple("radius", "radius-field", "field"), Triple("radius", "radius-box", "box"), Triple("radius", "radius-shell", "shell"),
-        Triple("spacing", "page", "page"), Triple("spacing", "section", "section"), Triple("spacing", "item", "item"), Triple("spacing", "control", "control"),
-        Triple("border", "border", "width"), Triple("border", "opacity", "opacity"), Triple("depth", "depth", "level"))
-    ThemeTokenMetricSections.flatMap { section -> section.metrics.map { section.label to it } }.zip(paths).forEach { (entry, path) ->
-        add(SkinField(entry.first, entry.second.label, path.first, path.second, path.third, entry.second.range))
-    }
-}
+internal val skinFields = listOf(
+    SkinField("底色", "base-100 页面底色", "colors", "base-100", "base100"),
+    SkinField("底色", "base-200 内容表面", "colors", "base-200", "base200"),
+    SkinField("底色", "base-300 控件表面", "colors", "base-300", "base300"),
+    SkinField("底色", "base-content 正文", "colors", "base-content", "baseContent"),
+    SkinField("品牌", "primary 主操作", "colors", "primary", "primary"),
+    SkinField("品牌", "primary-content", "colors", "primary-content", "primaryContent"),
+    SkinField("品牌", "secondary 链接/@", "colors", "secondary", "secondary"),
+    SkinField("品牌", "secondary-content", "colors", "secondary-content", "secondaryContent"),
+    SkinField("品牌", "accent 状态强调", "colors", "accent", "accent"),
+    SkinField("品牌", "accent-content", "colors", "accent-content", "accentContent"),
+    SkinField("品牌", "neutral 边界/弱色块", "colors", "neutral", "neutral"),
+    SkinField("品牌", "neutral-content 弱文字/说明", "colors", "neutral-content", "neutralContent"),
+    SkinField("状态", "info 信息/拍照", "colors", "info", "info"),
+    SkinField("状态", "success 成功/相册", "colors", "success", "success"),
+    SkinField("状态", "warning 警告", "colors", "warning", "warning"),
+    SkinField("状态", "error 错误/红包", "colors", "error", "error"),
+    SkinField("聊天", "message-outgoing 自己消息气泡", "colors", "message-outgoing", "messageOutgoing"),
+    SkinField("圆角", "selector 选择器", "radius", "radius-selector", "selector", 0f..40f),
+    SkinField("圆角", "field 输入/按钮", "radius", "radius-field", "field", 0f..40f),
+    SkinField("圆角", "box 卡片/气泡", "radius", "radius-box", "box", 0f..40f),
+    SkinField("圆角", "shell 输入容器", "radius", "radius-shell", "shell", 0f..40f),
+    SkinField("间距", "page 页面边距", "spacing", "page", "page", 8f..28f),
+    SkinField("间距", "section 区块间距", "spacing", "section", "section", 6f..28f),
+    SkinField("间距", "item 条目间距", "spacing", "item", "item", 4f..20f),
+    SkinField("间距", "control 控件内距", "spacing", "control", "control", 4f..20f),
+    SkinField("边界", "border 边框粗细", "border", "border", "width", 0f..3f),
+    SkinField("边界", "border 边框强度", "border", "opacity", "opacity", 0f..1f),
+    SkinField("边界", "depth 层级强度", "depth", "depth", "level", 0f..1f),
+)
 
 private fun Color.visualHex(): String = if ((toArgb() ushr 24) == 255) "#%06X".format(toArgb() and 0xffffff) else "#%08X".format(toArgb())
 

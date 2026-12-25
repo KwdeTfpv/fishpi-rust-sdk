@@ -8,11 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -34,8 +30,6 @@ import dev.fishpi.mobile.domain.preferences.PreferencesState
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitDialog
 import dev.fishpi.mobile.ui.kit.KitEmpty
-import dev.fishpi.mobile.ui.kit.KitPanel
-import dev.fishpi.mobile.ui.kit.KitProgressBar
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitTextField
 import dev.fishpi.mobile.ui.kit.KitTextAction
@@ -73,9 +67,14 @@ internal fun DisplayPreferencesRoute(handle: Long, onBack: () -> Unit) {
 @Composable
 private fun PreferencesContent(controller: PreferencesController, state: PreferencesState, onBack: () -> Unit) {
     PreferencePage("社区显示与偏好", onBack) {
-        if (state.saving != null || state.saveError != null || state.notice != null) {
+        if (state.loading || state.error != null || state.saving != null || state.saveError != null || state.notice != null) {
             item(key = "status") {
                 when {
+                    state.loading -> Text("正在核对偏好设置…", color = Kit.colors.muted)
+                    state.error != null -> Column(Modifier.fillMaxWidth()) {
+                        Text(state.error, color = Kit.colors.danger)
+                        KitTextAction("重新核对", controller::load, compact = true)
+                    }
                     state.saving != null -> Column(Modifier.fillMaxWidth()) {
                         Text("正在保存${state.saving}…", color = Kit.colors.muted)
                     }
@@ -452,4 +451,3 @@ private fun languageLabel(code: String): String = when (code.lowercase()) {
 
 private fun timezoneLabel(options: LocaleOptions?, id: String): String =
     options?.timezones?.firstOrNull { it.id == id }?.name ?: id.ifBlank { "未设置" }
-

@@ -135,7 +135,7 @@ internal fun SkinEditor(option: FishPiThemeOption, copy: Boolean, onSave: (Strin
                                                 modifier = Modifier.weight(1f),
                                                 singleLine = true,
                                                 isError = error != null,
-                                                supportingText = error ?: field.range?.let { "${it.start} – ${it.endInclusive}" } ?: "#RRGGBB",
+                                                supportingText = error ?: field.hint,
                                                 keyboardOptions = KeyboardOptions(keyboardType = if (field.range == null) KeyboardType.Text else KeyboardType.Decimal),
                                             )
                                         }

@@ -53,9 +53,6 @@ internal class SkinAssets(private val context: Context) {
                 require(entry.size in 1L..2L * 1024 * 1024) { "主题描述大小无效" }
                 zip.getInputStream(entry).bufferedReader().use { JSONObject(it.readText()) }
             }
-            val identity = parseCustomFishPiTheme(manifest.toString()).key.removePrefix("custom:")
-            val root = File(stage, "themes").canonicalFile
-            require(File(root, identity).canonicalFile.parentFile == root) { "主题包标识无效" }
             val imported = importFishPiThemePackage(isolated, Uri.fromFile(archive).toString())
             val raw = JSONObject(imported.rawJson)
             val staged = File(stage, "themes").canonicalFile
@@ -88,7 +85,8 @@ internal class SkinAssets(private val context: Context) {
             }
             if (declared.length() > 0) raw.put("previews", declared)
             if (folder.listFiles().isNullOrEmpty()) { check(folder.delete()); installed = null }
-            if (raw.optString("key").isBlank() && raw.optString("id").isBlank()) raw.put("key", candidate.name)
+            val declaredKey = manifest.optString("key").ifBlank { manifest.optString("id") }
+            raw.put("key", "package:${declaredKey.ifBlank { candidate.name }}")
             return parseCustomFishPiTheme(raw.toString()).also { require(it.key.removePrefix("custom:").isNotBlank()) { "主题包标识无效" } }
         } catch (failure: Throwable) {
             installed?.takeIf { it.canonicalFile.parentFile == packages }?.deleteRecursively()

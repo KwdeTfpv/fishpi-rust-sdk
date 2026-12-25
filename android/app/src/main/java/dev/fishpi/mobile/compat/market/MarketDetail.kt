@@ -94,7 +94,7 @@ internal fun MarketDetail(bindings: LegacyRouteBindings, seed: ExtensionStoreIte
                                     }
                                 }
                                 KitButton(if (working) "正在处理…" else if (isTheme) if (saved) "检查并更新藏品" else "下载到皮肤库" else if (installed) "已安装此版本" else if (pluginInfo != null) "更新至 v${d.version}" else "下载并安装插件", { if (isTheme) acquire(true) else confirm = "安装" }, Modifier.fillMaxWidth(), enabled = !working && (isTheme || !installed))
-                                if (saved && key != null) KitButton(if (bindings.themeKey == key) "正在使用此皮肤" else "应用此皮肤及关联布局", { confirm = "应用" }, Modifier.fillMaxWidth(), enabled = bindings.themeKey != key, prominent = false)
+                                if (saved && key != null) KitButton(if (bindings.themeKey == key) "正在使用此皮肤" else "应用此皮肤", { confirm = "应用" }, Modifier.fillMaxWidth(), enabled = bindings.themeKey != key, prominent = false)
                             }
                         }
                         if (result.isNotBlank()) Text(
@@ -162,7 +162,7 @@ internal fun MarketDetail(bindings: LegacyRouteBindings, seed: ExtensionStoreIte
                 }
             }
         }
-        if (confirm.isNotBlank() && d != null) MarketConfirm(when (confirm) { "购买" -> "确认获取项目？"; "安装" -> "安装此脚本？"; else -> "应用此皮肤？" },when (confirm) { "购买" -> "${d.marketTitle} · ${d.priceLabel}。获取不会自动下载或启用。"; "安装" -> "安装后立即启用；可在插件管理中停用。"; else -> "将采用已保存的视觉配色与绑定布局。" },"确认",{ confirm = "" },{ val action = confirm; confirm = ""; when (action) { "购买" -> buy(d); "安装" -> acquire(true); else -> key?.let(bindings.onThemeChange) } })
+        if (confirm.isNotBlank() && d != null) MarketConfirm(when (confirm) { "购买" -> "确认获取项目？"; "安装" -> "安装此脚本？"; else -> "应用此皮肤？" },when (confirm) { "购买" -> "${d.marketTitle} · ${d.priceLabel}。获取不会自动下载或启用。"; "安装" -> "安装后立即启用；可在插件管理中停用。"; else -> "将应用已保存的皮肤，保留当前布局。" },"确认",{ confirm = "" },{ val action = confirm; confirm = ""; when (action) { "购买" -> buy(d); "安装" -> acquire(true); else -> key?.let(bindings.onThemeChange) } })
     }
 }
 

@@ -59,12 +59,28 @@ internal fun SkinLibraryRoute(appearance: AppearanceHost, onBack: () -> Unit, on
     var busy by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var overwrite by remember { mutableStateOf<Pair<String, kotlinx.coroutines.CompletableDeferred<Boolean>>?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
+        if (uri != null && !busy) scope.launch {
             busy = true
-            try { appearance.importPackage(uri.toString()).fold({ FishPiNotifier.success("已导入并应用：$it") }, { FishPiNotifier.error(it.message ?: "导入失败") }) }
-            finally { busy = false }
+            try {
+                appearance.importPackage(uri.toString()) { label ->
+                    val decision = kotlinx.coroutines.CompletableDeferred<Boolean>()
+                    overwrite = label to decision
+                    decision.await()
+                }.onSuccess { it?.let { label -> FishPiNotifier.success("已导入并应用：$label") } }
+                    .onFailure { FishPiNotifier.error(it.message ?: "导入失败") }
+            } finally {
+                overwrite = null
+                busy = false
+            }
         }
+    }
+    overwrite?.let { (label, decision) ->
+        KitDialog(onDismissRequest = { decision.complete(false) }, title = "覆盖「$label」？", actions = {
+            SkinPill("取消", { decision.complete(false) })
+            SkinPill("覆盖并应用", { decision.complete(true) }, danger = true)
+        }) { Text("已导入相同标识的主题包。覆盖会替换该皮肤的设置和资源。") }
     }
     var cropSource by remember { mutableStateOf<Uri?>(null) }
     var cropTarget by remember { mutableStateOf(WallpaperTarget.Room) }
@@ -113,10 +129,10 @@ internal fun SkinLibraryRoute(appearance: AppearanceHost, onBack: () -> Unit, on
     if (paste) KitDialog(onDismissRequest = { paste = false }, title = "导入视觉 JSON", actions = {
         SkinPill("取消", { paste = false })
         SkinPill("导入并应用", {
-            runCatching { importVisualJson(pasted) }.mapCatching { appearance.saveEdited(it).getOrThrow() }.onSuccess { FishPiNotifier.success("已导入：$it"); paste = false; pasted = "" }.onFailure { pasteError = it.message ?: "JSON 无效" }
+            runCatching { importVisualJson(pasted) }.mapCatching { appearance.importAndApply(it).getOrThrow() }.onSuccess { FishPiNotifier.success("已导入：$it"); paste = false; pasted = "" }.onFailure { pasteError = it.message ?: "JSON 无效" }
         }, enabled = pasted.isNotBlank(), prominent = true)
     }) {
-        Text("创建独立皮肤，不导入包资源或布局绑定。")
+        Text("创建独立皮肤，不导入包资源，保留当前布局。")
         KitTextField(
             value = pasted,
             onValueChange = { pasted = it; pasteError = "" },
@@ -133,7 +149,7 @@ internal fun SkinLibraryRoute(appearance: AppearanceHost, onBack: () -> Unit, on
         KitDialog(onDismissRequest = { remove = null }, title = "删除「${option.label}」？", actions = {
             SkinPill("取消", { remove = null })
             SkinPill("删除", { val deleted = appearance.delete(option.key); if (deleted) FishPiNotifier.success("已删除皮肤") else FishPiNotifier.error("未能删除"); remove = null }, danger = true)
-        }) { Text("此操作也会移除这款皮肤的布局绑定。") }
+        }) { Text("删除后无法撤销，当前布局不会改变。") }
     }
     KitPageColumn(background = Kit.colors.bg) {
         SkinTopBar("皮肤库", onBack)
@@ -231,7 +247,7 @@ private fun CurrentLookCard(
                 )
                 LayoutPicker()
                 Text(
-                    if (appearance.designMode) "A / B / C 分别使用原型设计配色。" else "布局与材质按皮肤保存，不写入皮肤 JSON。",
+                    if (appearance.designMode) "A / B / C 分别使用原型设计配色。" else "布局为全局设置，切换皮肤不会改变布局。",
                     style = MaterialTheme.typography.labelMedium,
                     color = Kit.colors.muted,
                 )

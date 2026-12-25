@@ -44,12 +44,9 @@ private fun importFishPiThemePackageFile(context: Context, packageFile: File): C
             "主题预览模板需要为 $THEME_PREVIEW_TEMPLATE"
         }
 
-        val initialTheme = parseCustomFishPiTheme(json.toString())
-        val themeDir = File(context.filesDir, "themes/${initialTheme.key.removePrefix("custom:")}").canonicalFile
         val themesRoot = File(context.filesDir, "themes").canonicalFile.apply { mkdirs() }
-        require(themeDir.path.startsWith(themesRoot.path)) { "主题目录不合法" }
-        themeDir.deleteRecursively()
-        themeDir.mkdirs()
+        val themeDir = File(themesRoot, java.util.UUID.randomUUID().toString())
+        check(themeDir.mkdir()) { "无法创建主题目录" }
 
         resolvePackagedWallpaper(zip, json, themeDir)
         resolvePackagedPreviews(zip, json, themeDir)

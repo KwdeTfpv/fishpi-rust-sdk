@@ -79,7 +79,6 @@ internal fun WallpaperCropper(uri: Uri, target: WallpaperTarget, onCancel: () ->
     val bitmap = source
     val image = remember(bitmap) { bitmap?.asImageBitmap() }
     val frame = frameSize.toSize()
-    val fitted = if (bitmap != null && frame.width > 0f) fitScale(bitmap, frame) else 0f
     val filled = if (bitmap != null && frame.width > 0f) coverScale(bitmap, frame) else 0f
     androidx.compose.runtime.LaunchedEffect(filled) {
         if (filled > 0f && scale <= 0f) scale = filled
@@ -128,7 +127,7 @@ internal fun WallpaperCropper(uri: Uri, target: WallpaperTarget, onCancel: () ->
                 if (image != null && backdrop != null && scale > 0f) {
                     ComposeCanvas(Modifier.fillMaxSize()) {
                         drawBackdrop(backdrop, size)
-                        val drawn = Size(bitmap!!.width * scale, bitmap!!.height * scale)
+                        val drawn = Size(image.width * scale, image.height * scale)
                         val left = (size.width - drawn.width) / 2f + offset.x
                         val top = (size.height - drawn.height) / 2f + offset.y
                         drawImage(
