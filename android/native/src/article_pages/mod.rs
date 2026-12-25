@@ -43,6 +43,7 @@ call_session!(Java_dev_fishpi_mobile_data_ArticlePages_tags, _e, owner, s, n: in
 call_session!(Java_dev_fishpi_mobile_data_ArticlePages_voteTally, e, owner, s, id: str => { feeds::vote_tally(s, id).await });
 call_session!(Java_dev_fishpi_mobile_data_ArticlePages_detail, e, owner, s, id: str => { reader::detail(s, id).await });
 call_session!(Java_dev_fishpi_mobile_data_ArticlePages_comments, e, owner, s, id: str, n: int, oldest: bool => { reader::comments(s, id, n, oldest).await });
+call_session!(Java_dev_fishpi_mobile_data_ArticlePages_locateComment, e, owner, s, id: str, comment: str => { reader::locate_comment(s, id, comment).await });
 call_session!(Java_dev_fishpi_mobile_data_ArticlePages_heat, e, owner, s, id: str => { reader::heat(s, id).await });
 call_session!(Java_dev_fishpi_mobile_data_ArticlePages_recordDisplayed, e, owner, s, id: str => { reader::record_displayed(s, id).await });
 call_session!(Java_dev_fishpi_mobile_data_ArticlePages_vote, e, owner, s, id: str, comment: bool, direction: int, k: str => { interactions::vote(s, id, comment, direction, k).await });

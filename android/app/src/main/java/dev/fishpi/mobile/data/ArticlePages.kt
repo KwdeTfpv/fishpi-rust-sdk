@@ -7,6 +7,7 @@ internal object ArticlePages {
     external fun voteTally(owner: Long, id: String): String
     external fun detail(owner: Long, id: String): String
     external fun comments(owner: Long, id: String, page: Int, oldest: Boolean): String
+    external fun locateComment(owner: Long, id: String, comment: String): String
     external fun heat(owner: Long, id: String): String
     external fun recordDisplayed(owner: Long, id: String): String
     external fun vote(owner: Long, id: String, comment: Boolean, direction: Int, key: String): String

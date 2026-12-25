@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.fishpi.mobile.feature.home.HomeAction
+import dev.fishpi.mobile.feature.home.HotComments
 import dev.fishpi.mobile.shared.content.safeWebSource
 import dev.fishpi.mobile.compat.feed.FeedImage
 import dev.fishpi.mobile.ui.bottomBarContentPadding
@@ -85,6 +87,8 @@ internal data class HomeSnapshot(
     val loading: Boolean,
     val error: String?,
     val refresh: () -> Unit,
+    val hotComments: HotComments,
+    val dispatch: (HomeAction) -> Unit,
 )
 
 @Composable
@@ -103,6 +107,8 @@ internal fun HomePage(
     onOpenRoom: () -> Unit,
     onOpenPrivate: () -> Unit,
     onOpenArticle: (String) -> Unit,
+    onOpenComment: (String, String) -> Unit,
+    onAllComments: () -> Unit,
     feed: @Composable () -> Unit,
 ) {
     val wide = rememberAppWidth() != AppWidth.Compact
@@ -138,6 +144,7 @@ internal fun HomePage(
                         BLauncher(chat, onOpenRoom, onOpenPrivate, onOpenPosts, onOpenMarket, onOpenHot)
                     }
                 }
+                item("hot-comments") { HomeHotComments(state.hotComments, layout, state.dispatch, onOpenComment, onOpenArticle, onAllComments) }
                 item("public-feed") { feed() }
                 item("latest") {
                     LatestArticles(state, onOpenHot, onOpenArticle, compact = true, indexed = false, centered = false)
@@ -160,6 +167,11 @@ internal fun HomePage(
                 if (layout == HomeLayout.C) {
                     item("shortcuts") {
                         HomeDestinations(onOpenPosts, onOpenMarket, onOpenHot)
+                    }
+                }
+                item("hot-comments") {
+                    Box(if (fullBleed) pageInset else Modifier) {
+                        HomeHotComments(state.hotComments, layout, state.dispatch, onOpenComment, onOpenArticle, onAllComments)
                     }
                 }
                 if (layout == HomeLayout.A) {
@@ -914,7 +926,7 @@ private fun LatestArticles(state: HomeSnapshot, onOpenHot: () -> Unit, open: (St
     val c = Kit.colors
     if (compact) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            BSectionHeader("02", "最新帖子", "查看全部", onOpenHot)
+            BSectionHeader("03", "最新帖子", "查看全部", onOpenHot)
             if (state.loading && state.articles.isEmpty()) {
                 Box(Modifier.padding(horizontal = Kit.sizes.page)) { KitSkeletonList(rows = 3, avatar = false) }
             }

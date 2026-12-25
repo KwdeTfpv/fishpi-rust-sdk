@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.fishpi.mobile.AppSession
 import dev.fishpi.mobile.FishPiApplication
+import dev.fishpi.mobile.FishPiNoticeType
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.ui.FloatingBottomBarClearance
 import dev.fishpi.mobile.ui.LocalBottomBarClearance
@@ -74,6 +75,8 @@ import dev.fishpi.mobile.realtime.RealtimeNavTarget
 import dev.fishpi.mobile.ui.feed.FeedComposerRoute
 import dev.fishpi.mobile.ui.feed.FeedHomeSection
 import dev.fishpi.mobile.ui.feed.FeedTimelineRoute
+import dev.fishpi.mobile.ui.feedback.ActivityFeedback
+import dev.fishpi.mobile.ui.feedback.LocalActivityFeedback
 import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.rememberReducedMotion
 import dev.fishpi.mobile.ui.nav.Destination
@@ -133,7 +136,8 @@ internal fun AccountHost(
     val home = remember(homeScope) { HomeController(application, session.handle, session.user.displayName, 0L, scope = homeScope) }
     val feed = remember(session.handle) { FeedController(application, session.handle) }
     val chat = remember(session.handle) {
-        ChatController(application, session.handle, session.user.userId, session.user.userName, session.user.userAvatarUrl, session.user.canRevokeOthers, session.user.userNickname)
+        ChatController(application, session.handle, session.user.userId, session.user.userName, session.user.userAvatarUrl,
+            session.user.canRevokeOthers, session.user.userNickname, refreshActivity = home.progress::chatInteraction)
     }
     val chatState by chat.state.collectAsStateWithLifecycle()
     val chatMessages by chat.legacyMessages.collectAsStateWithLifecycle()
@@ -192,11 +196,15 @@ internal fun AccountHost(
             chat.close()
         }
     }
+    val activityFeedback = remember(home) { ActivityFeedback() }
     LaunchedEffect(home) {
         home.dispatch(HomeAction.Initialize)
         home.effects.collect { effect ->
             when (effect) {
-                is HomeEffect.ShowMessage -> FishPiNotifier.success(effect.message)
+                is HomeEffect.Activity -> {
+                    activityFeedback.show(effect.gained, effect.signed, latestRoomVisibility)
+                }
+                is HomeEffect.Points -> FishPiNotifier.show(effect.message, FishPiNoticeType.Points, title = effect.title)
                 is HomeEffect.ShowError -> FishPiNotifier.error(effect.message)
             }
         }
@@ -241,6 +249,15 @@ internal fun AccountHost(
             chat.clearLocateMessage(room.request)
         }
     }
+    val privatePeer = (entry.destination as? Destination.Private)?.peer?.trim()
+    DisposableEffect(application, session.handle, visible, foreground, privatePeer) {
+        val dispatcher = (application as? FishPiApplication)?.notificationDispatcher
+        val account = if (visible && foreground) {
+            dev.fishpi.mobile.realtime.RealtimeNotificationDispatcher.ForegroundAccount(session.handle, privatePeer)
+        } else null
+        dispatcher?.foregroundAccount = account
+        onDispose { if (dispatcher?.foregroundAccount === account) dispatcher?.foregroundAccount = null }
+    }
     DisposableEffect(application, roomVisible) {
         val dispatcher = (application as? FishPiApplication)?.notificationDispatcher
         dispatcher?.chatRoomVisible = roomVisible
@@ -252,9 +269,12 @@ internal fun AccountHost(
         if (!visible || !foreground) presenceOn = false
         chat.setPresence(presenceOn)
     }
-    LaunchedEffect(chat, roomVisible) { chat.setPollingActive(roomVisible) }
+    DisposableEffect(home, foreground, visible) {
+        home.progress.setForeground(foreground && visible)
+        onDispose { home.progress.setForeground(false) }
+    }
     ChatRealtimeRouteLifecycle(chat, roomVisible, filters, { latestRoomVisibility }, { chat.state.value.shouldFollowBottom })
-    LegacyArticleListHost(session) {
+    LegacyArticleListHost(session, home.progress::interaction) {
     LegacyPrivateChatHost(session, foreground && visible, onPrivateUnreadChange = { privateUnread = it }) {
         if (auth != null) {
             auth()
@@ -292,6 +312,7 @@ internal fun AccountHost(
                             ) {
                                 CompositionLocalProvider(
                                     LocalBottomBarClearance provides if (showingRootBar) FloatingBottomBarClearance else 0.dp,
+                                    LocalActivityFeedback provides activityFeedback,
                                 ) {
                                 states.SaveableStateProvider(entry.key) {
                                     val openFeed = { move(Destination.Feed) }
@@ -336,6 +357,8 @@ internal fun AccountHost(
                                             onOpenRoom = { move(Destination.Room()) },
                                             onOpenPrivate = { move(Destination.Private()) },
                                             onOpenArticle = { openArticle(it, null) },
+                                            onOpenComment = { id, comment -> move(Destination.Article(id, comment)) },
+                                            onAllComments = { move(Destination.HotComments) },
                                             feed = { FeedHomeSection(feed, openFeed, openUser) },
                                         )
                                         Destination.Chats -> {
@@ -353,6 +376,13 @@ internal fun AccountHost(
                                             )
                                         }
                                         Destination.Feed -> FeedTimelineRoute(feed, layeredBack, compose, openUser)
+                                        Destination.HotComments -> dev.fishpi.mobile.ui.shell.HotCommentsPage(
+                                            state = home.state.collectAsStateWithLifecycle().value.hotComments,
+                                            dispatch = home::dispatch,
+                                            onBack = layeredBack,
+                                            openComment = { id, comment -> move(Destination.Article(id, comment)) },
+                                            openArticle = { openArticle(it, null) },
+                                        )
                                         Destination.ComposeFeed -> FeedComposerRoute(feed, ::back, ::back)
                                         Destination.Articles -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
                                             LegacyArticleList(
@@ -369,7 +399,7 @@ internal fun AccountHost(
                                         Destination.Me -> dev.fishpi.mobile.compat.profile.MeRoute(bindings, layout, foreground, ::move, ::openArticle) { rootChrome = it }
                                         is Destination.User -> dev.fishpi.mobile.compat.profile.UserRoute(bindings, destination.username, foreground, ::back, ::move, ::openArticle)
                                         is Destination.Relations -> dev.fishpi.mobile.ui.profile.RelationsRoute(session.handle, destination.username, destination.following, ::back, layout) { move(Destination.User(it)) }
-                                        is Destination.Article -> dev.fishpi.mobile.compat.article.ArticleReaderRoute(session, destination.id, articles[articleIndex], foreground, openUser, ::back, layout)
+                                        is Destination.Article -> dev.fishpi.mobile.compat.article.ArticleReaderRoute(session, destination.id, articles[articleIndex], foreground && destination == entry.destination, openUser, ::back, layout, destination.commentId)
                                         Destination.Dashboard -> dev.fishpi.mobile.compat.routes.DashboardRoute(home, foreground, layeredBack, ::move) { openArticle(it, null) }
                                         Destination.Market -> dev.fishpi.mobile.compat.market.MarketRoute(bindings, { move(Destination.Plugins) }, ::back)
                                         Destination.Skins -> dev.fishpi.mobile.compat.skins.SkinLibraryRoute(appearance, ::back) { move(Destination.Market) }
@@ -387,7 +417,8 @@ internal fun AccountHost(
                                         Destination.DisplayPreferences -> dev.fishpi.mobile.ui.preferences.DisplayPreferencesRoute(session.handle, ::back)
                                         is Destination.Private -> dev.fishpi.mobile.compat.routes.LegacyPrivateRoute(destination.peer, session, foreground, { move(Destination.Private(it)) }, openUser, ::back)
                                         is Destination.Room -> dev.fishpi.mobile.compat.room.LegacyRoomRoute(
-                                            filters, bindings.onSaveChatFilters, roomVisible, chat, privateUnread, noticeUnread,
+                                            filters, bindings.onSaveChatFilters, roomVisible, chat,
+                                            home.state.collectAsStateWithLifecycle().value.activity?.liveness, privateUnread, noticeUnread,
                                             { move(Destination.Private()) }, notices, openUser, ::back,
                                             onLocate = { if (nav.current == entry) move(Destination.Room(it)) },
                                         )

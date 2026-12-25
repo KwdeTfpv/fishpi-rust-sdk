@@ -7,7 +7,10 @@ internal sealed interface HomeAction {
     data class LoadRecommended(val refresh: Boolean) : HomeAction
     data object LoadMoreRecommended : HomeAction
     data object LoadQuote : HomeAction
-    data class LoadHotComment(val advance: Boolean = false) : HomeAction
+    data object ShowHotComments : HomeAction
+    data object RefreshHotComments : HomeAction
+    data object NextHotComment : HomeAction
+    data object LoadMoreHotComments : HomeAction
     data class UpdateNoticeUnread(val value: Long) : HomeAction
     data object OpenWorkSettings : HomeAction
     data object DismissWorkSettings : HomeAction

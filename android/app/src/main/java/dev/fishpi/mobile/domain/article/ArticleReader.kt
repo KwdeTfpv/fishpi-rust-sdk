@@ -26,6 +26,8 @@ internal class ArticleReader(
     private val owner: Long,
     val id: String,
     private val uid: String,
+    private val refreshActivity: () -> Unit,
+    val featuredId: String? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val stream = object : SessionStream(5, id) {}
@@ -38,6 +40,9 @@ internal class ArticleReader(
         private set
     var comments by mutableStateOf<List<ReadingComment>>(emptyList())
         private set
+    var featuredError by mutableStateOf<String?>(null)
+        private set
+    val featured get() = comments.firstOrNull()?.takeIf { it.id == featuredId }
     var oldest by mutableStateOf(false)
         private set
     var hasMore by mutableStateOf(false)
@@ -76,15 +81,32 @@ internal class ArticleReader(
     private var page = 0
     private var job: Job? = null
     private var attempt: Pair<String, String>? = null
-    private var resolved = false
+    private var displayedThisVisit = false
+    private var recordingRead = false
 
     fun isAuthor(authorUid: String) = authorUid.isNotBlank() && uid == authorUid
     fun isReadable(comment: ReadingComment) = comment.content != null
     fun displayed() {
-        if (resolved || detail == null) return
-        resolved = true
+        val article = detail ?: return
+        if (!visible || displayedThisVisit || recordingRead || article.markdown.isBlank()) return
+        displayedThisVisit = true
+        if (article.articleType != 6 || article.uid.isBlank() || isAuthor(article.uid)) {
+            refreshActivity()
+            return
+        }
+        recordingRead = true
         scope.launch {
-            try { articleRead { ArticlePages.recordDisplayed(owner, id) } } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            try {
+                articleRead { ArticlePages.recordDisplayed(owner, id) }
+                refreshActivity()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                displayedThisVisit = false
+                if (visible) actionError = "长篇阅读登记未确认：${e.articleError()}"
+            } finally {
+                recordingRead = false
+            }
         }
     }
     fun showReader(active: Boolean = true) {
@@ -93,6 +115,7 @@ internal class ArticleReader(
             return
         }
         visible = active
+        if (active) displayedThisVisit = false
         job?.cancel()
         retryJob?.cancel()
         loading = false
@@ -161,7 +184,6 @@ internal class ArticleReader(
             try {
                 detail = articleRead { ArticlePages.detail(owner, id) }.readingArticle()
                 refreshHeat()
-                displayed()
                 replaceComments(order)
                 streamError = null
                 error = null
@@ -178,7 +200,22 @@ internal class ArticleReader(
         val r = articleRead { fetchComments(1, order) }
         val rows = r.rows().map { it.readingComment() }.filter(::isReadable).distinctBy { it.id }
         val more = r.getBoolean("more")
-        comments = rows
+        val targetId = featuredId?.takeIf { discussion.anchor.isBlank() }
+        var problem: String? = null
+        val selected = targetId?.let { commentId ->
+            rows.firstOrNull { it.id == commentId } ?: try {
+                articleRead { ArticlePages.locateComment(owner, id, commentId) }
+                    .optJSONObject("comment")?.readingComment()?.takeIf { it.id == commentId && isReadable(it) }
+                    .also { if (it == null) problem = "这条热评已变化或不可见" }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                problem = "未能定位热评：${e.articleError()}"
+                null
+            }
+        }
+        featuredError = problem
+        comments = if (selected == null) rows else listOf(selected) + rows.filterNot { it.id == selected.id }
         page = 1
         oldest = order
         hasMore = more
@@ -233,6 +270,7 @@ internal class ArticleReader(
                 val targetId = target?.id ?: id
                 write("vote:$targetId:$comment:$wanted") { key ->
                     articleRead { ArticlePages.vote(owner, targetId, comment, wanted, key) }
+                    if (wanted != 0) refreshActivity()
                     ""
                 }
             }
@@ -252,6 +290,7 @@ internal class ArticleReader(
                 write("thank:${target?.id ?: id}:${target != null}") { key ->
                     if (this.quote(target) != quote || !canThank(target, quote)) return@write "感谢条件或费用已变化，请重新确认"
                     articleRead { ArticlePages.confirmThanks(owner, target?.id ?: id, target != null, key) }
+                    refreshActivity()
                     ""
                 }
             }
@@ -260,6 +299,7 @@ internal class ArticleReader(
                 if (current.rewarded || current.rewardPoint <= 0 || isAuthor(current.uid)) return
                 write("reward:${current.rewarded}") { key ->
                     articleRead { ArticlePages.confirmReward(owner, id, key) }
+                    refreshActivity()
                     ""
                 }
             }
@@ -334,6 +374,7 @@ internal class ArticleReader(
                 }
                 sent += 1
                 message = "评论已发送"
+                if (!data.optBoolean("anonymous") && !detail?.uid.isNullOrBlank()) refreshActivity()
                 refresh()
             } catch (e: CancellationException) {
                 throw e

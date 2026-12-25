@@ -16,6 +16,7 @@ class FishPiApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         dev.fishpi.mobile.platform.observeFileDownloads(this)
+        FishPiNotifier.accessibility = getSystemService(android.view.accessibility.AccessibilityManager::class.java)
         RealtimeNotifier.ensureChannels(this)
         RealtimeLifecycleController.attach(this)
 

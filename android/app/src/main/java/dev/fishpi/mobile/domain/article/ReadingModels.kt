@@ -55,6 +55,7 @@ internal data class ReadingArticle(
     val statement: Int,
     val offer: Long?,
     val accepted: Boolean,
+    val articleType: Int,
     val contentHtml: String = "",
     val rewardContentHtml: String = "",
 )
@@ -75,7 +76,7 @@ internal fun JSONObject.readingArticle(): ReadingArticle {
         v?.getLong("up") ?: 0, v?.getLong("down") ?: 0, t?.getLong("count") ?: 0, 0, getLong("comments"),
         optBoolean("collected"), optBoolean("subscribed"), t?.optBoolean("selected") ?: false,
         getBoolean("rewarded"), 0, getLong("rewardPoint"), getString("rewardContent"), v?.optInt("value") ?: 0,
-        optBoolean("commentable"), optInt("statement"), q?.getLong("offer"), q?.optBoolean("accepted") ?: false,
+        optBoolean("commentable"), optInt("statement"), q?.getLong("offer"), q?.optBoolean("accepted") ?: false, getInt("type"),
         if (isNull("contentHtml")) "" else optString("contentHtml"),
         if (isNull("rewardContentHtml")) "" else optString("rewardContentHtml"),
     )

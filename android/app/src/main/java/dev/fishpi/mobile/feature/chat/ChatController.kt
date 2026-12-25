@@ -53,11 +53,11 @@ internal class ChatController(
     private val selfAvatarUrl: String,
     private val canRevokeOthers: Boolean = false,
     private val selfNickname: String = "",
+    private val refreshActivity: () -> Unit,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : UiController<ChatState, ChatAction> {
     private val rawMessages = MutableStateFlow<List<ChatRoomMessage>>(emptyList())
     private val uploadQueue = AttachmentUploadQueue.shared(context)
-    private var livenessPollingJob: Job? = null
     private val pluginManager = PluginManager.get()
     private val appearanceRepository = AppearanceRepository(sessionHandle, AppearancePurchaseJournal(context.applicationContext, userId))
     private val _state = MutableStateFlow(ChatState())
@@ -98,7 +98,6 @@ internal class ChatController(
     private var chatEventJob: Job? = null
     private var snapshotJob: Job? = null
     private var presenceJob: Job? = null
-    private var pollingActive = false
 
     private val timeline = RoomTimeline(sessionHandle, scope, _state, rawMessages, ::refreshRenderModel, { currentFilters.blocksChatMessage(it) }, ::setError)
     private val writes = RoomWrites(sessionHandle, scope, { prompt -> _state.update { it.copy(pendingWrite = prompt) } }, ::setError)
@@ -361,17 +360,6 @@ internal class ChatController(
         RealtimeConnectionManager.setRoomPresence(sessionHandle, visible)
     }
 
-    fun setPollingActive(active: Boolean) {
-        if (pollingActive == active) return
-        pollingActive = active
-        if (active) {
-            startLivenessPolling()
-        } else {
-            livenessPollingJob?.cancel()
-            livenessPollingJob = null
-        }
-    }
-
     fun disconnectRealtime(markPaused: Boolean = true) {
         chatEventJob?.cancel()
         chatEventJob = null
@@ -407,37 +395,16 @@ internal class ChatController(
     }
 
     fun close() {
-        pollingActive = false
         chatEventJob?.cancel()
         chatEventJob = null
         snapshotJob?.cancel()
         snapshotJob = null
         presenceJob?.cancel()
         presenceJob = null
-        livenessPollingJob?.cancel()
-        livenessPollingJob = null
         renderJob?.cancel()
         renderJob = null
         releasePluginScene()
         scope.cancel()
-    }
-
-    private fun startLivenessPolling() {
-        if (!pollingActive) return
-        livenessPollingJob?.cancel()
-        livenessPollingJob = scope.launch {
-            while (true) {
-                try {
-                    val value = RoomMessagesNative::liveness.read(sessionHandle).getDouble("value")
-                    _state.update { it.copy(liveness = value) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    _state.update { it.copy(liveness = null) }
-                }
-                delay(ChatLivenessSyncIntervalMs)
-            }
-        }
     }
 
     fun clearError() {
@@ -739,6 +706,7 @@ internal class ChatController(
                         }
                     }
                     if (id != null) {
+                        refreshActivity()
                         if (_renderModel.value.visibleMessages.none { it.oId == id }) followMessageId = id
                         reconcileReceipt(id)
                     }
@@ -813,7 +781,7 @@ internal class ChatController(
         _state.update { it.copy(barrageComposer = it.barrageComposer.copy(isSending = true, open = false)) }
         writes.start("发送付费弹幕", RoomMessagesNative::prepareBarrage, roomBody("content" to draft.input.trim(), "color" to DefaultBarragerColor), true) { receipt ->
             _state.update { it.copy(barrageComposer = it.barrageComposer.copy(isSending = false, open = receipt == null, input = if (receipt == null) draft.input else "")) }
-            if (receipt != null) emitEffect(ChatEffect.ShowMessage("弹幕已受理，费用 ${receipt.optLong("cost")} ${receipt.optString("unit", "积分")}"))
+            if (receipt != null) refreshActivity()
         }
     }
 
@@ -970,8 +938,13 @@ internal class ChatController(
         if ((message.authorId != userId && !canRevokeOthers) || !message.oId.all(Char::isDigit) || message.unavailable || message.contentKind == ChatContentKind.RedPacket) return
         writes.start("撤回消息", RoomMessagesNative::withdraw, roomBody("id" to message.oId)) { receipt ->
             if (receipt != null) {
-                if (receipt.getBoolean("removed")) timeline.remove(receipt.getString("id")) else refreshHistory()
-                emitEffect(ChatEffect.ShowMessage("撤回回执：扣除 ${receipt.getLong("cost")} 积分"))
+                if (receipt.getBoolean("removed")) {
+                    timeline.remove(receipt.getString("id"))
+                    val cost = receipt.getLong("cost")
+                    emitEffect(ChatEffect.ShowMessage(if (cost > 0) "撤回成功，扣除 $cost 积分" else "撤回成功"))
+                } else {
+                    refreshHistory()
+                }
             }
         }
     }
@@ -980,16 +953,16 @@ internal class ChatController(
         val text = message.repeatableDraftContent()
         if (text.isBlank() || message.unavailable) return
         writes.start("复读消息", RoomMessagesNative::prepareMessage, roomBody("content" to text, "client" to AppClientTag), true) { receipt ->
-            receipt?.getString("id")?.let(::reconcileReceipt)
+            receipt?.getString("id")?.let { id ->
+                refreshActivity()
+                reconcileReceipt(id)
+            }
         }
     }
 
     private fun setTopic(topic: String) {
         writes.start("更改付费话题", RoomMessagesNative::prepareTopic, roomBody("text" to topic.trim()), true) { receipt ->
-            if (receipt != null) {
-                emitEffect(ChatEffect.ShowMessage("话题改动已受理，费用 ${receipt.getLong("cost")} 积分"))
-                refreshHistory()
-            }
+            if (receipt != null) refreshHistory()
         }
     }
 

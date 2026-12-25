@@ -69,6 +69,8 @@ internal fun LegacyHomeSnapshot(
                 nickname = it.nickname, avatar = it.avatar, preview = it.preview, views = it.views,
             )
         },
+        hotComments = state.hotComments,
+        dispatch = controller::dispatch,
         loading = state.isLoadingRecommended,
         error = state.recommendedError,
         refresh = { controller.dispatch(HomeAction.LoadRecommended(refresh = true)) },

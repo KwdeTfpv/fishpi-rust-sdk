@@ -18,6 +18,7 @@ internal sealed interface Destination {
     data object Dashboard : Destination
     data object Market : Destination
     data object Feed : Destination
+    data object HotComments : Destination
     data object ComposeFeed : Destination
     data object Settings : Destination
     data object Skins : Destination
@@ -36,7 +37,7 @@ internal sealed interface Destination {
     data object DisplayPreferences : Destination
     data class Room(val messageId: String? = null, val request: Int = 0) : Destination
     data class Private(val peer: String? = null) : Destination
-    data class Article(val id: String) : Destination
+    data class Article(val id: String, val commentId: String? = null) : Destination
     data class User(val username: String) : Destination
     data class Relations(val username: String, val following: Boolean) : Destination
 }
@@ -130,6 +131,7 @@ internal class Navigation private constructor(root: Destination.Root, pages: Lis
             "dashboard" -> Destination.Dashboard
             "market" -> Destination.Market
             "feed" -> Destination.Feed
+            "hotComments" -> Destination.HotComments
             "compose" -> Destination.ComposeFeed
             "settings" -> Destination.Settings
             "skins" -> Destination.Skins
@@ -153,7 +155,10 @@ internal class Navigation private constructor(root: Destination.Root, pages: Lis
                 if (request != null && parts.size == 3) Destination.Room(parts[2], request) else Destination.Room()
             }
             "private" -> Destination.Private(key.substringAfter(':', "").ifBlank { null })
-            "article" -> key.substringAfter(':', "").takeIf { it.isNotBlank() }?.let(Destination::Article)
+            "article" -> {
+                val parts = key.split(':', limit = 3)
+                parts.getOrNull(1)?.takeIf(String::isNotBlank)?.let { Destination.Article(it, parts.getOrNull(2)?.takeIf(String::isNotBlank)) }
+            }
             "user" -> key.substringAfter(':', "").takeIf { it.isNotBlank() }?.let(Destination::User)
             "relations" -> {
                 val parts = key.split(':', limit = 3)
@@ -173,6 +178,7 @@ private fun Destination.routeKey(): String = when (this) {
     Destination.Dashboard -> "dashboard"
     Destination.Market -> "market"
     Destination.Feed -> "feed"
+    Destination.HotComments -> "hotComments"
     Destination.ComposeFeed -> "compose"
     Destination.Settings -> "settings"
     Destination.Skins -> "skins"
@@ -192,7 +198,7 @@ private fun Destination.routeKey(): String = when (this) {
     Destination.Chats -> "chats"
     is Destination.Room -> "room"
     is Destination.Private -> "private:${peer.orEmpty()}"
-    is Destination.Article -> "article:$id"
+    is Destination.Article -> if (commentId == null) "article:$id" else "article:$id:$commentId"
     is Destination.User -> "user:$username"
     is Destination.Relations -> "relations:$username:${if (following) 1 else 0}"
 }

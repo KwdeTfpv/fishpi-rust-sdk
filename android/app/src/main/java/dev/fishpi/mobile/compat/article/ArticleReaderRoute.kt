@@ -26,31 +26,31 @@ import dev.fishpi.mobile.ui.media.rememberChatAttachmentPicker
 import dev.fishpi.mobile.ui.shell.HomeLayout
 import java.util.UUID
 
-private class ReaderOwners(val context: Context, val session: AppSession) {
+private class ReaderOwners(val context: Context, val session: AppSession, val refreshActivity: () -> Unit) {
     val routes = LinkedHashMap<String, ArticleReader>(16, .75f, true)
-    fun get(route: String, articleId: String): ArticleReader {
+    fun get(route: String, articleId: String, commentId: String?): ArticleReader {
         routes[route]?.let { return it }
         while (routes.size >= 12) routes.remove(routes.keys.first())?.close()
-        return ArticleReader(context, session.handle, articleId, session.user.userId).also { routes[route] = it }
+        return ArticleReader(context, session.handle, articleId, session.user.userId, refreshActivity, commentId).also { routes[route] = it }
     }
     fun close() { routes.values.forEach { it.close() }; routes.clear() }
 }
 private val LocalOwners = staticCompositionLocalOf<ReaderOwners> { error("缺少文章阅读会话") }
 
 @Composable
-internal fun ArticleReadersHost(session: AppSession, content: @Composable () -> Unit) {
+internal fun ArticleReadersHost(session: AppSession, refreshActivity: () -> Unit, content: @Composable () -> Unit) {
     val app = LocalContext.current.applicationContext
-    val owners = remember(session.handle, session.user.userId) { ReaderOwners(app, session) }
+    val owners = remember(session.handle, session.user.userId) { ReaderOwners(app, session, refreshActivity) }
     DisposableEffect(owners) { onDispose { owners.close() } }
     CompositionLocalProvider(LocalOwners provides owners, content = content)
 }
 
 @Composable
-internal fun ArticleReaderRoute(session: AppSession, articleId: String, pendingTitle: String?, active: Boolean, onOpenUser: (String) -> Unit, onBack: () -> Unit, layout: HomeLayout = HomeLayout.A) {
+internal fun ArticleReaderRoute(session: AppSession, articleId: String, pendingTitle: String?, active: Boolean, onOpenUser: (String) -> Unit, onBack: () -> Unit, layout: HomeLayout = HomeLayout.A, commentId: String? = null) {
     val context = LocalContext.current
     val owners = LocalOwners.current
-    val route = rememberSaveable(articleId) { UUID.randomUUID().toString() }
-    val reader = remember(owners, route) { owners.get(route, articleId) }
+    val route = rememberSaveable(articleId, commentId) { UUID.randomUUID().toString() }
+    val reader = remember(owners, route) { owners.get(route, articleId, commentId) }
     val plugins = remember(session.handle) { PluginManager.init(context.applicationContext) }
     var token by remember(reader, active) { mutableStateOf<PluginManager.SceneToken?>(null) }
     DisposableEffect(reader, active) { reader.showReader(active); onDispose { reader.showReader(false) } }
@@ -74,6 +74,7 @@ internal fun ArticleReaderRoute(session: AppSession, articleId: String, pendingT
     LaunchedEffect(active, reader.actionError) { if (active) reader.actionError?.let { FishPiNotifier.error(it); reader.actionError = null } }
     LaunchedEffect(active, reader.message) { if (active) reader.message?.let { FishPiNotifier.success(it); reader.message = null } }
     ArticleReaderPage(reader, pendingTitle.orEmpty(), layout, onBack, onOpenUser,
+        reading = active && link == null && !reporting && reportComment == null,
         onShare = {
             val title = reader.detail?.title.orEmpty()
             runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {

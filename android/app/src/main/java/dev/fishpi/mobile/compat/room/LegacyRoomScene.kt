@@ -587,6 +587,8 @@ internal fun LegacyRoomScene(
 
                 ChatLivenessFloatingOrb(
                     liveness = liveness,
+                    showGains = active && imageViewer.request == null && !backLayers.hasEnabled &&
+                        !onlineUsersOpen && !filtersOpen && !chatAppearanceOpen && reportTarget == null && pluginFloat.expandedId == null,
                     positionKey = session.user.userName.ifBlank { "chat-room" },
                     modifier = Modifier
                         .matchParentSize()

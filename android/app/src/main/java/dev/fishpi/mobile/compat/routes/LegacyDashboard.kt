@@ -26,7 +26,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.fishpi.mobile.data.HomeWorkSettings
 import dev.fishpi.mobile.feature.home.*
 import dev.fishpi.mobile.feature.home.model.HomeArticleUiModel
-import dev.fishpi.mobile.feature.home.model.HomeHotCommentUiModel
 import dev.fishpi.mobile.ui.kit.*
 import dev.fishpi.mobile.ui.nav.Destination
 import dev.fishpi.mobile.ui.shell.ASectionHeader
@@ -96,23 +95,16 @@ internal fun DashboardRoute(
                     }
                 }
             }
-            item("quote") {
-                if (layout == HomeLayout.A) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                        ASectionHeader("社区热评", "换一条", { controller.dispatch(HomeAction.LoadHotComment(advance = true)) })
-                        AHotCommentBody(s, onOpenArticle, controller)
-                    }
-                } else {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                        Text("每日一句", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Kit.colors.muted)
-                        s.quoteText.takeIf(String::isNotBlank)?.let { quote ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-                                Text("“", style = MaterialTheme.typography.headlineSmall, color = Kit.colors.accent)
-                                Text(quote, style = MaterialTheme.typography.bodyLarge)
-                            }
+            if (layout == HomeLayout.C) item("quote") {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+                    Text("每日一句", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Kit.colors.muted)
+                    s.quoteText.takeIf(String::isNotBlank)?.let { quote ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
+                            Text("“", style = MaterialTheme.typography.headlineSmall, color = Kit.colors.accent)
+                            Text(quote, style = MaterialTheme.typography.bodyLarge)
                         }
-                        KitTextAction("换一句", { controller.dispatch(HomeAction.LoadQuote) }, compact = true)
                     }
+                    KitTextAction("换一句", { controller.dispatch(HomeAction.LoadQuote) }, compact = true)
                 }
             }
             item("milestones") {
@@ -217,15 +209,9 @@ private fun BDashboard(
                 BActivityBody(s, snap.work.activity, controller)
             }
         }
-        item("hotComment") {
-            Column(Modifier.fillMaxWidth()) {
-                BSectionHeader("02", "社区热评", "换一条", { controller.dispatch(HomeAction.LoadHotComment(advance = true)) })
-                BHotCommentBody(s, onOpenArticle, controller)
-            }
-        }
         item("hot") {
             Column(Modifier.fillMaxWidth()) {
-                BSectionHeader("03", "最新帖子", "全部", { onNavigate(Destination.Articles) })
+                BSectionHeader("02", "最新帖子", "全部", { onNavigate(Destination.Articles) })
                 when {
                     s.isLoadingRecommended && s.recommendedArticles.isEmpty() -> Box(Modifier.padding(horizontal = Kit.sizes.page)) {
                         KitSkeletonList(rows = 3, avatar = false)
@@ -547,74 +533,6 @@ private fun BActivityBody(s: HomeState, activity: String?, controller: HomeContr
 }
 
 @Composable
-private fun BHotCommentBody(s: HomeState, onOpenArticle: (String) -> Unit, controller: HomeController) {
-    val c = Kit.colors
-    LaunchedEffect(Unit) {
-        if (s.hotComments.isEmpty() && !s.isLoadingHotComment && s.hotCommentError == null) {
-            controller.dispatch(HomeAction.LoadHotComment())
-        }
-    }
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = Kit.sizes.page, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        when {
-            s.isLoadingHotComment && s.hotComments.isEmpty() -> Text("正在整理热评", style = MaterialTheme.typography.bodySmall, color = c.muted)
-            s.hotCommentError != null && s.hotComments.isEmpty() -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "热评暂时无法加载",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.muted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                KitTextAction("重试", { controller.dispatch(HomeAction.LoadHotComment(advance = true)) }, compact = true)
-            }
-            s.hotComments.isEmpty() -> Text("暂时没有热评", style = MaterialTheme.typography.bodySmall, color = c.muted)
-            else -> HotCommentRow(s.hotComments[s.hotCommentIndex.coerceIn(0, s.hotComments.lastIndex)], onOpenArticle, HomeLayout.B)
-        }
-        s.hotCommentError?.takeIf { s.hotComments.isNotEmpty() }?.let { message ->
-            Text("加载失败：$message", style = MaterialTheme.typography.bodySmall, color = c.danger)
-        }
-    }
-}
-
-@Composable
-private fun AHotCommentBody(s: HomeState, onOpenArticle: (String) -> Unit, controller: HomeController) {
-    val c = Kit.colors
-    LaunchedEffect(Unit) {
-        if (s.hotComments.isEmpty() && !s.isLoadingHotComment && s.hotCommentError == null) {
-            controller.dispatch(HomeAction.LoadHotComment())
-        }
-    }
-    when {
-        s.isLoadingHotComment && s.hotComments.isEmpty() -> Text("正在整理热评…", style = MaterialTheme.typography.bodySmall, color = c.muted)
-        s.hotCommentError != null && s.hotComments.isEmpty() -> Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                "热评暂时无法加载",
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                color = c.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            KitTextAction("重试", { controller.dispatch(HomeAction.LoadHotComment(advance = true)) }, compact = true)
-        }
-        s.hotComments.isEmpty() -> Text("暂时没有热评", style = MaterialTheme.typography.bodySmall, color = c.muted)
-        else -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KitSpacing.sm)) {
-            HotCommentRow(s.hotComments[s.hotCommentIndex.coerceIn(0, s.hotComments.lastIndex)], onOpenArticle, HomeLayout.A)
-            s.hotCommentError?.let { message ->
-                Text("加载失败：$message", style = MaterialTheme.typography.bodySmall, color = c.danger)
-            }
-        }
-    }
-}
-
-@Composable
 private fun APanelArticleRow(post: HomeArticleUiModel, onOpen: () -> Unit) {
     val c = Kit.colors
     val name = post.nickname.ifBlank { post.author }
@@ -663,74 +581,6 @@ private fun APanelArticleRow(post: HomeArticleUiModel, onOpen: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-    }
-}
-
-@Composable
-private fun HotCommentRow(comment: HomeHotCommentUiModel, onOpenArticle: (String) -> Unit, layout: HomeLayout) {
-    val variantB = layout == HomeLayout.B
-    val c = Kit.colors
-    val name = comment.nickname.ifBlank { comment.author }
-    Column(
-        Modifier.fillMaxWidth()
-            .then(if (variantB) Modifier.clip(RoundedCornerShape(Kit.sizes.selector)) else Modifier)
-            .clickable(role = Role.Button, onClickLabel = "查看原帖", onClick = { onOpenArticle(comment.articleId) }),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            HomeAvatar(name, comment.avatar, if (variantB) 36.dp else 38.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    comment.time,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = if (variantB) FontFamily.Monospace else null,
-                    color = c.muted,
-                    maxLines = 1,
-                )
-            }
-            if (comment.upCount > 0 && !variantB) {
-                KitBadge("${comment.upCount} 赞", c.accent)
-            } else if (comment.upCount > 0) {
-                Text(
-                    "${comment.upCount} 赞",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                    color = c.accent,
-                    maxLines = 1,
-                )
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val radius = if (variantB) Kit.sizes.selector else 1.dp
-            Box(Modifier.width(3.dp).heightIn(min = 44.dp).background(c.accent, RoundedCornerShape(radius)))
-            Text(
-                comment.content,
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 26.sp),
-                fontWeight = FontWeight.Medium,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "来自《${comment.articleTitle}》",
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.labelSmall,
-                color = c.muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(KitIcons.KeyboardArrowRight, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
         }
     }
 }

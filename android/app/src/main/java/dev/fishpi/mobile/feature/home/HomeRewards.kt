@@ -8,7 +8,9 @@ import dev.fishpi.mobile.data.homeFeedError
 import dev.fishpi.mobile.data.isHomeFeedRejection
 import kotlinx.coroutines.CancellationException
 
-internal data class RewardOutcome(val message: String, val pendingDate: Int?, val confirmed: Boolean = false)
+internal data class RewardOutcome(val message: String, val pendingDate: Int?, val amount: Long? = null) {
+    val confirmed get() = amount != null
+}
 
 internal class HomeRewards(private val api: HomeFeedAccount, private val reviews: HomeFeedReviews) {
     suspend fun submit(date: Int, review: Boolean): RewardOutcome {
@@ -24,7 +26,8 @@ internal class HomeRewards(private val api: HomeFeedAccount, private val reviews
         val result = try {
             val receipt = api.claim(intent)
             if (receipt.date != date || !receipt.claimed) return RewardOutcome("$date 领取回执不符，请使用原请求核对。", date)
-            RewardOutcome("${receipt.date} 奖励已领取：${receipt.amount} 积分", null, confirmed = true)
+            val day = "${date / 10000} 年 ${date / 100 % 100} 月 ${date % 100} 日"
+            RewardOutcome("$day 的活跃奖励已领取", null, amount = receipt.amount)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
             if (!e.isHomeFeedRejection() || (review && !(e is AccountFailure && e.status == 409))) {

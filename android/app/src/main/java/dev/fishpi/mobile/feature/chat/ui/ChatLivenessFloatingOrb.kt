@@ -1,5 +1,6 @@
 package dev.fishpi.mobile.feature.chat.ui
 
+import dev.fishpi.mobile.ui.feedback.OrbGain
 import dev.fishpi.mobile.ui.theme.FishPiType
 import dev.fishpi.mobile.platform.LivenessDockSide
 import dev.fishpi.mobile.platform.readLivenessOrbPosition
@@ -43,6 +44,7 @@ import kotlin.math.roundToInt
 internal fun ChatLivenessFloatingOrb(
     liveness: Double?,
     positionKey: String,
+    showGains: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -131,6 +133,9 @@ internal fun ChatLivenessFloatingOrb(
                 lineHeight = 14.sp,
                 textAlign = TextAlign.Center,
             )
+        }
+        if (showGains && !hidden && x >= 0 && x + orbSizePx <= constraints.maxWidth && y + orbSizePx <= constraints.maxHeight) {
+            OrbGain(x, y, orbSizePx)
         }
     }
 }

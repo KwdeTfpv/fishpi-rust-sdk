@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.UUID
 
-internal class ArticleWriter(context: Context, private val owner: Long, account: String) {
+internal class ArticleWriter(context: Context, private val owner: Long, account: String, private val refreshActivity: () -> Unit) {
     private val journal = dev.fishpi.mobile.data.SubmissionJournal(context, owner, account, "writer")
     private var pending: dev.fishpi.mobile.data.Submission? = null
     var draftsMore by mutableStateOf(false)
@@ -301,6 +301,7 @@ internal class ArticleWriter(context: Context, private val owner: Long, account:
                 } else {
                     published = actual
                     notice = "帖子已发布"
+                    if (record.optBoolean("good") && !JSONObject(values).optBoolean("anonymous")) refreshActivity()
                 }
             } catch (e: CancellationException) {
                 throw e

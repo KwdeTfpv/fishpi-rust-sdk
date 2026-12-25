@@ -56,6 +56,7 @@ internal fun ArticleReaderPage(
     layout: HomeLayout,
     onBack: () -> Unit,
     onOpenUser: (String) -> Unit,
+    reading: Boolean,
     onShare: () -> Unit,
     onReport: () -> Unit,
     onReportComment: (String) -> Unit,
@@ -68,7 +69,7 @@ internal fun ArticleReaderPage(
     val detail = reader.detail
     val bodyState = rememberLazyListState()
     val commentsState = rememberLazyListState()
-    val pager = rememberPagerState(pageCount = { 2 })
+    val pager = rememberPagerState(initialPage = if (reader.featuredId == null) 0 else 1, pageCount = { 2 })
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val media = LocalMediaOverlay.current
@@ -79,6 +80,18 @@ internal fun ArticleReaderPage(
     val c = Kit.colors
     val hero = detail?.imageUrls?.firstOrNull()?.let(::safeMarkdownUrl)
     val gallery = remember(detail?.imageUrls) { detail?.imageUrls?.mapNotNull(::safeMarkdownUrl)?.distinct().orEmpty() }
+    val bodyVisible by remember(reader, pager, bodyState, media) {
+        derivedStateOf {
+            reader.visible && pager.currentPage == 0 && !pager.isScrollInProgress && media.request == null &&
+                bodyState.layoutInfo.visibleItemsInfo.any { (it.key as? String)?.startsWith("prose-") == true && it.key != "prose-empty" }
+        }
+    }
+    LaunchedEffect(reader, reading, bodyVisible, detail?.markdown, confirm) {
+        if (reading && bodyVisible && confirm == null && !detail?.markdown.isNullOrBlank()) {
+            kotlinx.coroutines.delay(1_000L)
+            if (bodyVisible) reader.displayed()
+        }
+    }
     val rewardShown = detail != null && (detail.rewardPoint > 0 || detail.rewardedCount > 0 || detail.rewardContent.isNotBlank())
     LaunchedEffect(reader.visible, reader.sent) {
         if (reader.visible && reader.sent > 0) {
@@ -193,7 +206,7 @@ internal fun ArticleReaderPage(
                                     ) {
                                         Icon(KitIcons.Chat, null, tint = c.muted, modifier = Modifier.size(18.dp))
                                         Text(
-                                            "查看 ${reader.comments.size} 条评论",
+                                            "查看 ${detail.commentCount} 条评论",
                                             Modifier.weight(1f).padding(start = KitSpacing.sm),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.SemiBold,
@@ -217,10 +230,19 @@ internal fun ArticleReaderPage(
                                     Modifier.fillMaxWidth().padding(vertical = KitSpacing.xs),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-
-                                    Text("全部评论", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = c.muted)
-                                    KitIconAction(KitIcons.SwapVert, if (reader.oldest) "最早在前" else "最新在前", reader::sort, enabled = !reader.busy)
+                                    Text(if (reader.featured != null) "评论 · 热评置顶" else "全部评论", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = c.muted)
+                                    KitIconAction(KitIcons.SwapVert, if (reader.oldest) "最早在前" else "最新在前", reader::sort, enabled = !reader.busy && !reader.loading)
                                     KitIconAction(KitIcons.Refresh, "刷新评论", reader::refresh, enabled = !reader.loading)
+                                }
+                            }
+                        }
+                        reader.featuredError?.let { reason ->
+                            item(key = "featured-error") {
+                                KitMeasure(pagePad) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(reason, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = c.muted)
+                                        KitTextAction("重试", reader::refresh, enabled = !reader.loading, compact = true)
+                                    }
                                 }
                             }
                         }
@@ -232,9 +254,16 @@ internal fun ArticleReaderPage(
                         }
                         items(reader.comments, key = { it.id }) { comment ->
                             KitMeasure(pagePad) {
-                                Column {
+                                val featured = comment.id == reader.featuredId
+                                Column(if (featured) Modifier.fillMaxWidth().background(c.soft, RoundedCornerShape(Kit.sizes.card)).padding(KitSpacing.lg) else Modifier) {
+                                    if (featured) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs), modifier = Modifier.padding(bottom = KitSpacing.sm)) {
+                                            Icon(KitIcons.FormatQuote, null, Modifier.size(KitSpacing.lg), tint = c.accent)
+                                            Text("社区热评", style = MaterialTheme.typography.labelLarge, color = c.text, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
                                     ArticleComment(reader, comment, byId[comment.replyId], onOpenUser, onLink, { reader.reply = comment; focus.requestFocus(); keyboard?.show() }, { target = comment; confirm = ArticleInteraction.Thank }, { onReportComment(comment.id) })
-                                    KitHairline(Modifier.padding(top = KitSpacing.md))
+                                    if (!featured) KitHairline(Modifier.padding(top = KitSpacing.md))
                                 }
                             }
                         }

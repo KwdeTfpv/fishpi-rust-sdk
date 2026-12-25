@@ -62,7 +62,7 @@ internal fun FeedHomeSection(
     if (layout == HomeLayout.B) {
         val c = Kit.colors
         Column(Modifier.fillMaxWidth()) {
-            BSectionHeader("01", "清风明月", "全部动态", onOpenTimeline)
+            BSectionHeader("02", "清风明月", "全部动态", onOpenTimeline)
             when {
                 state.entries.isEmpty() -> Box(Modifier.padding(horizontal = Kit.sizes.page)) {
                     FeedEmpty(state) { controller.dispatch(FeedAction.Refresh) }

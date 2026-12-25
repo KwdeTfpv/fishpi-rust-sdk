@@ -46,9 +46,6 @@ pub(super) async fn mentions(s: Session, _: i64, b: Value) -> NativeResult<Value
         json!({"list":s.suggestions().users(field(&b,"prefix")?).await?.iter().map(|u|json!({"id":u.id,"name":u.user_name,"nickname":u.user_nickname,"avatar":u.user_avatar_url})).collect::<Vec<_>>()}),
     )
 }
-pub(super) async fn liveness(s: Session, _: i64, _: Value) -> NativeResult<Value> {
-    Ok(json!({"value":s.points().checkin_status().await?.liveness}))
-}
 pub(super) async fn balance(s: Session, _: i64, _: Value) -> NativeResult<Value> {
     Ok(json!({"balance":s.profile().current().await?.user_point}))
 }

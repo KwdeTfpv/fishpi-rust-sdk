@@ -48,14 +48,14 @@ private val LocalLegacyArticleList = staticCompositionLocalOf<LegacyArticleListC
 }
 
 @Composable
-internal fun LegacyArticleListHost(session: AppSession, content: @Composable () -> Unit) {
+internal fun LegacyArticleListHost(session: AppSession, refreshActivity: () -> Unit, content: @Composable () -> Unit) {
     val context = LocalContext.current
     val articleScope = remember(session.handle, session.user.userId) { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     val summaries = remember(articleScope) { ArticleLinkSummaries() }
     val controllers = remember(articleScope) {
         LegacyArticleListControllers(
             article = ArticleFeed(session.handle, articleScope, summaries),
-            publish = ArticleWriter(context.applicationContext, session.handle, session.user.userId),
+            publish = ArticleWriter(context.applicationContext, session.handle, session.user.userId, refreshActivity),
         )
     }
     DisposableEffect(controllers) {
@@ -65,7 +65,7 @@ internal fun LegacyArticleListHost(session: AppSession, content: @Composable () 
         }
     }
     CompositionLocalProvider(LocalLegacyArticleList provides controllers, LocalArticleLinkSummaries provides summaries) {
-        ArticleReadersHost(session, content)
+        ArticleReadersHost(session, refreshActivity, content)
     }
 }
 

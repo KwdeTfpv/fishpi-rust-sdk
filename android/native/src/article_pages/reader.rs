@@ -13,6 +13,7 @@ pub(super) async fn detail(s: Session, id: String) -> NativeResult<Value> {
     let d = s.reading().article(&id, true).await?;
     same(&id, &d.summary.id)?;
     let mut a = summary(&d.summary);
+    a["type"] = d.summary.article_type.into();
     a["statement"] = json!(d.statement);
     a["qna"] = json!(
         d.qna
@@ -84,6 +85,27 @@ pub(super) async fn comments(s: Session, id: String, n: i32, oldest: bool) -> Na
             .collect::<NativeResult<_>>()?,
     )
 }
+pub(super) async fn locate_comment(s: Session, id: String, comment: String) -> NativeResult<Value> {
+    target(&id)?;
+    target(&comment)?;
+    let loc = s
+        .reading()
+        .location(&comment, fishpi_sdk::reading::LocationView::Flat)
+        .await?;
+    same(&id, &loc.article_id)?;
+    same(&comment, &loc.id)?;
+    if loc.paragraph.is_some() {
+        return Err(NativeError::protocol("热评不是普通评论"));
+    }
+    let n = i32::try_from(loc.page).map_err(|_| NativeError::protocol("评论页码无效"))?;
+    let result = comments(s, id, n, true).await?;
+    let row = result["rows"].as_array().and_then(|rows| {
+        rows.iter()
+            .find(|row| row["id"].as_str() == Some(comment.as_str()))
+    });
+    Ok(json!({"comment": row}))
+}
+
 pub(super) async fn heat(s: Session, id: String) -> NativeResult<Value> {
     target(&id)?;
     Ok(json!({"heat":s.reading().heat(&id).await?.local_connections}))

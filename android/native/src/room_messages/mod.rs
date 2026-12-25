@@ -36,7 +36,6 @@ entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_context, queries::context)
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_message, queries::message);
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_members, queries::members);
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_mentions, queries::mentions);
-entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_liveness, queries::liveness);
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_balance, queries::balance);
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_barragePrice, queries::barrage_price);
 entry!(Java_dev_fishpi_mobile_data_RoomMessagesNative_reactionChoices, queries::reaction_choices);

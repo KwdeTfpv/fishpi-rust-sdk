@@ -48,6 +48,9 @@ class RealtimeNotificationDispatcher(
     @Volatile
     var appInForeground: Boolean = false
 
+    internal data class ForegroundAccount(val handle: Long, val privatePeer: String?)
+    internal var foregroundAccount: ForegroundAccount? = null
+
     private var nextId = 2000
     private val recentKeys = mutableMapOf<String, Long>()
 
@@ -117,53 +120,62 @@ class RealtimeNotificationDispatcher(
             }
             return
         }
-        if (chatRoomVisible && appInForeground) {
-            val label = hitKeyword?.take(40)?.ifBlank { "关键词" } ?: "你"
-            scope.launch(Dispatchers.Main.immediate) {
-                if (RealtimeNotifier.accepts(source) && chatRoomVisible && appInForeground) FishPiNotifier.show(
-                    message = "${sender}提到了 $label",
-                    avatarUrl = message.userAvatarURL,
+        val title = when {
+            quotedSelf -> "$sender 引用了你的消息"
+            mentioned -> "$sender @你"
+            !hitKeyword.isNullOrBlank() -> "$sender 提到了 ${hitKeyword.trim().take(40)}"
+            else -> sender
+        }
+        deliverMessage(source, title, preview, message.userAvatarURL, target)
+    }
+
+    private fun deliverMessage(
+        source: RealtimeSource, title: String, preview: String, avatar: String,
+        target: RealtimeNavTarget, peerName: String? = null,
+    ) {
+        val session = source.session
+        scope.launch(Dispatchers.Main.immediate) {
+            if (!RealtimeNotifier.accepts(source)) return@launch
+            val account = foregroundAccount
+            val privateChat = target as? RealtimeNavTarget.PrivateChat
+            if (account != null && account.handle != session.handle) return@launch
+            if (appInForeground && account != null && (privateChat != null || chatRoomVisible)) {
+                val peer = account.privatePeer
+                if (privateChat != null && peer != null && (peer == privateChat.peer || peer.equals(peerName, true))) return@launch
+                FishPiNotifier.show(
+                    title = if (privateChat != null && title != "私信") "$title · 私信" else title,
+                    message = preview,
+                    avatarUrl = avatar,
                     durationMs = 5_000L,
-                    onLocate = message.oId.takeIf(String::isNotBlank)?.let { id ->
-                        {
-                            val current = RealtimeConnectionManager.currentSource()
-                            if (current != null && current.session == source.session && RealtimeNotifier.accepts(current)) {
-                                PendingRealtimeNavigation.openRoom(appContext, self, id)
-                            } else {
-                                FishPiNotifier.show("账号会话已变更，请在通知中心查看")
-                            }
+                    onLocate = {
+                        val current = RealtimeConnectionManager.currentSource()
+                        if (current != null && current.session == session && RealtimeNotifier.accepts(current)) {
+                            PendingRealtimeNavigation.open(appContext, session.username, target)
+                        } else {
+                            FishPiNotifier.show("账号会话已变更，请在通知中心查看")
                         }
                     },
                 )
+            } else {
+                if (privateChat != null && appInForeground) return@launch
+                scope.launch {
+                    RealtimeNotifier.notify(
+                        context = appContext, source = source, id = if (privateChat == null) notificationId() else 3000,
+                        title = title, body = preview, target = target,
+                        category = if (privateChat == null) RealtimeNotifier.MessageCategory.ChatMention else RealtimeNotifier.MessageCategory.Private,
+                    )
+                }
             }
-            return
         }
-        RealtimeNotifier.notify(
-            context = appContext,
-            source = source,
-            id = notificationId(),
-            title = when {
-                quotedSelf -> "$sender 引用你的消息"
-                mentioned -> "$sender @你"
-                else -> "$sender · 关键词提醒"
-            },
-            body = preview,
-            target = target,
-            category = RealtimeNotifier.MessageCategory.ChatMention,
-        )
     }
 
     private fun onPrivateNotice(source: RealtimeSource, row: StreamConversation) {
-        if (appInForeground || !store.getNotificationPrefs().privateMessages) return
+        if (!store.getNotificationPrefs().privateMessages || row.peerId.isBlank()) return
         if (!reserveDelivery(source, "private:${row.peerId}:${row.lastId}")) return
-        RealtimeNotifier.notify(
-            context = appContext,
-            source = source,
-            id = 3000,
-            title = row.nickname.ifBlank { row.userName }.ifBlank { "私信" },
-            body = row.preview.toNotificationText().take(120).ifBlank { "[新消息]" },
-            target = RealtimeNavTarget.PrivateChat("id:${row.peerId}"),
-            category = RealtimeNotifier.MessageCategory.Private,
+        deliverMessage(
+            source, row.nickname.ifBlank { row.userName }.ifBlank { "私信" },
+            row.preview.toNotificationText().take(120).ifBlank { "[新消息]" }, row.avatar,
+            RealtimeNavTarget.PrivateChat("id:${row.peerId}"), row.userName,
         )
     }
 

@@ -6,8 +6,6 @@ import dev.fishpi.mobile.feature.chat.barrage.ChatBarrageUiModel
 import dev.fishpi.mobile.feature.chat.appearance.AppearanceShopUiState
 import dev.fishpi.mobile.data.ChatAppearanceSnapshot
 
-internal const val ChatLivenessSyncIntervalMs = 60 * 1000L
-
 enum class ChatAppearancePhase {
     Loading,
     Editing,
@@ -56,7 +54,6 @@ data class ChatState(
     val location: RoomLocation? = null,
     val unreadNewMessages: Int = 0,
     val shouldFollowBottom: Boolean = true,
-    val liveness: Double? = null,
     val barrages: List<ChatBarrageUiModel> = emptyList(),
     val barrageComposer: ChatBarrageComposerState = ChatBarrageComposerState(),
     val chatAppearance: ChatAppearanceUiState = ChatAppearanceUiState(),

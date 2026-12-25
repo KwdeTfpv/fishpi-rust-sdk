@@ -37,7 +37,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.ui.graphics.vector.ImageVector
-import kotlinx.coroutines.launch
+import dev.fishpi.mobile.FishPiNotifier
 
 @Composable
 internal fun NoticePreferencesRoute(onBack: () -> Unit) {
@@ -50,9 +50,7 @@ internal fun NoticePreferencesRoute(onBack: () -> Unit) {
     var newWord by rememberSaveable { mutableStateOf("") }
     var wordError by rememberSaveable { mutableStateOf<String?>(null) }
     var repair by rememberSaveable { mutableStateOf(false) }
-    val host = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    fun say(value: String) { scope.launch { host.currentSnackbarData?.dismiss(); host.showSnackbar(value) } }
+    fun say(value: String) = FishPiNotifier.show(value)
     fun save(value: DeliveryPreferences) { platform.save(value); prefs = platform.prefs() }
     fun reload() { system = platform.snapshot(); prefs = platform.prefs() }
     fun canKeepAlive() = system.enabled && system.permitted && system.channels.any { it.id == RealtimeNotifier.CHANNEL_KEEPALIVE && it.enabled }
@@ -150,7 +148,6 @@ internal fun NoticePreferencesRoute(onBack: () -> Unit) {
                 }
             }
         }
-        SnackbarHost(host, Modifier.align(Alignment.BottomCenter))
     }
     if (repair) KitDialog(onDismissRequest = { repair = false }, title = "重新注册通知渠道？", actions = {
         KitTextAction("取消", { repair = false }, compact = true)

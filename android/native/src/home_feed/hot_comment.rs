@@ -1,7 +1,9 @@
+use super::{NativeError, NativeResult, listing};
 use fishpi_sdk::{
     community::{ArticleFeed, ArticleKind, ArticleOrder, PageRequest},
     reading::{CommentOrder, CommentPage, CommentQuery},
 };
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 
 const EXCERPT_LIMIT: usize = 96;
@@ -91,74 +93,73 @@ fn plain(raw: &str) -> String {
     excerpt
 }
 
-call_session!(Java_dev_fishpi_mobile_data_HomeFeedNative_hotComment, _e, handle, s => {
-    let hot = s
-        .community()
-        .articles(ArticleFeed {
-            page: PageRequest::new(1, 8)?,
-            kind: ArticleKind::Recent,
-            sort: ArticleOrder::Hot,
-        })
-        .await?;
-    let mut threads: Vec<Vec<Value>> = Vec::new();
-    for article in hot
-        .list
-        .into_iter()
-        .filter(|a| !a.stick.as_ref().is_some_and(|stick| stick.active))
-        .take(4)
-    {
-        let comments = match s
-            .reading()
-            .comments(
-                &article.id,
-                CommentQuery::Flat {
-                    page: PageRequest::new(1, 10)?,
-                    sort: CommentOrder::Hot,
-                },
-            )
-            .await
-        {
-            Ok(CommentPage::Flat(page)) => page,
-            _ => continue,
+const THREADS_PER_PAGE: u8 = 6;
+const PICKS_PER_THREAD: usize = 5;
+
+async fn picks(s: &fishpi_sdk::Session, id: String, title: String) -> NativeResult<Vec<Value>> {
+    let query = CommentQuery::Flat {
+        page: PageRequest::new(1, 20)?,
+        sort: CommentOrder::Hot,
+    };
+    let comments = match s.reading().comments(&id, query).await {
+        Ok(CommentPage::Flat(page)) if page.pagination.p == 1 => page.list,
+        Ok(_) => return Err(NativeError::protocol("热评视图或页码不符")),
+        Err(fishpi_sdk::Error::Api { status: 404, .. }) => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut rows = Vec::new();
+    for comment in comments {
+        if comment.article_id != id || comment.id.is_empty() {
+            return Err(NativeError::protocol("热评所属帖子或编号不符"));
+        }
+        if comment.anonymous {
+            continue;
+        }
+        let Some(content) = comment.content else {
+            continue;
         };
-        let mut picks: Vec<Value> = Vec::new();
-        for comment in comments.list {
-            if comment.anonymous {
-                continue;
-            }
-            let Some(content) = comment.content.as_ref() else {
-                continue;
-            };
-            let text = plain(&content.markdown);
-            if text.is_empty() {
-                continue;
-            }
-            picks.push(json!({
-                "articleId": article.id,
-                "articleTitle": article.title.trim(),
-                "commentId": comment.id,
-                "author": comment.author.user_name,
-                "nickname": comment.author.user_nickname,
-                "avatar": comment.author.user_avatar_url,
-                "content": text,
-                "createdAt": comment.created_at,
-                "upCount": comment.interactions.as_ref().map(|i| i.vote.up_count).unwrap_or(0),
-            }));
-            if picks.len() >= 3 {
-                break;
-            }
+        let text = plain(&content.markdown);
+        if text.is_empty() {
+            continue;
         }
-        if !picks.is_empty() {
-            threads.push(picks);
+        rows.push(json!({
+            "articleId": id, "articleTitle": title.trim(), "commentId": comment.id,
+            "author": comment.author.user_name, "nickname": comment.author.user_nickname,
+            "avatar": comment.author.user_avatar_url, "content": text,
+            "createdAt": comment.created_at,
+            "upCount": comment.interactions.map(|i| i.vote.up_count).unwrap_or(0),
+        }));
+        if rows.len() == PICKS_PER_THREAD {
+            break;
         }
     }
-    let mut rows: Vec<Value> = Vec::new();
-    for round in 0..3 {
-        for picks in &threads {
-            if let Some(row) = picks.get(round) {
-                rows.push(row.clone());
-            }
+    Ok(rows)
+}
+
+call_session!(Java_dev_fishpi_mobile_data_HomeFeedNative_hotComment, _e, handle, s, page: int => {
+    let n = u32::try_from(page).map_err(|_| NativeError::invalid("页码无效"))?;
+    let hot = s.community().articles(ArticleFeed {
+        page: PageRequest::new(n, THREADS_PER_PAGE)?,
+        kind: ArticleKind::Recent,
+        sort: ArticleOrder::Hot,
+    }).await?;
+    let articles = hot.list.into_iter().filter(|a| {
+        a.comment_count > 0 && !a.stick.as_ref().is_some_and(|stick| stick.active)
+    });
+    let mut requests = stream::iter(articles.map(|a| picks(&s, a.id, a.title))).buffered(3);
+    let mut rows = Vec::new();
+    let mut failure = None;
+    while let Some(result) = requests.next().await {
+        match result {
+            Ok(thread) => rows.extend(thread),
+            Err(e) => failure = Some(e),
         }
     }
-    Ok(json!({"rows": rows}))
+    let partial = failure.is_some();
+    if rows.is_empty() && let Some(e) = failure {
+        return Err(e);
+    }
+    let mut result = listing(page, hot.pagination, rows)?;
+    result["partial"] = json!(partial);
+    Ok(result)
 });

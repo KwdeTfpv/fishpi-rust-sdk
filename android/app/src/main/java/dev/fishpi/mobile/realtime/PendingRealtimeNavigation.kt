@@ -10,8 +10,8 @@ object PendingRealtimeNavigation {
     private val head = MutableStateFlow<NavigationRequest?>(null)
     internal val requests = head.asStateFlow()
 
-    internal fun openRoom(context: Context, owner: String, messageId: String) {
-        submit(NavigationRequest(UUID.randomUUID().toString(), null, owner, RealtimeNavTarget.ChatRoom(messageId), context.applicationContext))
+    internal fun open(context: Context, owner: String, target: RealtimeNavTarget) {
+        submit(NavigationRequest(UUID.randomUUID().toString(), null, owner, target, context.applicationContext))
     }
 
     @Synchronized

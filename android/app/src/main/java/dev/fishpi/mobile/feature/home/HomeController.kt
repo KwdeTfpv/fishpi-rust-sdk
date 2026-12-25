@@ -8,7 +8,6 @@ import dev.fishpi.mobile.data.HomeWorkSettings
 import dev.fishpi.mobile.data.SessionStore
 import dev.fishpi.mobile.data.homeFeedError
 import dev.fishpi.mobile.feature.home.mapper.toHomeArticleUiModel
-import dev.fishpi.mobile.feature.home.mapper.toHomeHotCommentUiModel
 import dev.fishpi.mobile.feature.home.model.toDraft
 import java.net.HttpURLConnection
 import java.net.URL
@@ -54,6 +53,11 @@ internal class HomeController(
     private val _effects = MutableSharedFlow<HomeEffect>(extraBufferCapacity = 16)
     val effects: SharedFlow<HomeEffect> = _effects.asSharedFlow()
 
+    val progress = ActivityProgress(api, scope = this.scope, update = { checkin ->
+        _state.update { it.copy(activity = checkin) }
+    }, notify = ::emitEffect)
+
+    private val comments = HotCommentShelf(api, this.scope, _state)
     private var initialized = false
     private var pollingActive = false
     private var activitySyncJob: Job? = null
@@ -62,12 +66,18 @@ internal class HomeController(
     override fun dispatch(action: HomeAction) {
         when (action) {
             HomeAction.Initialize -> initialize()
-            HomeAction.RefreshActivity -> syncHomeActivity()
+            HomeAction.RefreshActivity -> {
+                progress.refresh()
+                syncHomeActivity()
+            }
             HomeAction.ClaimYesterdayLivenessReward -> claimLivenessReward()
             is HomeAction.LoadRecommended -> loadRecommendedArticles(page = 1, append = false)
             HomeAction.LoadMoreRecommended -> loadRecommendedArticles(_state.value.recommendedNextPage, append = true)
             HomeAction.LoadQuote -> loadQuote()
-            is HomeAction.LoadHotComment -> loadHotComment(action.advance)
+            HomeAction.ShowHotComments -> comments.show()
+            HomeAction.RefreshHotComments -> comments.refresh()
+            HomeAction.NextHotComment -> comments.next()
+            HomeAction.LoadMoreHotComments -> comments.more()
             is HomeAction.UpdateNoticeUnread -> _state.update { it.copy(noticeUnread = action.value) }
             HomeAction.OpenWorkSettings -> _state.update { it.copy(showWorkSettingsDialog = true, workSettingsDraft = it.workSettings.toDraft()) }
             HomeAction.DismissWorkSettings -> _state.update { it.copy(showWorkSettingsDialog = false, workSettingsDraft = it.workSettings.toDraft()) }
@@ -113,6 +123,7 @@ internal class HomeController(
     }
 
     fun close() {
+        progress.setForeground(false)
         scope.cancel()
         pollingActive = false
         activitySyncJob?.cancel()
@@ -144,8 +155,6 @@ internal class HomeController(
     private fun syncHomeActivity() {
         if (!pollingActive || activitySyncRequest?.isActive == true || _state.value.isRewarding) return
         activitySyncRequest = scope.launch {
-            val checkin = try { api.checkin() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-            if (checkin != null) _state.update { it.copy(activity = checkin) }
             val reward = try { api.reward() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             val pending = try { reviews.rewards().keys.toSet() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             _state.update { state -> state.copy(
@@ -179,8 +188,10 @@ internal class HomeController(
                     homeError = if (result.confirmed) null else result.message,
                 )
             }
-            if (result.confirmed) emitEffect(HomeEffect.ShowMessage(result.message))
-            else emitEffect(HomeEffect.ShowError(result.message))
+            if (result.amount != null) {
+                val title = if (reviewDate == null) "积分 +${result.amount}" else "已核对 ${result.amount} 积分"
+                emitEffect(HomeEffect.Points(title, result.message))
+            } else emitEffect(HomeEffect.ShowError(result.message))
             syncHomeActivity()
         }
     }
@@ -230,38 +241,6 @@ internal class HomeController(
         scope.launch {
             val quote = fetchHomeQuote()
             _state.update { it.copy(quoteText = quote) }
-        }
-    }
-
-    private fun loadHotComment(advance: Boolean) {
-        val snapshot = _state.value
-        if (snapshot.isLoadingHotComment) return
-        if (advance && snapshot.hotComments.size > 1) {
-            _state.update { it.copy(hotCommentIndex = (it.hotCommentIndex + 1) % it.hotComments.size) }
-            return
-        }
-        if (!advance && snapshot.hotComments.isNotEmpty()) return
-        _state.update { it.copy(isLoadingHotComment = true, hotCommentError = null) }
-        scope.launch {
-            try {
-                val rows = api.hotComment().map { it.toHomeHotCommentUiModel() }
-                _state.update {
-                    it.copy(
-                        hotComments = rows,
-                        hotCommentIndex = if (rows.isEmpty()) 0 else it.hotCommentIndex.coerceIn(0, rows.lastIndex),
-                        isLoadingHotComment = false,
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        hotCommentError = homeFeedError(e, "加载社区热评失败"),
-                        isLoadingHotComment = false,
-                    )
-                }
-            }
         }
     }
 

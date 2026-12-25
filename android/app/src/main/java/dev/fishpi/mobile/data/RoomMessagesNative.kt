@@ -13,7 +13,6 @@ internal object RoomMessagesNative {
     external fun message(handle: Long, body: String): String
     external fun mentions(handle: Long, body: String): String
     external fun balance(handle: Long, body: String): String
-    external fun liveness(handle: Long, body: String): String
     external fun barragePrice(handle: Long, body: String): String
     external fun reactionChoices(handle: Long, body: String): String
     external fun reaction(handle: Long, body: String): String
