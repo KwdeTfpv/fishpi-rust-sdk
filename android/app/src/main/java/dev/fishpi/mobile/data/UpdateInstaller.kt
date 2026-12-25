@@ -6,8 +6,8 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import java.io.File
 
-object UpdateInstaller {
-    fun install(context: Context, apk: File): Boolean {
+internal object UpdateInstaller {
+    fun install(context: Context, apk: File, info: ReleaseUpdateInfo) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(
             PackageInstaller.SessionParams.MODE_FULL_INSTALL,
@@ -23,19 +23,24 @@ object UpdateInstaller {
                     session.fsync(output)
                 }
                 val resultIntent = Intent(context, UpdateInstallReceiver::class.java)
+                    .putExtra("updateTag", info.tagName)
+                    .putExtra("updateSha", info.sha256)
+                    .putExtra("rollback", info.downgrade)
+                    .putExtra("session", sessionId)
                 val pendingIntent = PendingIntent.getBroadcast(
                     context,
                     sessionId,
                     resultIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
                 )
+                val prefs = context.getSharedPreferences("update-install", Context.MODE_PRIVATE)
+                check(prefs.edit().putInt("session", sessionId).commit()) { "无法保存安装状态" }
                 session.commit(pendingIntent.intentSender)
                 committed = true
             }
         } finally {
             if (!committed) runCatching { installer.abandonSession(sessionId) }
         }
-        return true
     }
 
     fun statusMessage(status: Int): String = when (status) {

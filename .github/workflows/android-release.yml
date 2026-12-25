@@ -21,6 +21,9 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      manifest_sha256: ${{ steps.sign.outputs.sha256 }}
 
     steps:
       - name: Checkout
@@ -28,6 +31,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       - name: Resolve version
         id: version
@@ -38,8 +42,6 @@ jobs:
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
-          git fetch --tags --force
-
           if [[ "$INPUT_CHANNEL" != "rc" && "$INPUT_CHANNEL" != "stable" ]]; then
             echo "::error::channel must be rc or stable."
             exit 1
@@ -149,7 +151,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;28.2.13676358"
+          sdkmanager "platforms;android-37.0" "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Set up Rust
@@ -162,38 +164,24 @@ jobs:
         with:
           gradle-version: '8.14.3'
 
-      - name: Restore signing key
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.FISHPI_RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.FISHPI_RELEASE_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.FISHPI_RELEASE_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.FISHPI_RELEASE_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-
-          if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" ]]; then
-            echo "::error::Missing one or more FISHPI_RELEASE_* signing secrets."
-            exit 1
-          fi
-
-          signing_dir="${RUNNER_TEMP}/fishpi-signing"
-          keystore_file="${signing_dir}/fishpi-release.jks"
-          mkdir -p "$signing_dir"
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore_file"
-
-          echo "FISHPI_RELEASE_STORE_FILE=$keystore_file" >> "$GITHUB_ENV"
-          echo "FISHPI_RELEASE_STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
-          echo "FISHPI_RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
-          echo "FISHPI_RELEASE_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
-
       - name: Build release APK
         shell: bash
         env:
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          KEYSTORE_BASE64: ${{ secrets.FISHPI_RELEASE_KEYSTORE_BASE64 }}
+          FISHPI_RELEASE_STORE_PASSWORD: ${{ secrets.FISHPI_RELEASE_STORE_PASSWORD }}
+          FISHPI_RELEASE_KEY_ALIAS: ${{ secrets.FISHPI_RELEASE_KEY_ALIAS }}
+          FISHPI_RELEASE_KEY_PASSWORD: ${{ secrets.FISHPI_RELEASE_KEY_PASSWORD }}
+          FISHPI_RELEASE_STORE_FILE: ${{ runner.temp }}/fishpi-release.jks
         run: |
           set -euo pipefail
+          if [[ -z "$KEYSTORE_BASE64" || -z "$FISHPI_RELEASE_STORE_PASSWORD" || -z "$FISHPI_RELEASE_KEY_ALIAS" || -z "$FISHPI_RELEASE_KEY_PASSWORD" ]]; then
+            echo "::error::Missing one or more FISHPI_RELEASE_* signing secrets."
+            exit 1
+          fi
+          (umask 077; printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$FISHPI_RELEASE_STORE_FILE")
+          unset KEYSTORE_BASE64
           gradle :android:app:assembleRelease --no-configuration-cache \
             -PfishpiVersionName="$VERSION_NAME" \
             -PfishpiVersionCode="$VERSION_CODE"
@@ -240,24 +228,76 @@ jobs:
           url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/app-release.apk"
           python3 - "$CHANNEL" "$VERSION_NAME" "$VERSION_CODE" "$sha" "$size" "$url" <<'PY'
           import json
+          import os
           import sys
 
           channel, version_name, version_code, sha, size, url = sys.argv[1:7]
           with open("release-notes.md", encoding="utf-8") as handle:
               changelog = handle.read()
           payload = {
+              "repository": os.environ["GITHUB_REPOSITORY"],
               "channel": channel,
               "versionName": version_name,
               "versionCode": int(version_code),
               "sha256": sha,
               "sizeBytes": int(size),
               "changelog": changelog,
-              "urls": [url],
+              "urls": [url, "https://gh-proxy.com/" + url],
               "minSupportedVersionCode": 0,
           }
           with open("update.json", "w", encoding="utf-8") as handle:
               json.dump(payload, handle, ensure_ascii=False, indent=2)
           PY
+
+      - name: Sign update manifest
+        id: sign
+        shell: bash
+        env:
+          FISHPI_RELEASE_STORE_PASSWORD: ${{ secrets.FISHPI_RELEASE_STORE_PASSWORD }}
+          FISHPI_RELEASE_KEY_ALIAS: ${{ secrets.FISHPI_RELEASE_KEY_ALIAS }}
+          FISHPI_RELEASE_KEY_PASSWORD: ${{ secrets.FISHPI_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/SignUpdate.java" <<'JAVA'
+          import java.nio.file.Files;
+          import java.nio.file.Path;
+          import java.security.KeyStore;
+          import java.security.PrivateKey;
+          import java.security.Signature;
+          import java.util.Base64;
+
+          class SignUpdate {
+              public static void main(String[] args) throws Exception {
+                  var store = KeyStore.getInstance(Path.of(args[0]).toFile(),
+                          System.getenv("FISHPI_RELEASE_STORE_PASSWORD").toCharArray());
+                  var alias = System.getenv("FISHPI_RELEASE_KEY_ALIAS");
+                  var key = (PrivateKey) store.getKey(alias, System.getenv("FISHPI_RELEASE_KEY_PASSWORD").toCharArray());
+                  var signer = Signature.getInstance(switch (key.getAlgorithm()) {
+                      case "RSA" -> "SHA256withRSA";
+                      case "EC" -> "SHA256withECDSA";
+                      default -> throw new IllegalArgumentException("Unsupported release key algorithm");
+                  });
+                  var payload = Files.readAllBytes(Path.of("update.json"));
+                  signer.initSign(key);
+                  signer.update(payload);
+                  var signature = signer.sign();
+                  signer.initVerify(store.getCertificate(alias).getPublicKey());
+                  signer.update(payload);
+                  if (!signer.verify(signature)) throw new IllegalStateException("Invalid update signature");
+                  var base64 = Base64.getEncoder();
+                  Files.writeString(Path.of("signed-update.json"),
+                          "{\"payload\":\"%s\",\"signature\":\"%s\"}".formatted(
+                                  base64.encodeToString(payload), base64.encodeToString(signature)));
+              }
+          }
+          JAVA
+          java "$RUNNER_TEMP/SignUpdate.java" "$RUNNER_TEMP/fishpi-release.jks"
+          echo "sha256=$(sha256sum signed-update.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Remove signing key
+        if: always()
+        shell: bash
+        run: rm -f -- "$RUNNER_TEMP/fishpi-release.jks"
 
       - name: Publish release
         if: steps.version.outputs.dry_run != 'true'
@@ -274,19 +314,15 @@ jobs:
             echo "::error::APK not found."
             exit 1
           fi
+          gh auth setup-git
           git tag "$TAG"
-          git push origin "$TAG"
+          git push origin "refs/tags/$TAG"
+          flag=--latest
           if [[ "$CHANNEL" == "rc" ]]; then
-            gh release create "$TAG" "$apk" app-release.apk.sha256 update.json \
-              --title "FishPi ${VERSION_NAME}" \
-              --notes-file release-notes.md \
-              --prerelease
-          else
-            gh release create "$TAG" "$apk" app-release.apk.sha256 update.json \
-              --title "FishPi ${VERSION_NAME}" \
-              --notes-file release-notes.md \
-              --latest
+            flag=--prerelease
           fi
+          gh release create "$TAG" "$apk" app-release.apk.sha256 update.json signed-update.json \
+            --verify-tag --title "FishPi ${VERSION_NAME}" --notes-file release-notes.md "$flag"
 
       - name: Upload dry run artifacts
         if: steps.version.outputs.dry_run == 'true'
@@ -297,4 +333,84 @@ jobs:
             android/app/build/outputs/apk/release/app-release.apk
             app-release.apk.sha256
             update.json
+            signed-update.json
             release-notes.md
+
+  publish-update:
+    needs: release
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish signed channel manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}
+          MANIFEST_SHA256: ${{ needs.release.outputs.manifest_sha256 }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern signed-update.json
+          printf '%s  signed-update.json\n' "$MANIFEST_SHA256" | sha256sum --check --strict
+
+          gh auth setup-git
+          git init -q
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          ref=refs/heads/android-updates
+          file="${CHANNEL}.json"
+          blob=$(git hash-object -w signed-update.json)
+          for attempt in 1 2 3 4 5; do
+            remote=$(git ls-remote --refs origin "$ref")
+            parents=()
+            if [[ -n "$remote" ]]; then
+              git fetch --no-tags origin "$ref"
+              head=$(git rev-parse FETCH_HEAD)
+              git read-tree "$head"
+              parents=(-p "$head")
+              previous=$(git ls-tree --format='%(objectname)' "$head" -- "$file")
+              if [[ "$previous" == "$blob" ]]; then
+                echo "$file is already published."
+                exit 0
+              fi
+              if [[ -n "$previous" ]]; then
+                git cat-file blob "$previous" > previous.json
+                python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          def version(path):
+              envelope = json.loads(Path(path).read_bytes())
+              payload = json.loads(base64.b64decode(envelope["payload"], validate=True))
+              channel = os.environ["CHANNEL"]
+              if payload["channel"] != channel or payload["repository"].lower() != os.environ["GITHUB_REPOSITORY"].lower():
+                  raise SystemExit("Unexpected channel or repository")
+              pattern = r"(\d+)\.(\d+)\.(\d+)" + (r"-rc\.(\d+)" if channel == "rc" else "")
+              match = re.fullmatch(pattern, payload["versionName"])
+              if not match:
+                  raise SystemExit("Invalid manifest version")
+              return tuple(map(int, match.groups())), int(payload["versionCode"])
+
+          old, old_code = version("previous.json")
+          new, new_code = version("signed-update.json")
+          if new <= old or new_code < old_code:
+              raise SystemExit("Refusing to replace a newer or conflicting channel manifest")
+          PY
+              fi
+            else
+              git read-tree --empty
+            fi
+            git update-index --add --cacheinfo "100644,$blob,$file"
+            commit=$(git commit-tree "$(git write-tree)" "${parents[@]}" -m "Android $TAG")
+            if git push origin "$commit:$ref"; then
+              exit 0
+            fi
+            echo "Channel push failed on attempt $attempt."
+          done
+          exit 1

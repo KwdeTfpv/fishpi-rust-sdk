@@ -32,6 +32,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.fishpi.mobile.FishPiNotifier
 import dev.fishpi.mobile.BuildConfig
+import dev.fishpi.mobile.apphost.UpdatePhase
 import dev.fishpi.mobile.compat.routes.LegacyRouteBindings
 import dev.fishpi.mobile.compat.room.RoomFilters
 import dev.fishpi.mobile.data.SessionStore
@@ -138,6 +139,7 @@ private fun stamp(at: Long, result: String, empty: String) = if (at <= 0L) empty
 internal fun AboutRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, onNavigate: (Destination) -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { SessionStore(context) }
+    val updates = (context.applicationContext as dev.fishpi.mobile.FishPiApplication).updates
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var record by remember(store) { mutableStateOf(store.record()) }
     var allowed by remember(context) { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
@@ -165,11 +167,23 @@ internal fun AboutRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, onNav
         item { PrefGroup("FishPi Android") { Text("开源社区客户端", style = MaterialTheme.typography.titleLarge); Text("版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）"); Text("在摸鱼派聊聊天、写帖子，或用清风明月记下今天。也可以用主题和插件，把这里变成喜欢的样子。") } }
         item { PrefGroup("版本与更新") {
             Text("更新通道"); Row(horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm)) { UpdateChannel.entries.forEach { channel ->
-                KitChip(channel.label, record.channel == channel, { store.saveUpdateChannel(channel) })
+                KitChip(channel.label, record.channel == channel, { updates.changeChannel(channel) })
             } }
             Text("最近检查：${stamp(record.checked, record.result, "尚未检查")}"); Text("最近下载：${stamp(record.downloaded, record.downloadResult, "尚未下载")}")
             KitActionRow(Icons.Rounded.Settings, "安装未知应用", if (allowed) "已允许 · 打开系统设置" else "未允许 · 打开系统设置", { launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))) }, showDivider = false)
-            KitButton("检查更新", bindings.onCheckUpdate)
+            updates.state?.let { transfer ->
+                val label = when (transfer.phase) {
+                    UpdatePhase.Downloading -> "正在下载 · ${transfer.bytes * 100 / transfer.info.sizeBytes}%"
+                    UpdatePhase.Paused -> "已暂停 · 继续下载"
+                    UpdatePhase.Ready -> "安装包已就绪"
+                    UpdatePhase.Installing -> "等待安装结果"
+                    UpdatePhase.Failed -> "下载失败 · 重试"
+                    UpdatePhase.Available -> "查看版本详情"
+                }
+                KitActionRow(KitIcons.Info, transfer.info.tagName, label, updates::open)
+            }
+            KitButton(if (updates.checking) "正在检查…" else "检查更新", bindings.onCheckUpdate, enabled = !updates.checking)
+            KitActionRow(Icons.Rounded.SwapHoriz, "历史版本", "查看稳定版和候选版，选择要回退的版本", { updates.showHistory(true) })
             KitActionRow(Icons.AutoMirrored.Rounded.OpenInNew, "发布页", "GitHub Releases", { web("$repository/releases") }, showDivider = false)
             KitActionRow(Icons.Rounded.Description, "更新日志", null, { web("$repository/blob/main/android/CHANGELOG.md") }, showDivider = false)
         } }

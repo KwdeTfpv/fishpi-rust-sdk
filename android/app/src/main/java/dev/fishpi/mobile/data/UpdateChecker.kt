@@ -1,292 +1,284 @@
 package dev.fishpi.mobile.data
 
-import android.text.Html
+import android.content.Context
 import dev.fishpi.mobile.BuildConfig
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
 
-data class ReleaseUpdateInfo(
-    val versionCode: Int,
+internal data class ReleaseUpdateInfo(
+    val versionCode: Int?,
     val versionName: String,
     val changelog: String,
-    val tagName: String,
-    val apkUrl: String,
-    val urls: List<String> = listOf(apkUrl),
+    val channel: String,
+    val urls: List<String> = emptyList(),
     val sha256: String = "",
     val sizeBytes: Long = 0L,
-    val channel: String = UpdateChannel.Stable.key,
+    val signedAsset: Boolean = false,
 ) {
-    val canInstall: Boolean get() = validDigest(sha256)
+    val tagName: String get() = "v$versionName"
+    val isCurrent: Boolean get() = versionName == BuildConfig.VERSION_NAME && (versionCode == null || versionCode == BuildConfig.VERSION_CODE)
+    val downgrade: Boolean get() = !isCurrent && !UpdateChecker.isNewer(this)
+    val canInstall: Boolean get() = validDigest(sha256) && sizeBytes in 1L..MaxApkBytes && urls.isNotEmpty()
 }
 
+internal const val MaxApkBytes = 200L * 1024 * 1024
 internal fun validDigest(value: String) = value.matches(Regex("[a-fA-F0-9]{64}"))
 
-data class ReleaseUpdateCheckResult(
-    val updateInfo: ReleaseUpdateInfo?,
-    val latestTagName: String,
-)
+internal data class ReleaseUpdateCheckResult(val info: ReleaseUpdateInfo?, val message: String, val fresh: Boolean)
 
-object UpdateChecker {
-    private const val ConnectTimeoutMs = 6000
-    private const val ReadTimeoutMs = 8000
-    private const val DefaultApkAssetName = "app-release.apk"
-    private val VersionRegex = Regex("""^v?(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$""")
-    private val VersionCodeRegex = Regex("""(?m)^versionCode:\s*(\d+)""")
+internal object UpdateChecker {
+    private const val repository = "${BuildConfig.UPDATE_REPO_OWNER}/${BuildConfig.UPDATE_REPO_NAME}"
+    private const val releases = "https://github.com/$repository/releases"
+    private val versionPattern = Regex("""(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?""")
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(7, TimeUnit.SECONDS)
+        .followSslRedirects(false)
+        .build()
 
-    fun releasePage(info: ReleaseUpdateInfo): String = releasesUrl("tag/${info.tagName}")
+    fun releasePage(info: ReleaseUpdateInfo) = "$releases/tag/${info.tagName}"
 
-    fun checkForUpdate(channel: UpdateChannel = UpdateChannel.Stable): ReleaseUpdateCheckResult {
-        val candidate = if (channel == UpdateChannel.Rc) {
-            requestAtomReleases().firstOrNull { it.tagName.contains("-rc.") }
-                ?: return ReleaseUpdateCheckResult(null, "")
-        } else null
-        val path = candidate?.let { "download/${it.tagName}/update.json" } ?: "latest/download/update.json"
-        val manifest = runCatching {
-            val payload = JSONObject(requestText(releasesUrl(path), followRedirects = true))
-            manifestToInfo(payload, channel)?.takeIf { candidate == null || it.tagName == candidate.tagName }
-        }.getOrNull()
-        val info = manifest ?: candidate?.let(::atomReleaseToInfo) ?: stableFallback()
-        return ReleaseUpdateCheckResult(info.takeIf { shouldUpdate(it.versionName, it.versionCode) }, info.tagName)
-    }
+    private data class Manifest(val info: ReleaseUpdateInfo, val raw: String)
+    private class Rejected : IOException()
 
-    private fun manifestToInfo(payload: JSONObject, channel: UpdateChannel): ReleaseUpdateInfo? {
-        val versionName = payload.optString("versionName").trim().removePrefix("v")
-        val versionCode = payload.optInt("versionCode", -1)
-        val version = parseVersion(versionName) ?: return null
-        if (versionCode < 0 || (version.rc != null) != (channel == UpdateChannel.Rc)) return null
-        if (payload.optString("channel", channel.key) != channel.key) return null
-        val tagName = "v$versionName"
-        val urls = payload.optJSONArray("urls").toStringList()
-        val apkUrl = urls.firstOrNull() ?: buildApkUrl(tagName)
-        return ReleaseUpdateInfo(
-            versionCode = versionCode,
-            versionName = versionName,
-            changelog = payload.optString("changelog").trim().ifBlank {
-                "发现新版本 $tagName，请下载后安装。"
-            },
-            tagName = tagName,
-            apkUrl = apkUrl,
-            urls = if (urls.isEmpty()) listOf(apkUrl) else urls,
-            sha256 = payload.optString("sha256").trim(),
-            sizeBytes = payload.optLong("sizeBytes", 0L),
-            channel = payload.optString("channel").trim().ifBlank { channel.key },
+    private fun parse(raw: String, verifier: UpdateVerification, channel: UpdateChannel): Manifest {
+        val payload = verifier.payload(raw)
+        require(payload.getString("repository").equals(repository, ignoreCase = true))
+        require(payload.getString("channel") == channel.key)
+        val version = payload.getString("versionName")
+        require(matchesChannel(version, channel))
+        val code = payload.getLong("versionCode")
+        require(code in 1..Int.MAX_VALUE.toLong())
+        val allowed = urls(version)
+        val urls = payload.getJSONArray("urls")
+        val sources = allowed.filter { source -> (0 until urls.length()).any { urls.optString(it) == source } }
+        val info = ReleaseUpdateInfo(
+            code.toInt(), version, payload.optString("changelog").trim(), channel.key,
+            sources, payload.getString("sha256").lowercase(), payload.getLong("sizeBytes"),
         )
+        require(info.canInstall)
+        return Manifest(info, raw)
     }
 
-    private fun stableFallback(): ReleaseUpdateInfo {
-        val release = runCatching { requestAtomReleases() }.getOrNull()?.firstOrNull { !it.tagName.contains("-rc.") }
-        if (release != null) return atomReleaseToInfo(release)
-        val latestTag = requestLatestTagNameByRedirect()?.takeIf { parseVersion(it) != null && !it.contains("-rc.") }
-            ?: throw IOException("无法读取最新版本")
-        return atomReleaseToInfo(AtomRelease(latestTag, "", -1))
+    private fun cache(context: Context) = context.getSharedPreferences("signed-updates", Context.MODE_PRIVATE)
+
+    private fun cached(context: Context, channel: UpdateChannel, verifier: UpdateVerification): Manifest? {
+        val raw = cache(context).getString(channel.key, null) ?: return null
+        return runCatching { parse(raw, verifier, channel) }.getOrNull()
     }
 
-    private fun atomReleaseToInfo(release: AtomRelease): ReleaseUpdateInfo {
-        val versionName = release.tagName.removePrefix("v")
-        val apkUrl = buildApkUrl(release.tagName)
-        return ReleaseUpdateInfo(
-            versionCode = release.versionCode,
-            versionName = versionName,
-            changelog = release.changelog.ifBlank {
-                "发现新版本 ${release.tagName}，请下载后安装。"
-            },
-            tagName = release.tagName,
-            apkUrl = apkUrl,
-            urls = listOf(apkUrl),
-            channel = if (release.tagName.contains("-rc.")) UpdateChannel.Rc.key else UpdateChannel.Stable.key,
-        )
+    private fun urls(version: String): List<String> {
+        val official = "$releases/download/v$version/app-release.apk"
+        return listOf(official, "https://gh-proxy.com/$official")
     }
 
-    private fun requestAtomReleases(): List<AtomRelease> {
-        val endpoint = releasesUrl("atom")
-        val xml = requestText(endpoint, followRedirects = true)
-        val parser = XmlPullParserFactory.newInstance().newPullParser().apply {
-            setInput(xml.reader())
+    fun rememberTransfer(context: Context, info: ReleaseUpdateInfo?) {
+        val data = info?.let {
+            JSONObject().put("version", it.versionName).put("code", it.versionCode).put("notes", it.changelog)
+                .put("channel", it.channel).put("sha", it.sha256).put("bytes", it.sizeBytes).put("urls", JSONArray(it.urls))
         }
-        val releases = mutableListOf<AtomRelease>()
-        var feed = false
-        var entries = 0
-        var inEntry = false
-        var tagName = ""
-        var content = ""
-        var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
-            when (event) {
-                XmlPullParser.START_TAG -> {
-                    when (parser.name) {
-                        "feed" -> if (parser.depth == 1) feed = true
-                        "entry" -> {
-                            entries++
-                            inEntry = true
-                            tagName = ""
-                            content = ""
-                        }
-                        "link" -> if (inEntry && tagName.isBlank()) {
-                            tagName = parser.releaseTagFromHref().orEmpty()
-                        }
-                        "id" -> if (inEntry && tagName.isBlank()) {
-                            tagName = parser.nextText().releaseTagFromUrl().orEmpty()
-                        }
-                        "content", "summary" -> if (inEntry && content.isBlank()) {
-                            content = parser.nextText()
-                        }
-                    }
-                }
-                XmlPullParser.END_TAG -> if (parser.name == "entry" && inEntry) {
-                    val normalizedTag = tagName.trim()
-                    if (parseVersion(normalizedTag) != null) {
-                        val plainContent = content.toPlainReleaseText()
-                        releases += AtomRelease(
-                            tagName = normalizedTag,
-                            changelog = plainContent.toReleaseChangelog(),
-                            versionCode = VersionCodeRegex.find(plainContent)
-                                ?.groupValues
-                                ?.getOrNull(1)
-                                ?.toIntOrNull()
-                                ?: -1,
-                        )
-                    }
-                    inEntry = false
+        cache(context).edit().putString("transfer", data?.toString()).apply()
+    }
+
+    fun restore(context: Context): ReleaseUpdateInfo? {
+        val data = JSONObject(cache(context).getString("transfer", null) ?: return null)
+        val version = data.getString("version")
+        val channel = UpdateChannel.entries.firstOrNull { it.key == data.getString("channel") } ?: return null
+        if (!matchesChannel(version, channel)) return null
+        val sources = data.getJSONArray("urls").toStringList().filter { it in urls(version) }
+        return ReleaseUpdateInfo(data.optInt("code").takeIf { it > 0 }, version, data.getString("notes"), channel.key,
+            sources, data.getString("sha"), data.getLong("bytes")).takeIf { it.canInstall && !it.isCurrent }
+    }
+
+    suspend fun checkForUpdate(context: Context, channel: UpdateChannel, manual: Boolean): ReleaseUpdateCheckResult {
+        val verifier = UpdateVerification(context)
+        val previous = cached(context, channel, verifier)
+        val filename = "${channel.key}.json"
+        val endpoints = listOf(
+            "https://raw.githubusercontent.com/$repository/android-updates/$filename",
+            "https://cdn.jsdelivr.net/gh/$repository@android-updates/$filename",
+            "https://testingcf.jsdelivr.net/gh/$repository@android-updates/$filename",
+        )
+        var web: ReleaseUpdateInfo? = null
+        var rejected = false
+        val responses = mutableListOf<Manifest>()
+        fun verified(raw: String): Manifest = try {
+            parse(raw, verifier, channel)
+        } catch (_: Exception) { throw Rejected() }
+        coroutineScope {
+            val results = Channel<Result<Manifest?>>(endpoints.size + 1)
+            val jobs = (endpoints + "release").map { endpoint ->
+                launch {
+                    val result = try {
+                        val source = if (endpoint == "release") {
+                            val release = githubRelease(channel)
+                            web = release
+                            if (release.canInstall) {
+                                results.trySend(Result.success(null))
+                                return@launch
+                            }
+                            val signed = verified(request("$releases/download/${release.tagName}/signed-update.json"))
+                            if (signed.info.tagName != release.tagName) throw Rejected()
+                            signed
+                        } else verified(request(endpoint))
+                        Result.success(source)
+                    } catch (error: CancellationException) { throw error }
+                    catch (error: Exception) { Result.failure(error) }
+                    results.trySend(result)
                 }
             }
-            event = parser.next()
-        }
-        if (!feed || (entries > 0 && releases.isEmpty())) throw IOException("无法识别版本列表")
-        return releases
-    }
-
-    private fun requestLatestTagNameByRedirect(): String? {
-        val endpoint = releasesUrl("latest")
-        val connection = openConnection(endpoint, followRedirects = false)
-        return try {
-            val code = connection.responseCode
-            if (code !in 300..399) return null
-            val location = connection.getHeaderField("Location") ?: return null
-            location.substringAfterLast("/releases/tag/", missingDelimiterValue = "")
-                .takeIf { it.isNotBlank() }
-                ?.substringBefore("?")
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun requestText(endpoint: String, followRedirects: Boolean): String {
-        val connection = openConnection(endpoint, followRedirects)
-        return try {
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException("请求失败：HTTP $code")
-            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun openConnection(endpoint: String, followRedirects: Boolean): HttpURLConnection =
-        (URL(endpoint).openConnection() as? HttpURLConnection)
-            ?.apply {
-                requestMethod = "GET"
-                connectTimeout = ConnectTimeoutMs
-                readTimeout = ReadTimeoutMs
-                setRequestProperty("User-Agent", "fishpi-mobile-update-checker")
-                instanceFollowRedirects = followRedirects
+            val deadline = android.os.SystemClock.elapsedRealtime() + 9_000L
+            var finish = deadline
+            for (index in jobs.indices) {
+                val remaining = finish - android.os.SystemClock.elapsedRealtime()
+                val result = withTimeoutOrNull(remaining) { results.receive() } ?: break
+                if (result.exceptionOrNull() is Rejected) rejected = true
+                val manifest = result.getOrNull() ?: continue
+                responses.add(manifest)
+                if (isNewer(manifest.info) && (previous == null || compare(manifest.info, previous.info) >= 0)) {
+                    finish = minOf(finish, android.os.SystemClock.elapsedRealtime() + 900L)
+                }
             }
-            ?: throw IOException("无法创建网络连接")
-
-    private fun releasesUrl(path: String): String {
-        val base =
-            "https://github.com/${BuildConfig.UPDATE_REPO_OWNER}/${BuildConfig.UPDATE_REPO_NAME}/releases"
-        return if (path == "atom") "$base.atom" else "$base/$path"
+            jobs.forEach { it.cancel() }
+        }
+        val best = responses.maxWithOrNull { a, b -> compare(a.info, b.info) }
+        val trusted = if (previous != null && (best == null || compare(previous.info, best.info) > 0)) previous else best
+        if (trusted != null && trusted != previous) cache(context).edit().putString(channel.key, trusted.raw).apply()
+        val info = trusted?.info
+        val page = web
+        val current = if (page != null && (info == null || compareVersions(page.versionName, info.versionName) > 0)) page else info
+        if (current != null && !current.isCurrent && (manual || isNewer(current))) {
+            val fresh = current.canInstall && (current === page || trusted == best)
+            val message = when {
+                !current.canInstall -> "${current.tagName} 暂无可验证的清单，可查看发布页"
+                !fresh -> "未能刷新，显示上次已验证的 ${current.tagName}"
+                current.downgrade -> "可回退到 ${current.tagName}"
+                else -> "发现新版本 ${current.tagName}"
+            }
+            return ReleaseUpdateCheckResult(current, message, fresh)
+        }
+        if (current === page && page != null && page.canInstall) {
+            return ReleaseUpdateCheckResult(null, "${channel.label}暂无更新：${page.tagName}", true)
+        }
+        if (best == null || trusted != best) {
+            val message = when {
+                rejected -> "更新清单验证失败，请确认应用签名或查看官方发布页"
+                best != null -> "线路返回了过期版本，请稍后重试"
+                page != null -> "发布页可用，但未取得已签名的${channel.label}清单"
+                else -> "无法连接更新源，请切换网络或稍后重试"
+            }
+            throw IOException(message)
+        }
+        return ReleaseUpdateCheckResult(null, "${channel.label}暂无更新：${best.info.tagName}", true)
     }
 
-    private fun buildApkUrl(tagName: String): String =
-        releasesUrl("download/$tagName/$DefaultApkAssetName")
-
-    private fun shouldUpdate(versionName: String, versionCode: Int): Boolean {
-        val currentName = BuildConfig.VERSION_NAME
-        val currentCode = BuildConfig.VERSION_CODE
-        val ordered = compareVersions(versionName, currentName)
-        if (ordered != 0) return ordered > 0
-        if (versionCode >= 0 && currentCode > 0) return versionCode > currentCode
-        return false
+    private suspend fun githubRelease(channel: UpdateChannel): ReleaseUpdateInfo {
+        val api = "https://api.github.com/repos/$repository/releases"
+        val releases = if (channel == UpdateChannel.Stable) JSONArray().put(JSONObject(request("$api/latest")))
+            else JSONArray(request("$api?per_page=15"))
+        for (index in 0 until releases.length()) {
+            val item = releases.getJSONObject(index)
+            if (item.optBoolean("draft")) continue
+            val version = item.optString("tag_name").removePrefix("v")
+            if (matchesChannel(version, channel)) {
+                return releaseInfo(item, version, channel)
+            }
+        }
+        throw IOException("未找到对应通道的版本")
     }
+
+    internal data class History(val versions: List<ReleaseUpdateInfo>, val more: Boolean)
+
+    suspend fun history(page: Int): History {
+        val list = JSONArray(request("https://api.github.com/repos/$repository/releases?per_page=15&page=$page"))
+        val versions = buildList {
+            for (index in 0 until list.length()) {
+                val item = list.getJSONObject(index)
+                if (item.optBoolean("draft")) continue
+                val version = item.optString("tag_name").removePrefix("v")
+                val channel = UpdateChannel.entries.firstOrNull { matchesChannel(version, it) } ?: continue
+                add(releaseInfo(item, version, channel))
+            }
+        }
+        return History(versions, list.length() == 15)
+    }
+
+    suspend fun resolveHistory(context: Context, info: ReleaseUpdateInfo): ReleaseUpdateInfo {
+        if (!info.signedAsset) return info
+        val channel = UpdateChannel.fromKey(info.channel)
+        val verifier = UpdateVerification(context)
+        cached(context, channel, verifier)?.info?.takeIf { it.tagName == info.tagName }?.let { return it }
+        val official = "$releases/download/${info.tagName}/signed-update.json"
+        for (url in listOf(official, "https://gh-proxy.com/$official")) {
+            try {
+                val signed = parse(request(url), verifier, channel).info
+                if (signed.tagName == info.tagName) return signed
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { continue }
+        }
+        return info
+    }
+
+    private fun releaseInfo(item: JSONObject, version: String, channel: UpdateChannel): ReleaseUpdateInfo {
+        val info = ReleaseUpdateInfo(null, version, item.optString("body").trim(), channel.key)
+        val assets = item.optJSONArray("assets") ?: return info
+        val files = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
+        if (files.any { it.optString("name") == "signed-update.json" }) return info.copy(signedAsset = true)
+        val apk = files.singleOrNull { it.optString("name") == "app-release.apk" } ?: return info
+        val digest = apk.optString("digest")
+        if (!digest.startsWith("sha256:") || apk.optString("browser_download_url") != urls(version).first()) return info
+        return info.copy(urls = urls(version), sha256 = digest.removePrefix("sha256:"), sizeBytes = apk.optLong("size"))
+    }
+
+    private suspend fun request(url: String): String = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(Request.Builder().url(url).header("User-Agent", "FishPi-Mobile-Android").build())
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = continuation.resumeWith(Result.failure(e))
+            override fun onResponse(call: Call, response: Response) {
+                continuation.resumeWith(runCatching {
+                    response.use {
+                        if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+                        val source = it.body?.source() ?: throw IOException("响应为空")
+                        if (source.request(512 * 1024L + 1)) throw IOException("清单过大")
+                        source.readUtf8()
+                    }
+                })
+            }
+        })
+    }
+
+    private fun matchesChannel(name: String, channel: UpdateChannel) = versionPattern.matches(name) &&
+        name.contains("-rc.") == (channel == UpdateChannel.Rc) && name.split('.', '-').all { it == "rc" || it.toIntOrNull() != null }
+
+    fun isNewer(info: ReleaseUpdateInfo): Boolean {
+        val order = compareVersions(info.versionName, BuildConfig.VERSION_NAME)
+        return order > 0 || (order == 0 && (info.versionCode ?: 0) > BuildConfig.VERSION_CODE)
+    }
+
+    private fun compare(left: ReleaseUpdateInfo, right: ReleaseUpdateInfo): Int =
+        compareVersions(left.versionName, right.versionName).takeIf { it != 0 } ?: compareValues(left.versionCode, right.versionCode)
 
     private fun compareVersions(left: String, right: String): Int {
-        val l = parseVersion(left) ?: return 0
-        val r = parseVersion(right) ?: return 0
-        if (l.major != r.major) return l.major - r.major
-        if (l.minor != r.minor) return l.minor - r.minor
-        if (l.patch != r.patch) return l.patch - r.patch
-        if (l.rc == null && r.rc == null) return 0
-        if (l.rc == null) return 1
-        if (r.rc == null) return -1
-        return l.rc - r.rc
-    }
-
-    private fun parseVersion(raw: String): ParsedVersion? {
-        val match = VersionRegex.matchEntire(raw.trim()) ?: return null
-        val major = match.groupValues.getOrNull(1)?.toIntOrNull() ?: return null
-        val minor = match.groupValues.getOrNull(2)?.toIntOrNull() ?: return null
-        val patch = match.groupValues.getOrNull(3)?.toIntOrNull() ?: return null
-        val rc = match.groupValues.getOrNull(4)?.takeIf { it.isNotBlank() }?.toIntOrNull()
-        return ParsedVersion(major, minor, patch, rc)
-    }
-
-    private data class ParsedVersion(
-        val major: Int,
-        val minor: Int,
-        val patch: Int,
-        val rc: Int?,
-    )
-
-    private data class AtomRelease(
-        val tagName: String,
-        val changelog: String,
-        val versionCode: Int,
-    )
-
-    private fun XmlPullParser.releaseTagFromHref(): String? {
-        for (index in 0 until attributeCount) {
-            val value = getAttributeValue(index)
-            val tag = value.releaseTagFromUrl()
-            if (!tag.isNullOrBlank()) return tag
+        val a = versionPattern.matchEntire(left)?.groupValues ?: return 0
+        val b = versionPattern.matchEntire(right)?.groupValues ?: return 0
+        for (index in 1..4) {
+            val order = (a[index].toLongOrNull() ?: Long.MAX_VALUE).compareTo(b[index].toLongOrNull() ?: Long.MAX_VALUE)
+            if (order != 0) return order
         }
-        return null
-    }
-
-    private fun String.releaseTagFromUrl(): String? =
-        substringAfter("/releases/tag/", missingDelimiterValue = "")
-            .takeIf { it.isNotBlank() }
-            ?.substringBefore("?")
-            ?.substringBefore("#")
-
-    private fun String.toPlainReleaseText(): String =
-        Html.fromHtml(this, Html.FROM_HTML_MODE_LEGACY).toString()
-            .replace('\u00A0', ' ')
-            .lines()
-            .map { it.trimEnd() }
-            .dropWhile { it.isBlank() }
-            .joinToString("\n")
-            .replace(Regex("\n{3,}"), "\n\n")
-            .trim()
-
-    private fun String.toReleaseChangelog(): String {
-        val lines = lines().dropWhile { it.isBlank() }.toMutableList()
-        if (lines.firstOrNull()?.startsWith("versionCode:", ignoreCase = true) == true) {
-            lines.removeAt(0)
-            while (lines.firstOrNull()?.isBlank() == true) {
-                lines.removeAt(0)
-            }
-            if (lines.firstOrNull()?.trim() == "---") {
-                lines.removeAt(0)
-            }
-        }
-        return lines
-            .joinToString("\n")
-            .replace(Regex("\n{3,}"), "\n\n")
-            .trim()
+        return 0
     }
 }

@@ -58,6 +58,10 @@ class MainActivity : ComponentActivity() {
 
     private fun handleNavIntent(intent: Intent?, restored: Boolean = false) {
         intent ?: return
+        if (!restored && intent.action == dev.fishpi.mobile.apphost.UpdateDownloadService.OPEN) {
+            (application as FishPiApplication).updates.openTransfer()
+            return
+        }
         runCatching { NavigationReceipts.read(this, intent, restored) }.getOrNull()?.let(PendingRealtimeNavigation::submit)
     }
 }

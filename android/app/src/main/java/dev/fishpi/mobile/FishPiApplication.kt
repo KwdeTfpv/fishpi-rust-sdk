@@ -10,6 +10,8 @@ import dev.fishpi.mobile.realtime.RealtimeNotifier
 
 class FishPiApplication : Application() {
 
+    internal val updates by lazy { dev.fishpi.mobile.apphost.UpdateCoordinator(this) }
+
     lateinit var notificationDispatcher: RealtimeNotificationDispatcher
         private set
 

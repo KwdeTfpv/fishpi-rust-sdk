@@ -281,7 +281,7 @@ internal fun AccountHost(
         } else {
             val backdrop = if (entry.destination is Destination.Room) SceneBackdrop.Room else SceneBackdrop.Global
             SceneHost(appearance, backdrop) {
-                UpdateHost(store) { checkUpdate ->
+                UpdateHost { checkUpdate ->
                     LegacySurface(
                         owner = entry.key,
                         onBack = ::back,

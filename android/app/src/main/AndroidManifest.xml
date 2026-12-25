@@ -28,6 +28,10 @@
             </intent-filter>
         </activity>
         <service
+            android:name=".apphost.UpdateDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <service
             android:name=".realtime.RealtimeKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

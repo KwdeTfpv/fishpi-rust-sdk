@@ -138,27 +138,25 @@ class SessionStore(context: Context) {
 
     fun getUpdateCheckAt(): Long = prefs.getLong(KEY_UPDATE_CHECK_AT, 0L)
 
-    fun saveUpdateCheckAt(value: Long) {
-        prefs.edit().putLong(KEY_UPDATE_CHECK_AT, value).apply()
-    }
-
     fun getUpdateCheckResult(): String = prefs.getString(KEY_UPDATE_CHECK_RESULT, "").orEmpty()
 
-    fun saveUpdateCheckResult(value: String) {
-        prefs.edit().putString(KEY_UPDATE_CHECK_RESULT, value).apply()
+    fun updateCheckDue(): Boolean {
+        val interval = if (prefs.getBoolean("update_check_fresh", false)) 86_400_000L else 900_000L
+        return System.currentTimeMillis() - getUpdateCheckAt() !in 0 until interval
+    }
+
+    fun recordUpdateCheck(message: String, fresh: Boolean) {
+        prefs.edit().putLong(KEY_UPDATE_CHECK_AT, System.currentTimeMillis())
+            .putString(KEY_UPDATE_CHECK_RESULT, message).putBoolean("update_check_fresh", fresh).apply()
     }
 
     fun getUpdateDownloadAt(): Long = prefs.getLong(KEY_UPDATE_DOWNLOAD_AT, 0L)
 
-    fun saveUpdateDownloadAt(value: Long) {
-        prefs.edit().putLong(KEY_UPDATE_DOWNLOAD_AT, value).apply()
-    }
+    fun getUpdateDownloadResult(): String = prefs.getString(KEY_UPDATE_DOWNLOAD_RESULT, "").orEmpty()
 
-    fun getUpdateDownloadResult(): String =
-        prefs.getString(KEY_UPDATE_DOWNLOAD_RESULT, "").orEmpty()
-
-    fun saveUpdateDownloadResult(value: String) {
-        prefs.edit().putString(KEY_UPDATE_DOWNLOAD_RESULT, value).apply()
+    fun recordUpdateDownload(message: String) {
+        prefs.edit().putLong(KEY_UPDATE_DOWNLOAD_AT, System.currentTimeMillis())
+            .putString(KEY_UPDATE_DOWNLOAD_RESULT, message).apply()
     }
 
     fun getNotificationPrefs(): NotificationPrefs {
