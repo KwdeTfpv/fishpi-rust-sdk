@@ -65,6 +65,7 @@ import dev.fishpi.mobile.ui.kit.KitTabRow
 import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.kit.KitTopBar
 import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
+import dev.fishpi.mobile.ui.overlay.rememberImagePreview
 import dev.fishpi.mobile.ui.preferences.PrefSection
 import dev.fishpi.mobile.utils.MarkdownMediaType
 import dev.fishpi.mobile.utils.extractImageTokens
@@ -445,14 +446,16 @@ private fun ReportItem(report: AdminReport, onResolve: (Boolean) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 images.take(4).forEachIndexed { index, url ->
+                    val preview = rememberImagePreview(url)
                     Box(
                         Modifier.size(72.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(Kit.colors.raised)
-                            .clickable { media.open(images, index) },
+                            .clickable { media.open(images, index, preview.frame()) },
                     ) {
                         AsyncImage(
                             model = url,
+                            onSuccess = preview::loaded,
                             imageLoader = loader,
                             contentDescription = "举报内容图片 ${index + 1}",
                             contentScale = ContentScale.Crop,

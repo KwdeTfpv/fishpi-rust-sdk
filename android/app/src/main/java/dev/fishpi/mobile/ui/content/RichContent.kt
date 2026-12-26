@@ -37,7 +37,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil3.asDrawable
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import dev.fishpi.mobile.FishPiImageUrls
 import dev.fishpi.mobile.FishPiOriginalImage
 import dev.fishpi.mobile.compat.content.*
 import dev.fishpi.mobile.rememberFishPiImageLoader
@@ -45,6 +44,7 @@ import dev.fishpi.mobile.ui.kit.Kit
 import dev.fishpi.mobile.ui.kit.KitRadius
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
+import dev.fishpi.mobile.ui.overlay.rememberImagePreview
 import dev.fishpi.mobile.utils.renderFishPiEmojiShortcodes
 import dev.fishpi.mobile.utils.toFishPiMemberNameOrNull
 import io.noties.markwon.AbstractMarkwonPlugin
@@ -76,9 +76,9 @@ internal fun RichContent(source: String, onOpenUser: (String) -> Unit, modifier:
             is ContentBlock.Asset -> if (p.video) VideoCard(p.label) { media.openVideo(p.src) } else {
                 val index = ordinal++
                 val isGif = p.src.hasGifSuffix()
-                val preview = remember(p.src) { if (isGif) gifPreviewSource(p.src) else p.src }
-                Box(Modifier.fillMaxWidth().aspectRatio(1.6f).clip(MaterialTheme.shapes.medium).clickable { media.open(images, index) }) {
-                    AsyncImage(model = preview, imageLoader = rememberFishPiImageLoader(), contentDescription = p.label.ifBlank { "查看图片 ${index + 1}" },
+                val thumbnail = rememberImagePreview(p.src)
+                Box(Modifier.fillMaxWidth().aspectRatio(1.6f).clip(MaterialTheme.shapes.medium).clickable { media.open(images, index, thumbnail.frame()) }) {
+                    AsyncImage(model = p.src, onSuccess = thumbnail::loaded, imageLoader = rememberFishPiImageLoader(), contentDescription = p.label.ifBlank { "查看图片 ${index + 1}" },
                         contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                     if (isGif) Text("GIF", modifier = Modifier.align(Alignment.BottomEnd).padding(KitSpacing.xs).clip(RoundedCornerShape(4.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 6.dp, vertical = 2.dp),
                         color = Color.White, style = MaterialTheme.typography.labelSmall)
@@ -195,5 +195,3 @@ private fun RichBody(source: String, markdown: Boolean, open: (String) -> Unit, 
 }
 
 private fun String.hasGifSuffix(): Boolean = substringBefore('?').endsWith(".gif", ignoreCase = true)
-
-private fun gifPreviewSource(source: String): String = if ('?' in source) source else FishPiImageUrls.rhyPicThumbnail(source, 1024)

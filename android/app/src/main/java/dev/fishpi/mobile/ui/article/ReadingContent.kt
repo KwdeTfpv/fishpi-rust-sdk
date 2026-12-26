@@ -24,12 +24,12 @@ import dev.fishpi.mobile.domain.article.ArticleReader
 import dev.fishpi.mobile.domain.article.ArticleLinkSummaries
 import dev.fishpi.mobile.shared.content.ContentLinkTarget
 import dev.fishpi.mobile.shared.content.contentLinkTarget
-import dev.fishpi.mobile.FishPiImageUrls
 import dev.fishpi.mobile.ui.components.FishPiAsyncImage
 import dev.fishpi.mobile.ui.content.RichContent
 import dev.fishpi.mobile.ui.content.VideoCard
 import dev.fishpi.mobile.ui.kit.*
 import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
+import dev.fishpi.mobile.ui.overlay.rememberImagePreview
 import dev.fishpi.mobile.utils.ArticleContentToken
 import dev.fishpi.mobile.utils.MarkdownImageRegex
 import dev.fishpi.mobile.utils.articleContentTokens
@@ -78,11 +78,15 @@ internal fun ArticleToken(token: ArticleContentToken, gallery: List<String>, onO
     when (token) {
         is ArticleContentToken.Text -> RichContent(source = token.markdown, onOpenUser = onOpenUser, markdown = true, onOpenLink = onLink, textSize = MaterialTheme.typography.bodyLarge.fontSize, emojiImages = emojiImages)
         is ArticleContentToken.Image -> safeMarkdownUrl(token.url)?.let { url ->
+            val preview = rememberImagePreview(url)
             FishPiAsyncImage(
-                FishPiImageUrls.imageThumbnail(url, 720, 520),
+                url,
                 "查看正文图片",
-                Modifier.fillMaxWidth().aspectRatio(1.86f).clip(RoundedCornerShape(14.dp)).clickable { media.open(gallery, gallery.indexOf(url)) },
+                Modifier.fillMaxWidth().aspectRatio(1.86f).clip(RoundedCornerShape(14.dp)).clickable {
+                    media.open(gallery, gallery.indexOf(url), preview.frame())
+                },
                 retryable = true,
+                preview = preview,
             )
         }
         is ArticleContentToken.Video -> safeMarkdownUrl(token.url)?.let { url -> VideoCard(token.label) { media.openVideo(url) } }

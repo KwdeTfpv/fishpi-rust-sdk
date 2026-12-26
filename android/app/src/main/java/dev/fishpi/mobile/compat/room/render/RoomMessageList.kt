@@ -44,7 +44,7 @@ internal fun RoomMessageList(
     location: dev.fishpi.mobile.feature.chat.RoomLocation? = null, onLocateMessageHandled: ((Int) -> Boolean)? = null,
     active: Boolean, modifier: Modifier, onNearBottomChanged: (Boolean) -> Unit,
     onNearTopChanged: (Boolean) -> Unit, onVisibleRangeChanged: (Int, Int, Int) -> Unit,
-    onImageClick: (List<String>, Int) -> Unit, onLinkClick: (String) -> Unit,
+    onImageClick: dev.fishpi.mobile.ui.overlay.OpenMessageImage, onLinkClick: (String) -> Unit,
     onLongPress: (MessageActionAnchor) -> Unit, onAvatarClick: (String) -> Unit,
     onAvatarLongPress: (String) -> Unit, onRedPacketClick: (ChatRoomMessage) -> Unit,
     onRedPacketGestureClick: (ChatRoomMessage, Int) -> Unit, onReactionClick: (ChatRoomMessage, String) -> Unit,
@@ -80,7 +80,7 @@ internal fun RoomMessageList(
     val blank by rememberUpdatedState(onTapBlankArea)
     val rows = remember(controller) {
         RoomRows(NativeMessageAdapter(theme, markdown, loader, selfUsername, showAvatars,
-            { a, b -> image(a, b) }, { link(it) }, { press(it) }, { avatar(it) }, { mention(it) },
+            { image(it) }, { link(it) }, { press(it) }, { avatar(it) }, { mention(it) },
             { packet(it) }, { a, b -> gesture(a, b) }, { a, b -> react(a, b) }, { repeatMessage(it) },
             { a, b -> video(a, b) }, findArticle = { summaries?.find(it) }), layout, theme)
     }

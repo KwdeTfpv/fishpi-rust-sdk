@@ -56,7 +56,9 @@ import dev.fishpi.mobile.chatui.MarkwonChatRenderer
 import dev.fishpi.mobile.data.ChatContentKind
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.domain.article.ArticleLinkSummary
+import dev.fishpi.mobile.ui.overlay.ImageViewerRequest
 import dev.fishpi.mobile.ui.overlay.PlaybackSession
+import dev.fishpi.mobile.ui.overlay.previewFrame
 import dev.fishpi.mobile.utils.adaptiveImageBoxSize
 import dev.fishpi.mobile.utils.MarkdownMediaType
 import dev.fishpi.mobile.utils.toFishPiGeneratedBadgeOrNull
@@ -68,7 +70,7 @@ internal class NativeMessageAdapter(
     var imageLoader: ImageLoader,
     var selfUsername: String,
     var showAvatars: Boolean,
-    private val onImageClick: (images: List<String>, index: Int) -> Unit,
+    private val onImageClick: dev.fishpi.mobile.ui.overlay.OpenMessageImage,
     private val onLinkClick: (String) -> Unit,
     private val onLongPress: (MessageActionAnchor) -> Unit,
     private val onAvatarClick: (String) -> Unit,
@@ -534,7 +536,7 @@ internal class NativeMessageViewHolder(
     private val imageLoaderProvider: () -> ImageLoader,
     private val avatarDrawableStore: SharedAvatarDrawableStore,
     private val messageDrawableStore: SharedMessageDrawableStore,
-    private val onImageClick: (images: List<String>, index: Int) -> Unit,
+    private val onImageClick: dev.fishpi.mobile.ui.overlay.OpenMessageImage,
     private val onLinkClick: (String) -> Unit,
     private val onLongPress: (MessageActionAnchor) -> Unit,
     private val onAvatarClick: (String) -> Unit,
@@ -1087,11 +1089,12 @@ internal class NativeMessageViewHolder(
             layoutParams = LinearLayout.LayoutParams(maxWidthPx, boxHeightPx).apply {
                 topMargin = dp(7)
             }
+            var displayed: Drawable? = null
             setOnClickListener {
                 dismissSourcePopup()
                 val siblings = (boundItem?.renderHints?.imageTokens.orEmpty().filter { it.type == MarkdownMediaType.Image }.map { it.url } + (boundItem?.message ?: message).allRenderableImageUrls() + url).distinct()
                 val index = siblings.indexOf(url).takeIf { it >= 0 } ?: 0
-                onImageClick(siblings.ifEmpty { listOf(url) }, index)
+                onImageClick(ImageViewerRequest(siblings, index, displayed?.previewFrame()))
             }
             val placeholder = TextView(context).apply {
                 text = if (url.substringBefore('?').lowercase().endsWith(".gif")) "GIF" else "图片"
@@ -1120,6 +1123,7 @@ internal class NativeMessageViewHolder(
                     decodeWidthPx = decodeWidthPx,
                     decodeHeightPx = decodeHeightPx,
                     onDrawableReady = { drawable ->
+                        displayed = drawable
                         val nextSize = adaptiveImageBoxSize(
                             imageWidth = drawable.intrinsicWidth,
                             imageHeight = drawable.intrinsicHeight,
@@ -1152,7 +1156,8 @@ internal class NativeMessageViewHolder(
                 val request = ImageRequest.Builder(context)
                     .data(url)
                     .size(Size(maxWidthPx, maxHeightPx))
-                    .precision(Precision.EXACT)
+                    .scale(coil3.size.Scale.FIT)
+                    .precision(Precision.INEXACT)
                     .target(
                         onSuccess = { image ->
                             if (imageView.tag == url) {
@@ -1171,6 +1176,7 @@ internal class NativeMessageViewHolder(
                                     height = nextSize.second
                                 }
                                 requestLayout()
+                                displayed = drawable
                                 imageView.setMediaDrawable(drawable)
                                 imageView.visibility = View.VISIBLE
                                 placeholder.visibility = View.GONE
@@ -1184,7 +1190,7 @@ internal class NativeMessageViewHolder(
                         },
                     )
                     .build()
-                imageLoaderProvider().enqueue(request)
+                imageView.pendingLoad = imageLoaderProvider().enqueue(request)
             }
         })
     }
@@ -1561,6 +1567,7 @@ private fun String.isAnimatedImageUrl(): Boolean {
 private fun View.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
 internal class MessageMediaImageView(context: Context) : ImageView(context) {
+    var pendingLoad: coil3.request.Disposable? = null
     private var animatedDrawable: Animatable? = null
 
     override fun hasOverlappingRendering(): Boolean = false
@@ -1591,6 +1598,8 @@ internal class MessageMediaImageView(context: Context) : ImageView(context) {
     }
 
     fun clearMediaDrawable() {
+        pendingLoad?.dispose()
+        pendingLoad = null
         animatedDrawable?.stop()
         animatedDrawable = null
         setImageDrawable(null)

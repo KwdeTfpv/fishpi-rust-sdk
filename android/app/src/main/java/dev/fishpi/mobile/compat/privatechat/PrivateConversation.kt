@@ -135,7 +135,7 @@ internal fun PrivateConversation(session: AppSession, peer: PrivatePeer, visible
                 onNearBottomChanged = { reportViewport() }, onNearTopChanged = { near ->
                     if (near && !restoring && state.pageError == null) peer.older(controller::capturePrependAnchor)
                 }, onVisibleRangeChanged = { _, _, _ -> reportViewport() },
-                onImageClick = { images, index -> viewer.open(images, index) }, onLinkClick = { link = it },
+                onImageClick = viewer::open, onLinkClick = { link = it },
                 onLongPress = { pressed -> if (!pressed.revoked) menu = pressed.message.oId },
                 onAvatarClick = { user -> if (user.isNotBlank() && !state.peer.builtin) openUser(user) }, onAvatarLongPress = {},
                 onRedPacketClick = {}, onRedPacketGestureClick = { _, _ -> }, onReactionClick = { _, _ -> }, onRepeatClick = {},

@@ -53,7 +53,7 @@ internal fun NativeMessageList(
     onNearBottomChanged: (Boolean) -> Unit,
     onNearTopChanged: (Boolean) -> Unit = {},
     onVisibleRangeChanged: (firstVisible: Int, lastVisible: Int, itemCount: Int) -> Unit = { _, _, _ -> },
-    onImageClick: (images: List<String>, index: Int) -> Unit,
+    onImageClick: dev.fishpi.mobile.ui.overlay.OpenMessageImage,
     onLinkClick: (String) -> Unit,
     onLongPress: (MessageActionAnchor) -> Unit,
     onAvatarClick: (String) -> Unit,

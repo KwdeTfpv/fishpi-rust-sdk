@@ -42,6 +42,7 @@ internal fun FishPiAsyncImage(
     alpha: Float = 1f,
     onSuccess: ((IntSize) -> Unit)? = null,
     retryable: Boolean = false,
+    preview: dev.fishpi.mobile.ui.overlay.ImagePreview? = null,
 ) {
     val shapedModifier = if (shape != null) Modifier.clip(shape).then(modifier) else modifier
     val hasModel = when (model) {
@@ -87,10 +88,9 @@ internal fun FishPiAsyncImage(
                     ),
                 )
             },
-            onSuccess = onSuccess?.let { callback ->
-                { state: AsyncImagePainter.State.Success ->
-                    callback(IntSize(state.result.image.width, state.result.image.height))
-                }
+            onSuccess = { state: AsyncImagePainter.State.Success ->
+                preview?.loaded(state)
+                onSuccess?.invoke(IntSize(state.result.image.width, state.result.image.height))
             },
         )
     }

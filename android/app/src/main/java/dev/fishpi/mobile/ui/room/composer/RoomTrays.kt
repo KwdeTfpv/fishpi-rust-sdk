@@ -33,6 +33,7 @@ import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.motion.fishCombinedClickable
 import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
+import dev.fishpi.mobile.ui.overlay.rememberImagePreview
 
 private const val ToolColumns = 4
 private const val EmojiColumns = 5
@@ -143,13 +144,14 @@ internal fun EmojiChoiceTray(
                 groups.isEmpty() || items.isEmpty() -> Text(if (groups.isEmpty()) "还没有表情分组" else "这个分组还没有表情", color = c.muted, modifier = Modifier.padding(KitSpacing.sm))
                 else -> LazyVerticalGrid(columns = GridCells.Fixed(EmojiColumns), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = KitSpacing.sm), horizontalArrangement = Arrangement.spacedBy(KitSpacing.xs), verticalArrangement = Arrangement.spacedBy(KitSpacing.xs)) {
                     items(items, key = { it.id }) { emoji ->
+                        val preview = rememberImagePreview(emoji.url)
                         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(gridShape)
                             .fishCombinedClickable(
                                 role = Role.Button,
-                                onLongClick = { if (emoji.url.isNotBlank()) viewer.open(emoji.url) },
+                                onLongClick = { if (emoji.url.isNotBlank()) viewer.open(listOf(emoji.url), 0, preview.frame()) },
                                 onClick = { onPick(emoji) },
                             ).padding(KitSpacing.xs)) {
-                            AsyncImage(model = emoji.url, imageLoader = loader, contentDescription = emoji.name.ifBlank { "表情" }, modifier = Modifier.fillMaxSize())
+                            AsyncImage(model = emoji.url, onSuccess = preview::loaded, imageLoader = loader, contentDescription = emoji.name.ifBlank { "表情" }, modifier = Modifier.fillMaxSize())
                         }
                     }
                 }

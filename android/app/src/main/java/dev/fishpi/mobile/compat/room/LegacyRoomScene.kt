@@ -52,8 +52,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import coil3.request.ImageRequest
-import coil3.size.Size
 import dev.fishpi.mobile.*
 import dev.fishpi.mobile.FishPiTheme
 import dev.fishpi.mobile.compat.content.ReportDialog
@@ -62,7 +60,6 @@ import dev.fishpi.mobile.compat.room.composer.ChatComposerDock
 import dev.fishpi.mobile.compat.room.composer.RoomTopicDraft
 import dev.fishpi.mobile.compat.room.render.RoomMessageList
 import dev.fishpi.mobile.data.ChatFilterConfig
-import dev.fishpi.mobile.data.ChatMediaKind
 import dev.fishpi.mobile.data.ChatRoomMessage
 import dev.fishpi.mobile.feature.chat.*
 import dev.fishpi.mobile.feature.chat.appearance.AppearanceShopUiState
@@ -132,7 +129,6 @@ internal fun LegacyRoomScene(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val imageLoader = rememberFishPiImageLoader()
     val messages = bridge.messages
     val isLoading = bridge.isLoading
     val isLoadingMore = bridge.isLoadingMore
@@ -173,7 +169,6 @@ internal fun LegacyRoomScene(
     var reportTarget by remember { mutableStateOf<String?>(null) }
     val scrollToBottomRequest = bridge.scrollToBottomRequest
     val scrollToBottomMinItems = bridge.scrollToBottomMinItems
-    val preloadedImageUrls = remember { LinkedHashSet<String>() }
 
     DisposableEffect(bridge, active) {
         if (active) bridge.setPluginScene("chatRoom")
@@ -374,36 +369,6 @@ internal fun LegacyRoomScene(
         if (active && !bridge.historyLoaded) bridge.refreshHistory()
     }
 
-    LaunchedEffect(active, visibleMessages.lastOrNull()) {
-        if (!active) return@LaunchedEffect
-        delay(180)
-        val candidates = visibleMessages
-            .takeLast(16)
-            .flatMap { it.preloadImages() }
-            .distinctBy { it.url }
-            .take(24)
-            .filterNot { it.url in preloadedImageUrls }
-
-        candidates.forEach { item ->
-            imageLoader.enqueue(
-                ImageRequest.Builder(context)
-                    .data(item.url)
-                    .size(Size(item.width, item.height))
-                    .build(),
-            )
-            preloadedImageUrls.add(item.url)
-            if (preloadedImageUrls.size > 420) {
-                val oldest = preloadedImageUrls.iterator()
-                repeat(80) {
-                    if (oldest.hasNext()) {
-                        oldest.next()
-                        oldest.remove()
-                    }
-                }
-            }
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -496,7 +461,7 @@ internal fun LegacyRoomScene(
                                 }
                             }
                         },
-                        onImageClick = { images, index -> imageViewer.open(images, index) },
+                        onImageClick = imageViewer::open,
                         onLinkClick = bridge::showLinkPreview,
                         onLongPress = { anchor -> actionAnchor = anchor },
                         onAvatarClick = { openUserProfile(it) },
@@ -864,9 +829,9 @@ internal fun LegacyRoomScene(
                 messages = blockedMessages,
                 selfUsername = session.user.userName,
                 showAvatars = chatFilters.showAvatars,
-                onImageClick = { images, index ->
+                onImageClick = { image ->
                     bridge.dismissBlockedMessages()
-                    imageViewer.open(images, index)
+                    imageViewer.open(image)
                 },
                 onLinkClick = {
                     bridge.dismissBlockedMessages()
@@ -973,31 +938,6 @@ internal fun LegacyRoomScene(
         enabled = active && blockedMessagesOpen,
         onBack = { bridge.dismissBlockedMessages() },
     )
-}
-
-private data class ChatPreloadImage(
-    val url: String,
-    val width: Int,
-    val height: Int,
-)
-
-private fun ChatRoomMessage.preloadImages(): List<ChatPreloadImage> {
-    return buildList {
-        userAvatarURL.takeIf { it.isNotBlank() }?.let {
-            add(ChatPreloadImage(it, 72, 72))
-        }
-        mediaUrls(ChatMediaKind.Image)
-            .firstOrNull()
-            ?.takeIf { it.isNotBlank() && !it.isAnimatedListImageUrl() }
-            ?.let {
-                add(ChatPreloadImage(it, 440, 326))
-            }
-    }
-}
-
-private fun String.isAnimatedListImageUrl(): Boolean {
-    val path = substringBefore('?').substringBefore('#').lowercase()
-    return path.endsWith(".gif") || contains("image/gif", ignoreCase = true)
 }
 
 private fun insertMentionDraft(current: String, cursor: Int, username: String): Pair<String, Int> {

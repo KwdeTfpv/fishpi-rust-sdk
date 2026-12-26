@@ -31,6 +31,7 @@ import dev.fishpi.mobile.ui.content.RichContent
 import dev.fishpi.mobile.ui.content.SafeLinkPreview
 import dev.fishpi.mobile.ui.kit.*
 import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
+import dev.fishpi.mobile.ui.overlay.rememberImagePreview
 
 internal class DocumentRenderer(private val frame: Long, private val form: PluginFormState, private val controller: PluginUiController, private val user: (String) -> Unit, private val article: (String) -> Unit) {
     private fun action(id: String, node: String) = controller.dispatchFrame(frame, PluginUiAction.TriggerAction(id, node))
@@ -71,8 +72,9 @@ internal class DocumentRenderer(private val frame: Long, private val form: Plugi
         val source = safeWebSource(url)
         if (source == null) { Detail("图片地址不可用"); return }
         val media = LocalMediaOverlay.current
-        SubcomposeAsyncImage(model = source, imageLoader = rememberFishPiImageLoader(), contentDescription = caption.ifBlank { "插件图片" }, contentScale = ContentScale.Fit,
-            modifier = modifier.clip(RoundedCornerShape(KitSpacing.md)).clickable { media.open(listOf(source), 0) }, loading = { Box(contentAlignment = Alignment.Center) { KitInlineLoading("正在加载图片") } }, error = { Text("图片加载失败") })
+        val preview = rememberImagePreview(source)
+        SubcomposeAsyncImage(model = source, onSuccess = preview::loaded, imageLoader = rememberFishPiImageLoader(), contentDescription = caption.ifBlank { "插件图片" }, contentScale = ContentScale.Fit,
+            modifier = modifier.clip(RoundedCornerShape(KitSpacing.md)).clickable { media.open(listOf(source), 0, preview.frame()) }, loading = { Box(contentAlignment = Alignment.Center) { KitInlineLoading("正在加载图片") } }, error = { Text("图片加载失败") })
     }
     @Composable private fun ScrollRow(content: @Composable RowScope.() -> Unit) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(KitSpacing.sm), verticalAlignment = Alignment.CenterVertically, content = content)

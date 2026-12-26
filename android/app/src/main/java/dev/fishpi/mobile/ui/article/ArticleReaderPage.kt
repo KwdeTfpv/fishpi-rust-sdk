@@ -37,7 +37,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.fishpi.mobile.FishPiImageUrls
 import dev.fishpi.mobile.shared.content.safeMarkdownUrl
 import dev.fishpi.mobile.domain.article.ArticleInteraction
 import dev.fishpi.mobile.domain.article.ArticleReader
@@ -46,6 +45,7 @@ import dev.fishpi.mobile.domain.article.ReadingComment
 import dev.fishpi.mobile.ui.components.FishPiAsyncImage
 import dev.fishpi.mobile.ui.kit.*
 import dev.fishpi.mobile.ui.overlay.LocalMediaOverlay
+import dev.fishpi.mobile.ui.overlay.rememberImagePreview
 import dev.fishpi.mobile.ui.shell.HomeLayout
 import kotlinx.coroutines.launch
 
@@ -153,7 +153,7 @@ internal fun ArticleReaderPage(
                                             HomeLayout.B -> 224.dp
                                             HomeLayout.C -> 248.dp
                                         },
-                                        onOpenCover = { media.open(gallery, 0) },
+                                        onOpenCover = { media.open(gallery, 0, it) },
                                         byline = { ArticleCoverByline(reader, detail, onOpenUser) },
                                     )
                                 }
@@ -412,12 +412,13 @@ private fun RewardArea(
 private fun ArticleCover(
     cover: String,
     height: androidx.compose.ui.unit.Dp,
-    onOpenCover: () -> Unit,
+    onOpenCover: (android.graphics.Bitmap?) -> Unit,
     byline: @Composable () -> Unit,
 ) {
+    val preview = rememberImagePreview(cover)
     Box(Modifier.fillMaxWidth().height(height)) {
-        Box(Modifier.fillMaxSize().clickable(onClickLabel = "查看封面", onClick = onOpenCover)) {
-            FishPiAsyncImage(FishPiImageUrls.imageThumbnail(cover, 720, 520), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        Box(Modifier.fillMaxSize().clickable(onClickLabel = "查看封面") { onOpenCover(preview.frame()) }) {
+            FishPiAsyncImage(cover, null, Modifier.fillMaxSize(), preview = preview)
         }
         Box(
             Modifier.fillMaxWidth().height(148.dp).align(Alignment.BottomCenter).background(

@@ -56,7 +56,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
-import coil3.compose.SubcomposeAsyncImage
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import coil3.BitmapImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
+import coil3.memory.MemoryCache
+import dev.fishpi.mobile.FishPiImageUrls
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import dev.fishpi.mobile.FishPiOriginalImage
@@ -100,7 +107,7 @@ internal fun MediaDeck(request: MediaOverlayRequest, dismiss: () -> Unit) {
                 val entries = request.request.images
                 val safe = remember(request) { entries.mapIndexedNotNull { i, src -> sources.resolve(src)?.let { i to it } } }
                 if (safe.isNotEmpty() && safe.any { it.first == request.request.startIndex }) {
-                    ImageDeck(safe.map { it.second }, safe.indexOfFirst { it.first == request.request.startIndex }, dismiss)
+                    ImageDeck(safe.map { it.second }, safe.indexOfFirst { it.first == request.request.startIndex }, request.request.preview, dismiss)
                 } else RejectedMedia(dismiss)
             }
             is MediaOverlayRequest.Video -> sources.resolve(request.url)?.let { VideoDeck(it, request.session, dismiss) } ?: RejectedMedia(dismiss)
@@ -116,7 +123,7 @@ private fun RejectedMedia(dismiss: () -> Unit) {
 }
 
 @Composable
-private fun ImageDeck(images: List<String>, initial: Int, dismiss: () -> Unit) {
+private fun ImageDeck(images: List<String>, initial: Int, initialPreview: Bitmap?, dismiss: () -> Unit) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
@@ -172,7 +179,6 @@ private fun ImageDeck(images: List<String>, initial: Int, dismiss: () -> Unit) {
         }
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().weight(1f), userScrollEnabled = !zoomed) { page ->
             var scale by remember(page) { mutableFloatStateOf(1f) }; var offset by remember(page) { mutableStateOf(Offset.Zero) }
-            var revision by remember(page) { mutableIntStateOf(0) }
             LaunchedEffect(scale, pager.currentPage) { if (page == pager.currentPage) zoomed = scale > 1f else { scale = 1f; offset = Offset.Zero } }
             BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(), contentAlignment = Alignment.Center) {
                 val width = constraints.maxWidth.toFloat(); val height = constraints.maxHeight.toFloat()
@@ -186,25 +192,48 @@ private fun ImageDeck(images: List<String>, initial: Int, dismiss: () -> Unit) {
                     scale = next
                     offset = Offset(moved.x.coerceIn(-maxX, maxX), moved.y.coerceIn(-maxY, maxY))
                 }
-                key(revision) { SubcomposeAsyncImage(model = remember(images[page], screenWidthPx, screenHeightPx) {
-                        ImageRequest.Builder(context)
-                            .data(images[page])
-                            .size(screenWidthPx, screenHeightPx)
-                            .precision(Precision.INEXACT)
-                            .memoryCacheKey("fishpi-original:${images[page]}")
-                            .apply { extras.set(FishPiOriginalImage, true) }
-                            .build()
-                    }, imageLoader = rememberFishPiImageLoader(), contentDescription = "原图 ${page + 1}", contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().zoomable(
-                        canPan = { scale > 1.001f },
-                        onLongPress = { actions = true },
-                        onTransform = { zoom, pan, centroid -> apply(zoom, pan, focus(centroid)) },
-                        onDoubleTap = { position ->
-                            if (scale > 1.001f) { scale = 1f; offset = Offset.Zero } else apply(2.5f, Offset.Zero, focus(position))
-                        },
-                    ).graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
-                    loading = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { KitBrandLoading("正在加载图片") } },
-                    error = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { KitTextAction("图片加载失败 · 重试", { revision++ }) } }) }
+                val loader = rememberFishPiImageLoader()
+                val url = images[page]
+                val preview = remember(url, loader, page, initial, initialPreview) {
+                    fun cachedBitmap(key: String) = (loader.memoryCache?.get(MemoryCache.Key(key))?.image as? BitmapImage)
+                        ?.bitmap?.takeUnless { it.isRecycled }
+                    val frame = if (page == initial) initialPreview else null
+                    (frame ?: cachedBitmap(url) ?: cachedBitmap(FishPiImageUrls.preview(url)))?.asImageBitmap()
+                }
+                val original = remember(context, url, screenWidthPx, screenHeightPx) {
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .size(screenWidthPx, screenHeightPx)
+                        .precision(Precision.INEXACT)
+                        .apply { extras.set(FishPiOriginalImage, true) }
+                        .build()
+                }
+                val painter = rememberAsyncImagePainter(original, loader, contentScale = ContentScale.Fit)
+                val state by painter.state.collectAsState()
+                val transform = Modifier.fillMaxSize().zoomable(
+                    canPan = { scale > 1.001f },
+                    onLongPress = { actions = true },
+                    onTransform = { zoom, pan, centroid -> apply(zoom, pan, focus(centroid)) },
+                    onDoubleTap = { position ->
+                        if (scale > 1.001f) { scale = 1f; offset = Offset.Zero } else apply(2.5f, Offset.Zero, focus(position))
+                    },
+                ).graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y }
+                Box(transform) {
+                    if (state is AsyncImagePainter.State.Success) {
+                        Image(painter, "原图 ${page + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    } else if (preview != null) {
+                        Image(preview, "预览图 ${page + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    }
+                }
+                if (state is AsyncImagePainter.State.Error) {
+                    KitTextAction(
+                        if (preview == null) "图片加载失败 · 重试" else "原图加载失败 · 重试",
+                        onClick = painter::restart,
+                        modifier = Modifier.align(if (preview == null) Alignment.Center else Alignment.BottomCenter).padding(KitSpacing.md),
+                    )
+                } else if (preview == null && state is AsyncImagePainter.State.Loading) {
+                    KitBrandLoading("正在加载图片")
+                }
             }
         }
         if (busy) KitProgressBar(progress = null, modifier = Modifier.fillMaxWidth())

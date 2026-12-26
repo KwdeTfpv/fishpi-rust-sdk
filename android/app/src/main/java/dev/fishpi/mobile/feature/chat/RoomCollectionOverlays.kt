@@ -24,7 +24,7 @@ internal fun BlockedMessagesOverlay(
     messages: List<ChatRoomMessage>,
     selfUsername: String,
     showAvatars: Boolean,
-    onImageClick: (images: List<String>, index: Int) -> Unit,
+    onImageClick: dev.fishpi.mobile.ui.overlay.OpenMessageImage,
     onLinkClick: (String) -> Unit,
     onAvatarClick: (String) -> Unit,
     onAvatarLongPress: (String) -> Unit,
