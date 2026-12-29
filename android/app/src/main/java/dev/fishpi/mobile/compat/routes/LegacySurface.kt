@@ -85,9 +85,12 @@ private fun LegacyViewer(request: MediaOverlayRequest, dismiss: () -> Unit) {
     key(request) {
         Box(
             Modifier.fillMaxSize().background(Color.Black)
-                .pointerInput(Unit) {
+                .pointerInput(request) {
                     awaitPointerEventScope {
-                        while (true) awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            if (request !is MediaOverlayRequest.Video) event.changes.forEach { it.consume() }
+                        }
                     }
                 }
                 .windowInsetsPadding(WindowInsets.safeDrawing),

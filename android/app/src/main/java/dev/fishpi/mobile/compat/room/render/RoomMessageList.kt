@@ -171,6 +171,8 @@ internal fun RoomMessageList(
             if (changed || styleChanged || controller.hasPendingScrollToBottom) view.postOnAnimation {
                 controller.onItemsChanged(); edges(view)
             }
+        } else {
+            PlaybackSession.pauseInlineIn(view)
         }
     })
     val representative = location?.messageId?.let(representativeId)

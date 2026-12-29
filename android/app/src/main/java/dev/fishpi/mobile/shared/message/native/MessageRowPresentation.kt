@@ -5,9 +5,7 @@ import dev.fishpi.mobile.shared.message.RepeatStackInfo
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
@@ -16,7 +14,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Drawable
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.TextUtils
@@ -25,19 +22,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
-import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
-import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
-import androidx.core.view.setPadding
-import androidx.media3.common.Player
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil3.ImageLoader
@@ -51,7 +40,6 @@ import dev.fishpi.mobile.shared.message.MessageUpdatePlanner
 import dev.fishpi.mobile.shared.message.stableNativeKey
 import dev.fishpi.mobile.shared.message.allRenderableImageUrls
 import dev.fishpi.mobile.shared.motion.systemMotionReduced
-import dev.fishpi.mobile.R
 import dev.fishpi.mobile.chatui.MarkwonChatRenderer
 import dev.fishpi.mobile.data.ChatContentKind
 import dev.fishpi.mobile.data.ChatRoomMessage
@@ -96,6 +84,7 @@ internal class NativeMessageAdapter(
         }
     }
 
+    private val videoHandoff = ChatVideoHandoff()
     private val avatarDrawableStore = SharedAvatarDrawableStore()
     private val messageDrawableStore = SharedMessageDrawableStore()
 
@@ -171,6 +160,7 @@ internal class NativeMessageAdapter(
             imageLoaderProvider = { imageLoader },
             avatarDrawableStore = avatarDrawableStore,
             messageDrawableStore = messageDrawableStore,
+            videoHandoff = videoHandoff,
             onImageClick = onImageClick,
             onLinkClick = onLinkClick,
             onLongPress = onLongPress,
@@ -302,233 +292,6 @@ private fun List<ChatListItem>.startsWithSameContent(prefix: List<ChatListItem>)
     return true
 }
 
-private class ChatVideoCard(
-    context: android.content.Context,
-    private val theme: NativeMessageTheme,
-) : FrameLayout(context) {
-    private var session: PlaybackSession? = null
-    private var playerView: PlayerView? = null
-    private var controlsVisible = true
-    private var videoUrl: String = ""
-    private var fullscreenCallback: ((PlaybackSession) -> Unit)? = null
-    private var inlineListener: Player.Listener? = null
-    private val hideControlsRunnable = Runnable { setControlsVisible(false) }
-    private val placeholder = TextView(context).apply {
-        text = "视频"
-        textSize = theme.videoPlaceholderTextSizeSp
-        typeface = Typeface.DEFAULT_BOLD
-        setTextColor(0xFFEDEFF5.toInt())
-        gravity = Gravity.CENTER
-        background = roundRect(0xFF05070AL.toInt(), 12f)
-    }
-    private val loading = ProgressBar(context).apply {
-        isIndeterminate = true
-        visibility = GONE
-    }
-    private val error = TextView(context).apply {
-        text = "无法播放"
-        textSize = theme.labelTextSizeSp
-        setTextColor(0xFFEDEFF5.toInt())
-        gravity = Gravity.CENTER
-        visibility = GONE
-        setPadding(dp(10), dp(6), dp(10), dp(6))
-        background = roundRect(0x66000000, 999f)
-    }
-    private val play = videoIconButton(R.drawable.ic_video_play, "播放")
-    private val openExternal = videoIconButton(R.drawable.ic_video_open_external, "系统播放器")
-    private val fullscreen = videoIconButton(R.drawable.ic_video_fullscreen, "全屏")
-
-    init {
-        background = roundRect(0xFF05070AL.toInt(), 12f)
-        clipToOutline = true
-        addView(placeholder, LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        ))
-        addView(play, LayoutParams(dp(52), dp(52), Gravity.CENTER))
-        addView(loading, LayoutParams(dp(28), dp(28), Gravity.CENTER))
-        addView(error, LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.CENTER,
-        ))
-        addView(openExternal, LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(8)
-            rightMargin = dp(8)
-        })
-        addView(fullscreen, LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.END).apply {
-            rightMargin = dp(8)
-            bottomMargin = dp(8)
-        })
-    }
-
-    fun bind(url: String, onFullscreen: ((PlaybackSession) -> Unit)?) {
-        releasePlayer()
-        videoUrl = url
-        fullscreenCallback = onFullscreen
-        error.visibility = GONE
-        loading.visibility = GONE
-        play.visibility = VISIBLE
-        placeholder.visibility = VISIBLE
-        setControlsVisible(true)
-        play.setOnClickListener {
-            startPlayer(playImmediately = true)
-        }
-        error.setOnClickListener {
-            startPlayer(playImmediately = true)
-        }
-        fullscreen.setOnClickListener {
-            val open = fullscreenCallback ?: return@setOnClickListener
-            val existing = session
-            try {
-                startPlayer(playImmediately = false, restart = false)
-                session?.let(open)
-            } catch (_: RuntimeException) {
-                if (existing == null) {
-                    releasePlayer()
-                    loading.visibility = GONE
-                    placeholder.visibility = VISIBLE
-                }
-                setControlsVisible(true)
-                Toast.makeText(context, "无法进入全屏，请重试", Toast.LENGTH_SHORT).show()
-            }
-        }
-        openExternal.setOnClickListener { context.openSystemVideo(videoUrl) }
-        setOnClickListener {
-            val exo = session?.player
-            if (exo == null) {
-                startPlayer(playImmediately = true)
-            } else if (exo.isPlaying && !controlsVisible) {
-                setControlsVisible(true)
-                scheduleHideControls()
-            } else if (exo.isPlaying) {
-                exo.pause()
-            } else {
-                session?.play()
-            }
-        }
-    }
-
-    private fun ensureSession(): PlaybackSession {
-        val current = session
-        if (current != null) return current
-        return PlaybackSession(context).also { active ->
-            session = active
-            active.setSource(videoUrl)
-            val listener = object : Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    loading.visibility = if (playbackState == Player.STATE_BUFFERING) VISIBLE else GONE
-                    if (playbackState == Player.STATE_READY && active.player.isPlaying) {
-                        scheduleHideControls()
-                    }
-                }
-
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    play.visibility = if (isPlaying) GONE else VISIBLE
-                    if (isPlaying) scheduleHideControls() else setControlsVisible(true)
-                }
-
-                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                    loading.visibility = GONE
-                    play.visibility = GONE
-                    this@ChatVideoCard.error.visibility = VISIBLE
-                    setControlsVisible(true)
-                }
-            }
-            inlineListener = listener
-            active.player.addListener(listener)
-        }
-    }
-
-    private fun startPlayer(playImmediately: Boolean, restart: Boolean = true) {
-        if (videoUrl.isBlank()) return
-        val activeSession = ensureSession()
-        val activePlayer = activeSession.player
-        if (activePlayer.playerError != null) {
-            error.visibility = GONE
-            loading.visibility = VISIBLE
-            activeSession.retry()
-            return
-        }
-        if (playerView == null) {
-            error.visibility = GONE
-            loading.visibility = VISIBLE
-            val activePlayerView = PlayerView(context).apply {
-                useController = false
-                setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                setShutterBackgroundColor(0xFF05070AL.toInt())
-                setBackgroundColor(0xFF05070AL.toInt())
-            }
-            playerView = activePlayerView
-            activeSession.bindInline(activePlayerView)
-            addView(
-                activePlayerView,
-                0,
-                LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                ),
-            )
-            placeholder.visibility = GONE
-            activeSession.prepare(videoUrl, playImmediately)
-            return
-        }
-        if (restart) {
-            activeSession.prepare(videoUrl, playImmediately)
-        } else if (activePlayer.mediaItemCount == 0) {
-            activeSession.prepare(videoUrl, playImmediately)
-        } else if (playImmediately) {
-            activeSession.play()
-        }
-    }
-
-    fun releasePlayer() {
-        removeCallbacks(hideControlsRunnable)
-        val activeSession = session
-        inlineListener?.let { activeSession?.player?.removeListener(it) }
-        inlineListener = null
-        val activeView = playerView
-        if (activeView != null) {
-            activeSession?.unbindInline(activeView)
-            removeView(activeView)
-        }
-        playerView = null
-        session = null
-        activeSession?.releaseIfIdle()
-    }
-
-    private fun setControlsVisible(visible: Boolean) {
-        controlsVisible = visible
-        val visibility = if (visible) VISIBLE else GONE
-        openExternal.visibility = visibility
-        fullscreen.visibility = if (fullscreenCallback != null) visibility else GONE
-        if (session?.player?.isPlaying != true && error.visibility != VISIBLE) {
-            play.visibility = VISIBLE
-        } else if (session?.player?.isPlaying == true) {
-            play.visibility = GONE
-        }
-    }
-
-    private fun scheduleHideControls() {
-        removeCallbacks(hideControlsRunnable)
-        postDelayed(hideControlsRunnable, 1800)
-    }
-
-    private fun videoIconButton(@DrawableRes icon: Int, description: String): ImageButton {
-        return ImageButton(context).apply {
-            contentDescription = description
-            setImageDrawable(ContextCompat.getDrawable(context, icon))
-            background = roundRect(0x73000000, 999f)
-            scaleType = ImageView.ScaleType.CENTER
-            setPadding(dp(10))
-        }
-    }
-
-    private fun roundRect(color: Int, radiusDp: Float): GradientDrawable =
-        roundRectDrawable(color, radiusDp * resources.displayMetrics.density)
-}
-
 internal class NativeMessageViewHolder(
     private val view: LinearLayout,
     private val themeProvider: () -> NativeMessageTheme,
@@ -536,6 +299,7 @@ internal class NativeMessageViewHolder(
     private val imageLoaderProvider: () -> ImageLoader,
     private val avatarDrawableStore: SharedAvatarDrawableStore,
     private val messageDrawableStore: SharedMessageDrawableStore,
+    private val videoHandoff: ChatVideoHandoff,
     private val onImageClick: dev.fishpi.mobile.ui.overlay.OpenMessageImage,
     private val onLinkClick: (String) -> Unit,
     private val onLongPress: (MessageActionAnchor) -> Unit,
@@ -908,7 +672,7 @@ internal class NativeMessageViewHolder(
                 is MessageBlock.Packet -> host.addRedPacket(message, isMine, frame)
                 is MessageBlock.Music -> with(block.card) { host.addMusicCard(NativeMusicCard(coverUrl, source, title, from), message, isMine, frame) }
                 is MessageBlock.Media -> when (block.kind) {
-                    MarkdownMediaType.Video -> host.addVideo(block.url, message, isMine, frame)
+                    MarkdownMediaType.Video -> host.addVideo(block.url, message, isMine, frame, item.stableNativeKey() to index)
                     MarkdownMediaType.Image -> host.addImage(block.url, message, isMine, frame)
                     MarkdownMediaType.FishPiGeneratedBadge -> host.addFishPiGeneratedBadge(block.url, message, isMine, frame)
                 }
@@ -1232,7 +996,9 @@ internal class NativeMessageViewHolder(
         }
     }
 
-    private fun LinearLayout.addVideo(url: String, message: ChatRoomMessage, isMine: Boolean, anchorView: View) {
+    private fun LinearLayout.addVideo(
+        url: String, message: ChatRoomMessage, isMine: Boolean, anchorView: View, key: Pair<String, Int>,
+    ) {
         addView(FrameLayout(context).apply {
             enableMessageLongPress(message, isMine, anchorView)
             background = cachedRoundRect(theme.quoteBackground.withAlpha(76), boxRadius)
@@ -1240,12 +1006,15 @@ internal class NativeMessageViewHolder(
                 topMargin = dp(8)
             }
             addView(ChatVideoCard(context, theme).apply {
+                enableMessageLongPress(message, isMine, anchorView)
                 bind(
                     url = url,
+                    returning = videoHandoff.find(key),
                     onFullscreen = onVideoFullscreenClick?.let { open ->
                         { session ->
                             dismissSourcePopup()
-                            open(url, session)
+                            videoHandoff.track(key, session)
+                            open(session.source, session)
                         }
                     },
                 )
@@ -1564,8 +1333,6 @@ private fun String.isAnimatedImageUrl(): Boolean {
     return path.endsWith(".gif") || normalized.contains("image/gif")
 }
 
-private fun View.dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
-
 internal class MessageMediaImageView(context: Context) : ImageView(context) {
     var pendingLoad: coil3.request.Disposable? = null
     private var animatedDrawable: Animatable? = null
@@ -1711,24 +1478,6 @@ private fun View.stopVideoViews() {
         }
     }
 }
-
-internal fun android.content.Context.openSystemVideo(url: String) {
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(Uri.parse(url), "video/*")
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    try {
-        startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        Toast.makeText(this, "没有可用播放器", Toast.LENGTH_SHORT).show()
-    } catch (_: Throwable) {
-        Toast.makeText(this, "无法打开视频", Toast.LENGTH_SHORT).show()
-    }
-}
-
-
-
-
 
 internal class SharedAvatarDrawableStore {
     private val mainHandler = Handler(Looper.getMainLooper())

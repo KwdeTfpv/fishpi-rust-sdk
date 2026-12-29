@@ -3,7 +3,6 @@ package dev.fishpi.mobile.ui.content
 import dev.fishpi.mobile.ui.kit.KitSurface
 
 import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Context
@@ -14,27 +13,14 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.addPathNodes
 import dev.fishpi.mobile.ui.kit.KitIcons
 import dev.fishpi.mobile.ui.kit.KitIconAction
 import dev.fishpi.mobile.ui.kit.KitRadius
-import dev.fishpi.mobile.ui.kit.KitSlider
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -52,10 +38,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.ui.PlayerView
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
@@ -74,11 +56,7 @@ import dev.fishpi.mobile.ui.kit.KitProgressBar
 import dev.fishpi.mobile.ui.kit.KitSpacing
 import dev.fishpi.mobile.ui.kit.KitTextAction
 import dev.fishpi.mobile.ui.media.withSharedImage
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.fishpi.mobile.ui.overlay.MediaOverlayRequest
-import dev.fishpi.mobile.ui.overlay.PlaybackSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import dev.fishpi.mobile.ui.kit.KitBrandLoading
@@ -336,220 +314,3 @@ private fun Modifier.zoomable(
         }
     }
 }
-
-@Composable
-private fun VideoDeck(src: String, borrowed: PlaybackSession?, dismiss: () -> Unit) {
-    val context = LocalContext.current
-    var revision by remember(src, borrowed) { mutableIntStateOf(0) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val active = remember(src, borrowed, revision, lifecycle) {
-        runCatching { borrowed?.takeUnless { it.isReleased } ?: PlaybackSession(context) }.getOrNull()
-    }
-    if (active == null) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("播放器初始化失败")
-            KitTextAction("重试", { revision++ })
-            KitTextAction("返回", dismiss)
-        }
-        return
-    }
-    key(active, revision, lifecycle) {
-        FullscreenPlayer(src, active, active !== borrowed, lifecycle, dismiss) { revision++ }
-    }
-}
-
-@Composable
-private fun FullscreenPlayer(src: String, active: PlaybackSession, owned: Boolean, lifecycle: Lifecycle, dismiss: () -> Unit, retry: () -> Unit) {
-    val context = LocalContext.current
-    var initialized by remember { mutableStateOf(false) }
-    var problem by remember(active) { mutableStateOf<String?>(null) }
-    var controls by remember { mutableStateOf(true) }
-    var position by remember { mutableLongStateOf(0L) }
-    var duration by remember { mutableLongStateOf(0L) }
-    var progress by remember { mutableFloatStateOf(0f) }
-    var playing by remember { mutableStateOf(active.player.isPlaying) }
-    var buffering by remember { mutableStateOf(active.player.playbackState == Player.STATE_BUFFERING) }
-    var muted by remember(active) { mutableStateOf(active.player.volume <= 0f) }
-    var drag by remember { mutableFloatStateOf(0f) }
-    val dismissAt = with(LocalDensity.current) { 120.dp.toPx() }
-    val scope = rememberCoroutineScope()
-    DisposableEffect(active) {
-        fun sync() {
-            playing = active.player.isPlaying
-            buffering = active.player.playbackState == Player.STATE_BUFFERING && active.player.playWhenReady
-            if (!playing && !buffering) controls = true
-        }
-        val listener = object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) { problem = error.localizedMessage ?: "播放器出错"; controls = true }
-            override fun onEvents(player: Player, events: Player.Events) = sync()
-        }
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                active.player.pause()
-                controls = true
-            }
-        }
-        fun detach() {
-            lifecycle.removeObserver(observer)
-            active.player.removeListener(listener)
-            if (owned) active.player.pause()
-            active.exitFullscreen()
-            if (owned) active.release()
-        }
-        try {
-            active.enterFullscreen()
-            active.player.addListener(listener)
-            lifecycle.addObserver(observer)
-            active.prepare(src, lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-            sync()
-            initialized = true
-        } catch (_: Exception) {
-            detach()
-            problem = "播放器初始化失败"
-        }
-        onDispose { if (initialized) detach() }
-    }
-    if (!initialized) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            problem?.let { Text(it); KitTextAction("重试", retry) }
-            KitTextAction("返回", dismiss)
-        }
-        return
-    }
-    LaunchedEffect(active) {
-        while (isActive) {
-            val total = active.player.duration
-            duration = if (total > 0L) total else 0L
-            position = active.player.currentPosition.coerceAtLeast(0L)
-            progress = if (duration > 0L) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-            playing = active.player.isPlaying
-            delay(250)
-        }
-    }
-    LaunchedEffect(controls, playing) {
-        if (controls && playing) { delay(3200); controls = false }
-    }
-    Box(Modifier.fillMaxSize().background(Color.Black).graphicsLayer {
-        translationY = drag
-        alpha = if (drag > 0f) (1f - drag / (dismissAt * 2f)).coerceIn(0.25f, 1f) else 1f
-    }) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    player = active.player
-                    keepScreenOn = active.player.isPlaying
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-            onRelease = { it.player = null; it.keepScreenOn = false },
-            update = { it.player = active.player; it.keepScreenOn = playing },
-        )
-        Box(
-            Modifier.fillMaxSize()
-                .pointerInput(active) { detectTapGestures { controls = !controls } }
-                .pointerInput(active) {
-                    detectVerticalDragGestures(
-                        onVerticalDrag = { change, amount -> change.consume(); drag = (drag + amount).coerceAtLeast(0f) },
-                        onDragEnd = {
-                            if (drag > dismissAt) dismiss()
-                            else scope.launch { animate(drag, 0f) { value, _ -> drag = value } }
-                        },
-                        onDragCancel = { scope.launch { animate(drag, 0f) { value, _ -> drag = value } } },
-                    )
-                },
-        )
-        AnimatedVisibility(visible = controls, enter = fadeIn(), exit = fadeOut()) {
-            Box(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = KitSpacing.sm, vertical = KitSpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    VideoIconButton(KitIcons.Close, "关闭", dismiss)
-                    Spacer(Modifier.weight(1f))
-                    VideoLabel(if (muted) "取消静音" else "静音") { muted = !muted; active.player.volume = if (muted) 0f else 1f }
-                    Spacer(Modifier.width(KitSpacing.xs))
-                    VideoLabel("系统播放器") { openWithSystem(context, src) { FishPiNotifier.error(it) } }
-                }
-                if (!playing && !buffering && problem == null) {
-                    Box(
-                        Modifier.align(Alignment.Center).size(64.dp).clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f)).clickable { active.play() },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(PlayGlyph, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(30.dp)) }
-                }
-                Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))))
-                        .navigationBarsPadding().padding(horizontal = KitSpacing.sm, vertical = KitSpacing.sm),
-                ) {
-                    KitSlider(progress.toDouble(), { fraction -> if (duration > 0L) active.player.seekTo((fraction * duration).toLong()) }, 0.0..1.0)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (playing || buffering) {
-                            VideoLabel("暂停") { active.player.pause() }
-                            Spacer(Modifier.width(KitSpacing.sm))
-                        }
-                        Text(clockOf(position), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                        Spacer(Modifier.weight(1f))
-                        Text(clockOf(duration), color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-        if (buffering && problem == null) {
-            KitBrandLoading("正在加载视频", modifier = Modifier.align(Alignment.Center))
-        }
-        problem?.let { message ->
-            Column(Modifier.align(Alignment.Center).padding(horizontal = KitSpacing.lg), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(message, color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                KitTextAction("应用内重试", { problem = null; active.retry() }, compact = true)
-            }
-        }
-    }
-}
-
-private fun openWithSystem(context: Context, src: String, onFailure: (String) -> Unit) {
-    runCatching {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(src), "video/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        )
-    }.onFailure { onFailure("没有可用的系统播放器") }
-}
-
-@Composable
-private fun VideoIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.minimumInteractiveComponentSize(), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.size(36.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).clickable(onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(20.dp))
-        }
-    }
-}
-
-@Composable
-private fun VideoLabel(text: String, onClick: () -> Unit) {
-    Text(
-        text = text,
-        color = Color.White,
-        style = MaterialTheme.typography.labelMedium,
-        modifier = Modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(KitRadius.control))
-            .background(Color.Black.copy(alpha = 0.45f)).clickable(onClick = onClick)
-            .padding(horizontal = KitSpacing.sm, vertical = 6.dp),
-    )
-}
-
-private fun clockOf(millis: Long): String {
-    val total = millis.coerceAtLeast(0L) / 1000L
-    val hours = total / 3600L
-    val minutes = total % 3600L / 60L
-    val seconds = total % 60L
-    return if (hours > 0L) "%d:%02d:%02d".format(hours, minutes, seconds) else "%02d:%02d".format(minutes, seconds)
-}
-
-private val PlayGlyph: ImageVector = ImageVector.Builder("Play", 24.dp, 24.dp, 24f, 24f)
-    .addPath(addPathNodes("M8 5v14l11-7z"), fill = SolidColor(Color.White))
-    .build()
-

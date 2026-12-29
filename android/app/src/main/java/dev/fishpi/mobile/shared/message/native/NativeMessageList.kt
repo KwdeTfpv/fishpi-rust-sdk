@@ -190,6 +190,7 @@ internal fun NativeMessageList(
                 view.setPadding(0, topPaddingPx, 0, 0)
             }
             if (!active) {
+                PlaybackSession.pauseInlineIn(view)
                 return@AndroidView
             }
             val itemsChanged = chatAdapter.submit(items)

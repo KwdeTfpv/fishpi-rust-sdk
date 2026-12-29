@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        dev.fishpi.mobile.ui.overlay.PlaybackSession.pauseCurrent()
         CaptchaVerification.setForeground(false)
         super.onPause()
     }
