@@ -201,6 +201,14 @@ class SessionStore(context: Context) {
         prefs.edit().putBoolean("gesture_send_reminder_hidden_$userId", hidden).apply()
     }
 
+    fun gestureClaimReminderHidden(userId: String): Boolean =
+        userId.isNotBlank() && prefs.getBoolean("gesture_claim_reminder_hidden_$userId", false)
+
+    fun setGestureClaimReminderHidden(userId: String, hidden: Boolean) {
+        if (userId.isBlank()) return
+        prefs.edit().putBoolean("gesture_claim_reminder_hidden_$userId", hidden).apply()
+    }
+
     fun heartbeatRiskHidden(userId: String): Boolean =
         prefs.getBoolean(heartbeatRiskKey(userId), false)
 

@@ -24,7 +24,9 @@ internal class RoomPackets(
     private val info: (String) -> Unit,
     reconcile: (String) -> Unit,
 ) {
-    private val mutable = MutableStateFlow(RoomPacketState())
+    private val mutable = MutableStateFlow(
+        RoomPacketState(gestureClaimReminderHidden = store.gestureClaimReminderHidden(userId)),
+    )
     val state = mutable.asStateFlow()
     val composer = RoomPacketComposer(handle, userId, scope, mutable, writes, store, appearance, error, info, reconcile)
     private var reading: Job? = null
@@ -111,14 +113,25 @@ internal class RoomPackets(
         val amount = r.getLong("amount")
         return if (amount < 0) "已扣除 ${-amount} 积分" else "抢到了 $amount 积分"
     }
-    fun claimGesture(message: ChatRoomMessage, gesture: Int, accepted: Boolean) {
-        if (!accepted) return
+
+    fun restoreGestureClaimReminder() = setGestureClaimReminderHidden(false)
+
+    private fun setGestureClaimReminderHidden(hidden: Boolean) {
+        if (userId.isBlank()) return
+        store.setGestureClaimReminderHidden(userId, hidden)
+        mutable.update { it.copy(gestureClaimReminderHidden = hidden) }
+    }
+
+    fun claimGesture(message: ChatRoomMessage, gesture: Int, acceptLoss: Boolean, hideNextTime: Boolean) {
+        val accepted = acceptLoss || state.value.gestureClaimReminderHidden
+        if (!accepted) { error("请重新出拳并确认积分损失风险"); return }
         val packet = message.redPacket ?: return
         val id = packet.oId.ifBlank { message.oId }
         if (id.isBlank() || !packet.openable || packet.finished || packet.type != RedPacketTypeRockPaperScissors) return
         if (message.authorId.isNotBlank() && message.authorId == userId) { error("不能领取自己发出的猜拳红包"); return }
         if (gesture !in 0..2) return
         if (writes.busy) { error("请先处理未决操作"); return }
+        if (acceptLoss && hideNextTime) setGestureClaimReminderHidden(true)
         writes.start("领取红包",RoomMessagesNative::claimPacket,roomBody("id" to id,"type" to packet.type,"gesture" to gesture,"riskAccepted" to accepted)) { r ->
             if (r != null) info(claimText(r)); detail(message,r)
         }

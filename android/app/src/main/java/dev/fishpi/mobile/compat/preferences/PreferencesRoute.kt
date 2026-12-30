@@ -38,6 +38,7 @@ import dev.fishpi.mobile.compat.room.RoomFilters
 import dev.fishpi.mobile.data.SessionStore
 import dev.fishpi.mobile.data.SwipeQuote
 import dev.fishpi.mobile.data.UpdateChannel
+import dev.fishpi.mobile.feature.chat.ChatAction
 import dev.fishpi.mobile.ui.kit.*
 import dev.fishpi.mobile.ui.nav.Destination
 import dev.fishpi.mobile.ui.preferences.*
@@ -107,6 +108,13 @@ internal fun SettingsRoute(bindings: LegacyRouteBindings, onBack: () -> Unit, on
             KitSwitchRow(KitIcons.Image, "显示聊天头像", chat.showAvatars, { bindings.onSaveChatFilters(chat.copy(showAvatars = it)) })
             KitSwitchRow(Icons.AutoMirrored.Rounded.KeyboardReturn, "按回车发送", chat.sendOnEnter, { bindings.onSaveChatFilters(chat.copy(sendOnEnter = it)) })
             KitActionRow(Icons.Rounded.SwapHoriz, "滑动消息引用", swipeDetail(chat.swipeQuote, triggerDp), openSwipe)
+            val packets by bindings.chatController.packetState.collectAsState()
+            if (packets.gestureClaimReminderHidden) {
+                KitActionRow(KitIcons.CardGiftcard, "恢复猜拳红包领取提醒", "恢复后，出拳前会再次确认积分损失风险", {
+                    bindings.chatController.dispatch(ChatAction.RestoreGestureClaimReminder)
+                    FishPiNotifier.success("已恢复猜拳红包领取提醒")
+                })
+            }
             KitActionRow(KitIcons.Notifications, "通知设置", null, { onNavigate(Destination.NoticePreferences) }, showDivider = false)
         } }
         item { PrefSection("外观与扩展") {

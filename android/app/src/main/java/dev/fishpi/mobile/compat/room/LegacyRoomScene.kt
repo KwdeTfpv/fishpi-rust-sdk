@@ -475,7 +475,11 @@ internal fun LegacyRoomScene(
                             dispatch(ChatAction.ClickRedPacket(message))
                         },
                         onRedPacketGestureClick = { message, gesture ->
-                            gestureClaim = message to gesture
+                            if (packets.gestureClaimReminderHidden) {
+                                dispatch(ChatAction.ConfirmGestureClaim(message, gesture, acceptLoss = false))
+                            } else {
+                                gestureClaim = message to gesture
+                            }
                         },
                         onReactionClick = { message, value ->
                             dispatch(ChatAction.ReactToMessage(message, value))

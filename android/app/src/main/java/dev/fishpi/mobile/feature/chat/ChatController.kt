@@ -255,8 +255,9 @@ internal class ChatController(
                 val current = rawMessages.value.firstOrNull { it.oId == action.message.oId }
                 if (current == null || current.unavailable || current.redPacket != action.message.redPacket || current.authorId != action.message.authorId) {
                     setError("红包已变更，请重新确认")
-                } else packets.claimGesture(current, action.gesture, action.acceptLoss)
+                } else packets.claimGesture(current, action.gesture, action.acceptLoss, action.hideNextTime)
             }
+            ChatAction.RestoreGestureClaimReminder -> packets.restoreGestureClaimReminder()
             is ChatAction.ConfirmHeartbeatRisk -> packets.confirmHeartbeatRisk(action.hideWarning)
             ChatAction.CancelHeartbeatRisk -> packets.cancelHeartbeatRisk()
             ChatAction.ClearRedPacketResult -> packets.closeDetail()

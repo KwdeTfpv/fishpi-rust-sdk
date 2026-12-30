@@ -48,7 +48,13 @@ sealed interface ChatAction {
     data object OpenRedPacketComposer : ChatAction
     data class PacketForm(val action: RedPacketAction) : ChatAction
     data class ClickRedPacket(val message: ChatRoomMessage) : ChatAction
-    data class ConfirmGestureClaim(val message: ChatRoomMessage, val gesture: Int, val acceptLoss: Boolean) : ChatAction
+    data class ConfirmGestureClaim(
+        val message: ChatRoomMessage,
+        val gesture: Int,
+        val acceptLoss: Boolean,
+        val hideNextTime: Boolean = false,
+    ) : ChatAction
+    data object RestoreGestureClaimReminder : ChatAction
     data class ConfirmHeartbeatRisk(val hideWarning: Boolean) : ChatAction
     data object CancelHeartbeatRisk : ChatAction
     data object ClearRedPacketResult : ChatAction
