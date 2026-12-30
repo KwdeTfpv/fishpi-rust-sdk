@@ -3,7 +3,7 @@ package dev.fishpi.mobile.compat.room
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material3.*
@@ -41,8 +41,7 @@ internal fun RoomPacketReceipt(
     onBack: () -> Unit,
 ) {
     val own = state.who.firstOrNull { it.isSelf(state) }
-    val luckyAmount = state.who.maxOfOrNull { it.userMoney }
-    val luckyVisible = state.packetType == RedPacketTypeRandom || state.packetType == RedPacketTypeHeartbeat
+    val luckyIndex = state.luckyIndex
     val soldOut = state.finished || state.count > 0L && state.got >= state.count
     val rockPaperScissors = state.packetType == RedPacketTypeRockPaperScissors
     val isSender = state.senderId.isNotBlank() && state.senderId == state.selfUserId
@@ -114,7 +113,7 @@ internal fun RoomPacketReceipt(
             if (state.who.isEmpty()) {
                 item { KitEmpty("暂无领取记录") }
             } else {
-                items(state.who) { record ->
+                itemsIndexed(state.who) { index, record ->
                     val gesture = record.gesture?.let { g -> RedPacketGestureOptions.firstOrNull { it.value == g } }
                     val amountText = "${record.userMoney} 积分"
                     val amountTint = if (record.userMoney < 0L) Kit.colors.danger else Kit.colors.accent
@@ -129,7 +128,7 @@ internal fun RoomPacketReceipt(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (luckyVisible && luckyAmount != null && record.userMoney == luckyAmount) {
+                            if (index == luckyIndex) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Icon(Icons.Rounded.EmojiEvents, contentDescription = "运气王", tint = Kit.colors.warm, modifier = Modifier.size(14.dp))
                                     Text("运气王", style = MaterialTheme.typography.labelSmall, color = Kit.colors.warm)

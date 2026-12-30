@@ -49,6 +49,13 @@ data class RedPacketResultUiModel(
     val senderId: String = "",
 ) {
     val senderDisplayName: String get() = senderNickname.ifBlank { senderName }
+    val luckyIndex: Int? = when (packetType) {
+        RedPacketTypeRandom, RedPacketTypeHeartbeat -> who.indices.minWithOrNull(
+            compareByDescending<Int> { who[it].userMoney }
+                .thenBy { who[it].time.toLongOrNull() ?: Long.MAX_VALUE },
+        )
+        else -> null
+    }
 }
 
 data class RedPacketGestureUiModel(
