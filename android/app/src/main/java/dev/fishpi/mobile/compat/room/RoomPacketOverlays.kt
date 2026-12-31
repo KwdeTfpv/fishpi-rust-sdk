@@ -51,6 +51,10 @@ internal fun RoomPacketOverlays(
                         finished = redPacketResultSource?.redPacket?.finished == true || result.count > 0L && result.got >= result.count,
                         senderNickname = redPacketResultSource?.userNickname.orEmpty(),
                     ),
+                    claimStatus = result.claimStatus,
+                    loading = state.detailLoading,
+                    detailError = state.detailError,
+                    onRetry = { dispatch(ChatAction.RetryRedPacketDetail) },
                     onBack = { dispatch(ChatAction.ClearRedPacketResult) },
                 )
             }

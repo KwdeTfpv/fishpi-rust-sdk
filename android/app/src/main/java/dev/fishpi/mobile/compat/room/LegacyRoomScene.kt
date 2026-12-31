@@ -546,7 +546,7 @@ internal fun LegacyRoomScene(
                     onJumpToLatest = { bridge.requestJumpToLatest() },
                     onJumpToRedPacket = { targetId ->
                         onLocate(targetId)
-                        dispatch(ChatAction.ClearRedPacketJumpTarget)
+                        dispatch(ChatAction.ClearRedPacketJumpTarget(targetId))
                     },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -554,6 +554,9 @@ internal fun LegacyRoomScene(
                         .zIndex(5f),
                 )
 
+                if (packets.claimingId != null && reviewWrite == null) {
+                    dev.fishpi.mobile.ui.kit.KitProgressBar(null, Modifier.align(Alignment.TopCenter))
+                }
                 ChatLivenessFloatingOrb(
                     liveness = liveness,
                     showGains = active && imageViewer.request == null && !backLayers.hasEnabled &&

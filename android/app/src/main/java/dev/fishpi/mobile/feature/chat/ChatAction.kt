@@ -57,6 +57,7 @@ sealed interface ChatAction {
     data object RestoreGestureClaimReminder : ChatAction
     data class ConfirmHeartbeatRisk(val hideWarning: Boolean) : ChatAction
     data object CancelHeartbeatRisk : ChatAction
+    data object RetryRedPacketDetail : ChatAction
     data object ClearRedPacketResult : ChatAction
-    data object ClearRedPacketJumpTarget : ChatAction
+    data class ClearRedPacketJumpTarget(val messageId: String) : ChatAction
 }

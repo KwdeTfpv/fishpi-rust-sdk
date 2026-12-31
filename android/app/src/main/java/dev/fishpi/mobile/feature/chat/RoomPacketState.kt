@@ -23,6 +23,9 @@ internal data class RoomPacketState(
     val recipients: Map<String, ChatOnlineUser> = emptyMap(),
     val gestureClaimReminderHidden: Boolean = false,
     val packetRiskPrompt: ChatRoomMessage? = null,
+    val claimingId: String? = null,
+    val detailLoading: Boolean = false,
+    val detailError: String? = null,
     val redPacketResult: RedPacketOpenResult? = null,
     val redPacketResultSource: ChatRoomMessage? = null,
 ) {

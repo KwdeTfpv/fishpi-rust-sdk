@@ -38,6 +38,10 @@ internal fun RoomPacketRiskPrompt(onConfirm: (hideWarning: Boolean) -> Unit, onD
 @Composable
 internal fun RoomPacketReceipt(
     state: RedPacketResultUiModel,
+    claimStatus: String,
+    loading: Boolean,
+    detailError: String?,
+    onRetry: () -> Unit,
     onBack: () -> Unit,
 ) {
     val own = state.who.firstOrNull { it.isSelf(state) }
@@ -85,6 +89,8 @@ internal fun RoomPacketReceipt(
                             fontWeight = FontWeight.SemiBold,
                             color = if (own.userMoney < 0L) Kit.colors.danger else Kit.colors.accent,
                         )
+                    } else if (claimStatus.isNotBlank()) {
+                        Text(claimStatus, style = MaterialTheme.typography.titleMedium, color = Kit.colors.text)
                     } else if (rockPaperScissors && isSender) {
                         val text = senderGesture?.let { "你出${it.emoji}${it.label}" } ?: if (soldOut) "已经被抢光啦" else ""
                         if (text.isNotBlank()) {
@@ -107,10 +113,16 @@ internal fun RoomPacketReceipt(
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("领取记录", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = Kit.colors.muted)
-                    Text("${state.got}/${state.count}", style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
+                    if (!loading && detailError == null) {
+                        Text("${state.got}/${state.count}", style = MaterialTheme.typography.labelSmall, color = Kit.colors.muted)
+                    }
                 }
             }
-            if (state.who.isEmpty()) {
+            if (loading) {
+                item { KitInlineLoading("正在加载领取记录…") }
+            } else if (detailError != null) {
+                item { KitInlineErrorCard(detailError, onRetry) }
+            } else if (state.who.isEmpty()) {
                 item { KitEmpty("暂无领取记录") }
             } else {
                 itemsIndexed(state.who) { index, record ->

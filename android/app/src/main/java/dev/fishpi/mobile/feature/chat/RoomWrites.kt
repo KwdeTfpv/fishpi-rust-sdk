@@ -29,6 +29,7 @@ internal class RoomWrites(
     private var running = false
     private var work: Job? = null
     val busy get() = pending != null
+    val awaitingDecision get() = prompt != null
 
     init {
         scope.launch {

@@ -104,6 +104,8 @@ internal class ChatController(
     private val packets = RoomPackets(
         sessionHandle, userId, scope, writes, SessionStore(context.applicationContext), appearanceRepository,
         ::setError, { emitEffect(ChatEffect.ShowMessage(it)) }, ::reconcileReceipt,
+        findMessage = { id -> rawMessages.value.lastOrNull { it.oId == id } },
+        clearJump = ::clearPacketJump,
     )
     val packetState = packets.state
     private var sceneToken: PluginManager.SceneToken? = null
@@ -136,6 +138,10 @@ internal class ChatController(
     fun setChatFilters(filters: ChatFilterConfig) {
         if (filters == currentFilters) return
         currentFilters = filters
+        _state.value.redPacketJumpTargetId?.let { id ->
+            val target = rawMessages.value.lastOrNull { it.oId == id }
+            if (target == null || filters.blocksChatMessage(target)) clearPacketJump(id)
+        }
         refreshRenderModel()
     }
 
@@ -260,8 +266,9 @@ internal class ChatController(
             ChatAction.RestoreGestureClaimReminder -> packets.restoreGestureClaimReminder()
             is ChatAction.ConfirmHeartbeatRisk -> packets.confirmHeartbeatRisk(action.hideWarning)
             ChatAction.CancelHeartbeatRisk -> packets.cancelHeartbeatRisk()
+            ChatAction.RetryRedPacketDetail -> packets.retryDetail()
             ChatAction.ClearRedPacketResult -> packets.closeDetail()
-            ChatAction.ClearRedPacketJumpTarget -> _state.update { it.copy(redPacketJumpTargetId = null) }
+            is ChatAction.ClearRedPacketJumpTarget -> clearPacketJump(action.messageId)
         }
     }
 
@@ -319,6 +326,10 @@ internal class ChatController(
         }
     }
 
+    private fun clearPacketJump(id: String) {
+        _state.update { if (it.redPacketJumpTargetId == id) it.copy(redPacketJumpTargetId = null) else it }
+    }
+
     private fun handleChatEvent(event: ChatRoomEvent) {
         val config = realtimeConnectConfig ?: return
         when (event) {
@@ -337,11 +348,20 @@ internal class ChatController(
                 }
                 if (visible && !timeline.inContext && config.shouldFollowBottom()) followMessageId = m.oId
                 timeline.event(m, event.created)
+                if (visible && m.authorId != userId && packets.canClaim(m)) {
+                    _state.update { it.copy(redPacketJumpTargetId = m.oId) }
+                } else if (_state.value.redPacketJumpTargetId == m.oId &&
+                    (!packets.canClaim(m) || config.shouldBlockMessage(m))) {
+                    clearPacketJump(m.oId)
+                }
                 if (visible && (timeline.inContext || !config.shouldFollowBottom()) && m.authorId != userId) {
                     _state.update { it.copy(unreadNewMessages = it.unreadNewMessages + 1) }
                 }
             }
-            is ChatRoomEvent.Revoke -> timeline.remove(event.messageId)
+            is ChatRoomEvent.Revoke -> {
+                clearPacketJump(event.messageId)
+                timeline.remove(event.messageId)
+            }
             is ChatRoomEvent.Reaction -> timeline.update(event.update.messageId) { it.copy(reactionSummary = event.update.summary, currentUserReaction = event.update.actorReaction, reactionsUnavailable = event.unavailable) }
             is ChatRoomEvent.RedPacketStatus -> {
                 val u = event.update
@@ -349,7 +369,7 @@ internal class ChatController(
                     val p = m.redPacket
                     if (p == null || p.got > u.got) m else m.copy(redPacket = p.copy(got = u.got, count = u.count, finished = u.got >= u.count, openable = p.openable && u.got < u.count))
                 }
-                if (u.got < u.count) _state.update { it.copy(redPacketJumpTargetId = u.messageId) }
+                if (u.got >= u.count || event.actorId == userId) packets.markDetailOnly(u.messageId)
             }
             is ChatRoomEvent.DiscussChanged -> timeline.system(ChatRoomMessage("discuss:${event.revision}", "__system__", content = "话题已更改：${event.topic}", time = System.currentTimeMillis().toString(), contentKind = ChatContentKind.System))
             is ChatRoomEvent.Barrage -> if (!config.shouldBlockMessage(event.message)) _state.update { it.copy(barrages = (it.barrages + event.message.toBarrageUiModel(System.currentTimeMillis())).takeLast(20)) }
@@ -603,6 +623,10 @@ internal class ChatController(
 
     private fun applySnapshot(snapshot: ChatRoomSnapshot) {
         timeline.snapshot(snapshot)
+        _state.value.redPacketJumpTargetId?.let { id ->
+            val target = snapshot.messages.lastOrNull { it.oId == id }
+            if (target != null && !packets.canClaim(target)) clearPacketJump(id)
+        }
         _state.update {
             it.copy(
                 isLoading = !snapshot.initialized && snapshot.error == null,
