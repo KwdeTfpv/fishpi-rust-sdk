@@ -211,6 +211,7 @@ private class ChatRouteBridge(
     override val blockedMessagesOpen get() = overlays.blockedMessagesOpen.value
     override val scrollToBottomRequest get() = controllerState.scrollToBottomRequest
     override val scrollToBottomMinItems get() = controllerState.scrollToBottomMinItems
+    override val automaticScroll get() = controllerState.automaticScroll
     override val pluginToolbarEntries get() = chatController.pluginToolbarEntries
     override val pluginMenuActions get() = chatController.pluginMenuActions
 

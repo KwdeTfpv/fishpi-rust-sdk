@@ -61,6 +61,7 @@ internal interface DefaultChatUiBridge {
     val blockedMessagesOpen: Boolean
     val scrollToBottomRequest: Int
     val scrollToBottomMinItems: Int
+    val automaticScroll: Boolean
     val pluginToolbarEntries: List<PluginToolbarEntry>
     val pluginMenuActions: List<PluginMenuAction>
 

@@ -51,6 +51,7 @@ internal fun RoomMessageList(
     onRepeatClick: (ChatRoomMessage) -> Unit, onVideoFullscreenClick: (String, PlaybackSession) -> Unit,
     onTapBlankArea: () -> Unit, controller: NativeMessageListController,
     scrollToBottomMinItems: Int = 0,
+    automaticScroll: Boolean = false,
     swipeQuote: SwipeQuote = SwipeQuote.Off,
     swipeQuoteTriggerDp: Int = 56,
     onSwipeQuote: ((ChatRoomMessage) -> Unit)? = null,
@@ -115,16 +116,21 @@ internal fun RoomMessageList(
             itemAnimator = null
             setItemViewCacheSize(12)
             adapter = rows
+            addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+                override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+                        controller.endStickToBottom()
+                        controller.beginRoomPrepend()
+                    }
+                    return false
+                }
+            })
             addOnItemTouchListener(swipeTouch)
             addItemDecoration(swipeDecoration)
             controller.recyclerView = this
             controller.adapter = rows.native
             setOnTouchListener { _, event ->
-                if (event.action == MotionEvent.ACTION_DOWN) {
-                    controller.endStickToBottom()
-                    controller.beginRoomPrepend()
-                    blank()
-                }
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) blank()
                 false
             }
             addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -134,6 +140,8 @@ internal fun RoomMessageList(
                 }
                 override fun onScrollStateChanged(view: RecyclerView, newState: Int) {
                     if (newState != RecyclerView.SCROLL_STATE_IDLE) controller.beginRoomPrepend()
+                    if (newState == RecyclerView.SCROLL_STATE_DRAGGING) controller.onUserDrag()
+                    edges(view)
                 }
             })
             val settled = Runnable { controller.suppressEdgeDispatch = false; edges(this) }
@@ -165,9 +173,12 @@ internal fun RoomMessageList(
             }
             if (allowScrollToBottom && scrollToBottomRequest > handled && items.size >= scrollToBottomMinItems) {
                 handled = scrollToBottomRequest
-                controller.requestScrollToBottom()
+                controller.requestScrollToBottom(automatic = automaticScroll)
             }
-            if (location != null) handled = scrollToBottomRequest
+            if (location != null) {
+                handled = scrollToBottomRequest
+                controller.endStickToBottom()
+            }
             if (changed || styleChanged || controller.hasPendingScrollToBottom) view.postOnAnimation {
                 controller.onItemsChanged(); edges(view)
             }
@@ -205,6 +216,7 @@ internal fun RoomMessageList(
                 it.removeItemDecoration(swipeDecoration)
             }
             controller.beginRoomPrepend()
+            controller.endStickToBottom()
             controller.recyclerView?.adapter = null
             controller.recyclerView = null
             controller.adapter = null

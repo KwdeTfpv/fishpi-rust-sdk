@@ -50,6 +50,7 @@ data class ChatState(
     val error: String? = null,
     val scrollToBottomRequest: Int = 0,
     val scrollToBottomMinItems: Int = 0,
+    val automaticScroll: Boolean = false,
     val redPacketJumpTargetId: String? = null,
     val location: RoomLocation? = null,
     val unreadNewMessages: Int = 0,

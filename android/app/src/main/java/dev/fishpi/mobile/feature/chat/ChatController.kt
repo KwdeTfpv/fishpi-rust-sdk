@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
@@ -74,7 +75,8 @@ internal class ChatController(
     private var currentFilters = ChatFilterConfig()
     @Volatile
     private var lastCreatedId = ""
-    private var followMessageId: String? = null
+    private data class PendingFollow(val id: String, val automatic: Boolean = true)
+    private var pendingFollow: PendingFollow? = null
     private class PendingEcho(val localId: String, val sentContent: String, val displayContent: String) {
         var boundId: String? = null
     }
@@ -151,34 +153,35 @@ internal class ChatController(
         val keys = timeline.echoKeys
         val filters = currentFilters
         renderJob?.cancel()
-        renderJob = scope.launch(Dispatchers.Default) {
-            val model = renderMutex.withLock {
-                renderReducer.recompute(messages, filters, keys, revision).also { _renderModel.value = it }
+        renderJob = scope.launch {
+            val model = withContext(Dispatchers.Default) {
+                renderMutex.withLock { renderReducer.recompute(messages, filters, keys, revision) }
             }
+            _renderModel.value = model
             settleFollowMessage(model)
         }
     }
 
     private fun settleFollowMessage(model: ChatRenderModel) {
-        val pending = followMessageId ?: return
-        if (state.value.location?.ready == true) {
-            followMessageId = null
+        val pending = pendingFollow ?: return
+        if (state.value.location != null || timeline.inContext || (pending.automatic && !state.value.shouldFollowBottom)) {
+            pendingFollow = null
             return
         }
-        val matched = { message: ChatRoomMessage -> message.oId == pending }
+        val matched = { message: ChatRoomMessage -> message.oId == pending.id }
         when {
             model.visibleMessages.any(matched) -> {
-                followMessageId = null
-                val minimum = model.visibleItems.size
+                pendingFollow = null
                 _state.update {
                     it.copy(
                         scrollToBottomRequest = it.scrollToBottomRequest + 1,
-                        scrollToBottomMinItems = minimum,
+                        scrollToBottomMinItems = model.visibleItems.size,
+                        automaticScroll = pending.automatic,
                     )
                 }
             }
-            model.blockedMessages.any(matched) -> followMessageId = null
-            rawMessages.value.none { it.oId == pending } && !timeline.hasBoundEcho(pending) -> followMessageId = null
+            model.blockedMessages.any(matched) -> pendingFollow = null
+            rawMessages.value.none(matched) && !timeline.hasBoundEcho(pending.id) -> pendingFollow = null
         }
     }
 
@@ -206,6 +209,7 @@ internal class ChatController(
                         unreadNewMessages = 0,
                         scrollToBottomRequest = it.scrollToBottomRequest + 1,
                         scrollToBottomMinItems = 0,
+                        automaticScroll = false,
                         shouldFollowBottom = true,
                     )
                 }
@@ -215,18 +219,18 @@ internal class ChatController(
                 if (remaining >= it.unreadNewMessages || it.location?.ready == true) {
                     it
                 } else {
-                    it.copy(
-                        unreadNewMessages = remaining,
-                        shouldFollowBottom = if (remaining == 0) true else it.shouldFollowBottom,
-                    )
+                    it.copy(unreadNewMessages = remaining)
                 }
             }
-            is ChatAction.FollowBottomChanged -> _state.update {
-                if (it.contextWindow || it.location?.ready == true) return@update it
-                it.copy(
-                    shouldFollowBottom = action.value,
-                    unreadNewMessages = if (action.value) 0 else it.unreadNewMessages,
-                )
+            is ChatAction.FollowBottomChanged -> {
+                if (!action.value && pendingFollow?.automatic == true) pendingFollow = null
+                _state.update {
+                    if (it.contextWindow || it.location?.ready == true) return@update it
+                    it.copy(
+                        shouldFollowBottom = action.value,
+                        unreadNewMessages = if (action.value) 0 else it.unreadNewMessages,
+                    )
+                }
             }
             is ChatAction.ChangeInput -> replaceDraft(action.value)
             is ChatAction.ChangeCursor -> changeCursor(action.position)
@@ -287,7 +291,7 @@ internal class ChatController(
             pluginManager.setSystemMessageHandler(token) { text ->
                 val msg = ChatRoomMessage(oId = "plugin:${UUID.randomUUID()}", userName = "__plugin__", content = text, time = System.currentTimeMillis().toString(), contentKind = ChatContentKind.System)
                 timeline.system(msg)
-                if (shouldFollowBottom()) followMessageId = msg.oId
+                if (shouldFollowBottom() && pendingFollow?.automatic != false) pendingFollow = PendingFollow(msg.oId)
             }
         }
     }
@@ -344,9 +348,12 @@ internal class ChatController(
                     (m.authorId == userId || m.userName.equals(currentUsername, ignoreCase = true)) &&
                     (m.content == pending.sentContent || m.content == pending.displayContent)) {
                     pending.boundId = m.oId
+                    if (pendingFollow?.id == pending.localId) pendingFollow = PendingFollow(m.oId, automatic = false)
                     timeline.bindEcho(pending.localId, m.oId)
                 }
-                if (visible && !timeline.inContext && config.shouldFollowBottom()) followMessageId = m.oId
+                if (visible && !timeline.inContext && config.shouldFollowBottom() && pendingFollow?.automatic != false) {
+                    pendingFollow = PendingFollow(m.oId)
+                }
                 timeline.event(m, event.created)
                 if (visible && m.authorId != userId && packets.canClaim(m)) {
                     _state.update { it.copy(redPacketJumpTargetId = m.oId) }
@@ -576,7 +583,7 @@ internal class ChatController(
     }
 
     fun locateMessage(oId: String, request: Int) {
-        followMessageId = null
+        pendingFollow = null
         timeline.locate(oId, request)
     }
 
@@ -703,7 +710,7 @@ internal class ChatController(
                 val created = PendingEcho(localId, sentContent, displayContent)
                 pendingEcho = created
                 echo = created
-                followMessageId = localId
+                pendingFollow = PendingFollow(localId, automatic = false)
                 refreshRenderModel()
                 writes.start(
                     "发送消息",
@@ -716,7 +723,7 @@ internal class ChatController(
                     if (pendingEcho === created) {
                         if (id == null) {
                             timeline.dropEcho(created.localId)
-                            if (followMessageId == created.localId) followMessageId = null
+                            if (pendingFollow?.id == created.localId) pendingFollow = null
                         } else {
                             timeline.bindEcho(created.localId, id)
                         }
@@ -732,7 +739,7 @@ internal class ChatController(
                     }
                     if (id != null) {
                         refreshActivity()
-                        if (_renderModel.value.visibleMessages.none { it.oId == id }) followMessageId = id
+                        if (pendingFollow?.id == created.localId) pendingFollow = PendingFollow(id, automatic = false)
                         reconcileReceipt(id)
                     }
                 }

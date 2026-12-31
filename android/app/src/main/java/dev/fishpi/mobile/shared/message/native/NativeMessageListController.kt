@@ -8,9 +8,10 @@ import dev.fishpi.mobile.shared.message.ChatListItem
 internal class NativeMessageListController {
     internal var recyclerView: RecyclerView? = null
     internal var adapter: NativeMessageAdapter? = null
-    private var pendingScrollToBottom = false
+    private class BottomRequest(var scheduled: Boolean = false, var retries: Int = 0)
+    private var bottomRequest: BottomRequest? = null
     private var stickToBottom = false
-    private var scrollRetryCount = 0
+    private var browsingHistory = false
     private val maxScrollToBottomRetries = 8
     private var lastNearTop: Boolean? = null
     private var lastNearBottom: Boolean? = null
@@ -50,11 +51,12 @@ internal class NativeMessageListController {
     internal var suppressEdgeDispatch = false
 
     internal val hasPendingScrollToBottom: Boolean
-        get() = pendingScrollToBottom
+        get() = bottomRequest != null
 
-    fun requestScrollToBottom() {
-        pendingScrollToBottom = true
-        scrollRetryCount = 0
+    fun requestScrollToBottom(automatic: Boolean = false) {
+        if ((automatic && browsingHistory) || recyclerView?.scrollState == RecyclerView.SCROLL_STATE_DRAGGING) return
+        browsingHistory = false
+        if (bottomRequest == null) bottomRequest = BottomRequest()
         flushScrollToBottom()
     }
 
@@ -65,20 +67,32 @@ internal class NativeMessageListController {
 
     fun endStickToBottom() {
         stickToBottom = false
+        bottomRequest = null
+    }
+
+    fun onUserDrag() {
+        endStickToBottom()
+        browsingHistory = true
     }
 
     fun onContentLayoutChanged() {
-        if (stickToBottom && !isNearBottom()) requestScrollToBottom()
+        if (stickToBottom && !hasPendingScrollToBottom && !isNearBottom()) requestScrollToBottom(automatic = true)
     }
 
-    fun onItemsChanged() {
-        if (pendingScrollToBottom) {
-            flushScrollToBottom()
-        }
-    }
+    fun onItemsChanged() = flushScrollToBottom()
 
     fun isNearBottom(): Boolean {
         val view = recyclerView ?: return true
+        if (browsingHistory) {
+            if (view.scrollState != RecyclerView.SCROLL_STATE_IDLE || view.hasPendingAdapterUpdates()) return false
+            val layout = view.layoutManager as? LinearLayoutManager ?: return false
+            val last = layout.itemCount - 1
+            if (last >= 0) {
+                val child = layout.findViewByPosition(last) ?: return false
+                if (layout.getDecoratedBottom(child) > view.height - view.paddingBottom) return false
+            }
+            browsingHistory = false
+        }
         val count = adapter?.itemCount ?: view.adapter?.itemCount ?: 0
         if (count <= 0) {
             return true
@@ -144,39 +158,32 @@ internal class NativeMessageListController {
         return true
     }
 
-    private fun flushScrollToBottom(): Boolean {
-        val view = recyclerView ?: return false
-        val count = adapter?.itemCount ?: view.adapter?.itemCount ?: 0
-        if (count <= 0) {
-            return false
-        }
+    private fun flushScrollToBottom() {
+        val request = bottomRequest ?: return
+        val view = recyclerView ?: return
+        if (request.scheduled || (view.adapter?.itemCount ?: 0) == 0) return
+        request.scheduled = true
         view.post {
-            if (!pendingScrollToBottom) return@post
-            val latestCount = adapter?.itemCount ?: view.adapter?.itemCount ?: 0
-            if (latestCount > 0) {
-                view.stopScroll()
-                val layout = view.layoutManager as? LinearLayoutManager
-                if (layout != null) {
-                    layout.scrollToPositionWithOffset(latestCount - 1, 0)
+            if (request !== bottomRequest || view !== recyclerView) return@post
+            val count = view.adapter?.itemCount ?: 0
+            if (count == 0) {
+                request.scheduled = false
+                return@post
+            }
+            view.stopScroll()
+            val layout = view.layoutManager as? LinearLayoutManager
+            if (layout != null) layout.scrollToPositionWithOffset(count - 1, 0) else view.scrollToPosition(count - 1)
+            view.postOnAnimation {
+                if (request !== bottomRequest || view !== recyclerView) return@postOnAnimation
+                request.scheduled = false
+                if (!view.canScrollVertically(1) || request.retries >= maxScrollToBottomRetries) {
+                    bottomRequest = null
                 } else {
-                    view.scrollToPosition(latestCount - 1)
-                }
-                view.postOnAnimation {
-                    val settledCount = adapter?.itemCount ?: view.adapter?.itemCount ?: 0
-                    if (settledCount > 0) {
-                        val atBottom = !view.canScrollVertically(1)
-                        if (atBottom || scrollRetryCount >= maxScrollToBottomRetries) {
-                            pendingScrollToBottom = false
-                            scrollRetryCount = 0
-                        } else {
-                            scrollRetryCount += 1
-                            view.postOnAnimation { flushScrollToBottom() }
-                        }
-                    }
+                    request.retries++
+                    flushScrollToBottom()
                 }
             }
         }
-        return true
     }
 
     fun scrollToMessage(messageId: String) {
@@ -192,8 +199,6 @@ internal class NativeMessageListController {
         val index = rows.indexOfFirst { it.message.oId == messageId }
         if (index < 0) return false
         endStickToBottom()
-        pendingScrollToBottom = false
-        scrollRetryCount = 0
         view.stopScroll()
         val layout = view.layoutManager as? LinearLayoutManager
         if (layout != null) layout.scrollToPositionWithOffset(index, view.height / 3) else view.scrollToPosition(index)
